@@ -406,6 +406,12 @@ aplica de novo.
 | ![Área de trabalho](docs/capturas/2-plasma.png) | ![Konsole](docs/capturas/3-konsole.png) |
 | ![Dolphin](docs/capturas/4-dolphin.png) | ![Tela de login](docs/capturas/1-login.png) |
 
+### O MediaKit (2.7)
+
+| | |
+|---|---|
+| ![A mesa de som: uma faixa por app, com o medidor, o volume e o mudo, e a mesa à direita](docs/capturas/som-1-mesa.png) | ![O grafo de nós do servidor de mídia, como o Cortex do BeOS](docs/capturas/som-2-grafo.png) |
+
 ### Os Replicants (2.6)
 
 | | |
