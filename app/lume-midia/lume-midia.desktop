@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Media server
+Name[pt_BR]=Servidor de mídia
+Comment=Low-latency media server: the node graph (LumeBSD MediaKit)
+Comment[pt_BR]=O servidor de mídia de baixa latência: o grafo de nós (o MediaKit do LumeBSD)
+Exec=/usr/bin/lume-midia
+Icon=audio-card
+Categories=AudioVideo;Audio;
+NoDisplay=true
+X-KDE-autostart-phase=1

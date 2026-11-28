@@ -148,6 +148,17 @@ jobs:
               -o lume-numeros $(pkg-config --libs Qt6Widgets) -lz
           sh tests/numeros.sh ./lume-numeros numeros-teste
 
+      # O servidor de mídia (lume-midia), com a saída num .wav no ritmo do
+      # relógio: o grafo de nós (apps, gerador, mesa, gravadores), ligar e
+      # desligar, volume e mudo; e o impulso: o instante em que toca de
+      # verdade bate com o que o servidor diz ao app, e a latência.
+      - name: Mídia (servidor)
+        if: matrix.base == 'fixado'
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wextra -Wno-unused-parameter -Werror \
+              app/lume-midia/main.cpp -o lume-midia -lpthread
+          sh tests/midia.sh ./lume-midia midia-teste
+
       # A mesa dos replicantes (lume-mesa) com o replicante dos Números: pôr,
       # listar e tirar, o gráfico desenhado; e, num X de verdade (Xvfb), um
       # processo por replicante, que volta quando cai e se redesenha quando a

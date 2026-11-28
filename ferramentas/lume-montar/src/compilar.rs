@@ -92,6 +92,7 @@ const APPS: &[(&str, &[&str])] = &[
     ("lume-numeros", &["lume-numeros.svg", "lume-numeros.desktop"]),
     ("lume-palco", &["lume-palco.svg", "lume-palco.desktop"]),
     ("lume-mesa", &["lume-mesa.desktop"]),
+    ("lume-midia", &["lume-midia.desktop"]),
 ];
 
 pub const USO_APP: &str = "uso: lume-montar app STAGE QT6BASE.pkg
