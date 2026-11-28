@@ -16,6 +16,9 @@
 
 #include <QApplication>
 #include <QContextMenuEvent>
+#include <QDateTime>
+#include <QDir>
+#include <QStandardPaths>
 #include <QFontDatabase>
 #include <QMenu>
 #include <QMouseEvent>
@@ -168,6 +171,13 @@ public:
 		return c_.pedir(p.toStdString()).rfind("OK", 0) == 0;
 	}
 
+	// O id que o servidor deu (GERADOR, GRAVADOR), ou -1.
+	int criar(const QString &p)
+	{
+		const std::string r = c_.pedir(p.toStdString());
+		return r.rfind("OK ", 0) == 0 ? std::atoi(r.c_str() + 3) : -1;
+	}
+
 	QString campo(const QString &k) const
 	{
 		for (const QString &x : estado.split(' '))
@@ -258,9 +268,27 @@ protected:
 			p.setPen(sel ? c.papel : c.tinta);
 			p.drawText(r, Qt::AlignCenter, t);
 		}
+		// Gravar o que está tocando (um gravador do servidor, que é desta
+		// janela: fechou, para).
+		gravar_ = QRect();
+		if (s_.vivo) {
+			p.setFont(fonte("IBM Plex Sans", 13));
+			const QString t = gravando_ >= 0 ? "Parar  " + tempoGravando() : "Gravar";
+			const int w = p.fontMetrics().horizontalAdvance(t) + 40;
+			gravar_ = QRect(x - w - 18, 18, w, 28);
+			p.setPen(QPen(c.tinta, 1));
+			p.setBrush(gravando_ >= 0 ? c.tinta : Qt::transparent);
+			p.drawRect(QRectF(gravar_).adjusted(0.5, 0.5, -0.5, -0.5));
+			p.setPen(Qt::NoPen);
+			p.setBrush(gravando_ >= 0 ? c.papel : QColor(0x8a, 0x3b, 0x3b));
+			p.drawEllipse(QPointF(gravar_.left() + 16, gravar_.center().y() + 0.5), 4.5, 4.5);
+			p.setPen(gravando_ >= 0 ? c.papel : c.tinta);
+			p.drawText(gravar_.adjusted(24, 0, 0, 0), Qt::AlignCenter, t);
+		}
 		p.setFont(fonte("IBM Plex Mono", 11));
 		p.setPen(c.apagado);
-		p.drawText(QRect(24, 50, width() - 48, 18), Qt::AlignLeft | Qt::AlignVCenter, linhaDeEstado());
+		p.drawText(QRect(24, 50, width() - 48, 18), Qt::AlignLeft | Qt::AlignVCenter,
+		           gravando_ >= 0 ? "gravando em " + arquivoGravando_ : linhaDeEstado());
 		p.setPen(QPen(c.tinta, 1));
 		p.drawLine(QPointF(24, 76.5), QPointF(width() - 24, 76.5));
 		const QRect area(24, 92, width() - 48, height() - 116);
@@ -283,6 +311,10 @@ protected:
 				update();
 				return;
 			}
+		if (gravar_.contains(pt)) {
+			alternarGravacao();
+			return;
+		}
 		if (!s_.vivo) {
 			if (iniciar_.contains(pt))
 				QProcess::startDetached("lume-midia", {});
@@ -409,7 +441,37 @@ protected:
 		m.exec(e->globalPos());
 	}
 
+public:
+	// Começa (num .wav novo na pasta Música) ou para de gravar a mesa.
+	void alternarGravacao()
+	{
+		if (gravando_ >= 0) {
+			s_.pedir(QString("REMOVER %1").arg(gravando_));
+			gravando_ = -1;
+			atualizar();
+			return;
+		}
+		QString pasta = QStandardPaths::writableLocation(QStandardPaths::MusicLocation);
+		if (pasta.isEmpty())
+			pasta = QDir::homePath();
+		QDir().mkpath(pasta);
+		arquivoGravando_ = pasta + "/Gravação " + QDateTime::currentDateTime().toString("yyyy-MM-dd HH.mm.ss") + ".wav";
+		// (O protocolo separa por espaço: o servidor recebe o caminho sem eles.)
+		arquivoGravando_.replace(' ', "_");
+		gravando_ = s_.criar("GRAVADOR " + arquivoGravando_);
+		inicioGravando_ = QDateTime::currentMSecsSinceEpoch();
+		atualizar();
+	}
+
+	QString arquivoGravando() const { return gravando_ >= 0 ? arquivoGravando_ : QString(); }
+
 private:
+	QString tempoGravando() const
+	{
+		const qint64 s = (QDateTime::currentMSecsSinceEpoch() - inicioGravando_) / 1000;
+		return QString("%1:%2").arg(s / 60).arg(s % 60, 2, 10, QChar('0'));
+	}
+
 	struct Ligacao {
 		int a, b;
 		QString de, para;
@@ -652,7 +714,10 @@ private:
 	std::map<int, QRect> abas_, trilhos_, mudos_, caixas_;
 	std::map<int, QPointF> portasSaida_;
 	std::vector<Ligacao> ligacoes_;
-	QRect iniciar_;
+	QRect iniciar_, gravar_;
+	int gravando_ = -1;
+	QString arquivoGravando_;
+	qint64 inicioGravando_ = 0;
 	int arrastando_ = -1, ligando_ = -1;
 	QPoint ponteiro_;
 };
@@ -661,7 +726,8 @@ int uso()
 {
 	fputs("uso: lume-som\n"
 	      "     lume-som --resumo\n"
-	      "     lume-som --foto SAIDA.png [--grafo]\n",
+	      "     lume-som --foto SAIDA.png [--grafo]\n"
+	      "     lume-som --gravar SEGUNDOS   (o botão Gravar: um .wav na pasta Música)\n",
 	      stderr);
 	return 2;
 }
@@ -688,6 +754,23 @@ int main(int argc, char **argv)
 		for (const NoSom &n : s.nos)
 			printf("%d %s \"%s\" %d%%%s%s\n", n.id, qPrintable(n.tipo), qPrintable(n.titulo()), qRound(n.volume * 100),
 			       n.mudo ? " mudo" : "", n.nivel[0] > 0.001 || n.nivel[1] > 0.001 ? " tocando" : "");
+		return 0;
+	}
+	// Grava S segundos pelo botão da janela (os testes) e diz o arquivo.
+	if (a.size() == 3 && a[1] == "--gravar") {
+		Janela j;
+		j.alternarGravacao();
+		const QString arq = j.arquivoGravando();
+		if (arq.isEmpty()) {
+			printf("sem o servidor\n");
+			return 1;
+		}
+		QTimer::singleShot(int(a[2].toDouble() * 1000), &app, [&] {
+			j.alternarGravacao();
+			app.quit();
+		});
+		app.exec();
+		printf("%s\n", qPrintable(arq));
 		return 0;
 	}
 	if (a.size() >= 3 && a[1] == "--foto") {

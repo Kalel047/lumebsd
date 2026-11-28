@@ -11,6 +11,8 @@
 .Fl -resumo
 .Nm
 .Fl -foto Ar saida.png Op Fl -grafo
+.Nm
+.Fl -gravar Ar segundos
 .Sh DESCRIPTION
 Mostra o que o servidor de mídia,
 .Xr lume-midia 1 ,
@@ -27,6 +29,14 @@ Arrastar da saída de um nó (o círculo à direita) até outro liga; o botão
 direito numa ligação desliga, e num nó tem mudo, volume, tirar (os
 geradores e gravadores) e um tom de 440 Hz.
 .Pp
+.Dq Gravar
+grava o que a mesa toca num
+.Pa .wav
+na pasta Música
+.Pq Pa Gravação_DATA_HORA.wav ;
+o mesmo botão para.
+Fechar a janela também para.
+.Pp
 No alto, a saída, o período, o que a placa guarda e se a thread do
 servidor é de tempo real.
 Sem o servidor, a janela o oferece para iniciar.
@@ -35,6 +45,10 @@ Sem o servidor, a janela o oferece para iniciar.
 os nós, como a janela os vê.
 .It Fl -foto Ar saida.png Op Fl -grafo
 desenha a janela (a mesa, ou o grafo) num arquivo.
+.It Fl -gravar Ar segundos
+grava pelo botão por
+.Ar segundos
+e escreve o arquivo.
 .El
 .Sh SEE ALSO
 .Xr lume-midia 1

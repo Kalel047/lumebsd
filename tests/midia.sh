@@ -105,6 +105,14 @@ if [ -n "$SOM" ]; then
 E
 	diff -u "$T/som-esperado.txt" "$T/som.txt" || erro "lume-som --resumo"
 	"$SOM" --foto "$T/mesa.png" && "$SOM" --foto "$T/grafo.png" --grafo && [ -s "$T/mesa.png" ] && [ -s "$T/grafo.png" ] || erro "lume-som --foto"
+	# O botão Gravar: um .wav na pasta Música, com o que a mesa toca; e o
+	# gravador sai do servidor quando para.
+	mkdir -p "$T/casa"
+	g=$(HOME="$T/casa" XDG_CONFIG_HOME="$T/casa/.config" "$SOM" --gravar 0.5)
+	case $g in "$T"/casa/*/Gravação_*.wav) ;; *) erro "lume-som --gravar: $g" ;; esac
+	set -- $(wav "$g")
+	[ "$1" = "0.50" ] && [ "$2" -ge 990 ] && [ "$2" -le 1010 ] || erro "a gravação da mesa: $*"
+	"$M" --nos | grep -q gravador && erro "o gravador ficou depois de parar"
 fi
 "$M" --remover "$id" >/dev/null; sleep 0.1
 "$M" --nos | grep -q gerador && erro "--remover"
