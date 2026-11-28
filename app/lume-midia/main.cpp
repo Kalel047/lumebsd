@@ -25,6 +25,7 @@
 #include <pthread.h>
 #include <sched.h>
 #include <sys/ioctl.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 
 #if __has_include(<sys/soundcard.h>)
@@ -726,7 +727,14 @@ int servir()
 			s.saida->abrir(s.periodo, erro);
 		}
 	}
-	mlockall(MCL_CURRENT | MCL_FUTURE);
+	// Sem ir para o swap; só onde o limite deixa (o root, ou um limite
+	// infinito): com o MCL_FUTURE e um limite pequeno, toda alocação depois
+	// passa a falhar (até a pilha da thread de tempo real).
+	{
+		rlimit r;
+		if (getrlimit(RLIMIT_MEMLOCK, &r) == 0 && r.rlim_cur == RLIM_INFINITY)
+			mlockall(MCL_CURRENT | MCL_FUTURE);
+	}
 	signal(SIGPIPE, SIG_IGN);
 
 	// O SIGTERM acorda o poll por um par de sockets.
