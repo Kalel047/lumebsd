@@ -1034,7 +1034,6 @@ int latencia(int vezes)
 			}
 			escrito += n.escrever(silencio.data(), uint32_t(periodo));
 		}
-		n.observarRelogio();
 		// Mede as que já tocaram (o marco passou do quadro).
 		for (auto it = pendentes.begin(); it != pendentes.end();) {
 			if (n.anel()->lido.load() > it->quadro + uint64_t(periodo) && n.anel()->marcoQuadro.load() > it->quadro) {
@@ -1074,7 +1073,8 @@ int impulso()
 	bool foi = false;
 	while (n.aberto()) {
 		const int64_t agora = agoraNs();
-		if (agora - comeco > 900000000LL && n.anel()->marcoQuadro.load() > quadro + periodo)
+		// (Pergunta logo depois de tocar: o anel guarda os marcos de 170 ms.)
+		if (foi && agora - quando > 50000000LL && n.anel()->marcoQuadro.load() > quadro + periodo)
 			break;
 		if (n.naFila() < uint32_t(periodo)) {
 			std::fill(bloco.begin(), bloco.end(), 0.0f);
@@ -1086,7 +1086,6 @@ int impulso()
 			}
 			escrito += n.escrever(bloco.data(), uint32_t(periodo));
 		}
-		n.observarRelogio();
 		usleep(250);
 	}
 	printf("impulso escrito=%lld toca=%lld\n", (long long)quando, (long long)n.quandoToca(quadro));
