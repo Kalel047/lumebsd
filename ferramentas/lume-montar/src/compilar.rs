@@ -110,6 +110,7 @@ fn libs_app(nome: &str) -> &'static [&'static str] {
         "lume-paginas" | "lume-numeros" => &["-lz"],
         // O Palco também toca vídeo (o Qt Multimedia, que vem com o KWin).
         "lume-palco" => &["-lz", "-lQt6Multimedia"],
+        "lume-midia" => &["-lpthread"],
         _ => &[],
     }
 }
