@@ -34,6 +34,17 @@ lume video auto</code></pre>
 <h2>Som</h2>
 <p>O volume fica na bandeja. Para escolher a saída (alto-falante, fone, HDMI), clique com o botão direito no ícone de som, ou abra <span class="menu">Configurações do Sistema › Som</span>.</p>
 
+<h3>A mesa de som e o servidor de mídia</h3>
+<p>Como o Media Kit do BeOS, o LumeBSD tem um servidor de mídia próprio, de baixa latência, que entra com a sessão: o <code>lume-midia</code>. Ele mistura o som dos apps num grafo de nós (os apps, a mesa, a placa, os gravadores), com uma linha de tempo real que toca a cada 2,7 ms. Os outros programas (o navegador, os de vídeo) continuam tocando direto na placa: o FreeBSD mistura tudo.</p>
+<p>A <b>mesa de som</b> (<span class="menu">Menu › Multimídia › Som</span>) mostra o que passa pelo servidor:</p>
+<ul>
+<li><b>Mesa</b>: uma faixa por app, com o medidor, o volume (de 0 a 200%; dois cliques voltam a 100%) e o mudo; à direita, o volume de tudo.</li>
+<li><b>Grafo</b>: os nós e as ligações, como o Cortex do BeOS. Arraste da saída de um nó (o círculo à direita) até outro para ligar; botão direito numa ligação para desligar.</li>
+<li><b>Gravar</b>: grava o que está tocando num <code>.wav</code> na pasta Música.</li>
+</ul>
+<p>No alto da mesa aparece quanto a placa guarda (a latência dela) e se o servidor tem a prioridade de tempo real (o seu usuário está no grupo <code>realtime</code>). Para menos latência, ao custo de mais risco de falhas no som em máquinas fracas: <code>doas sysctl hw.snd.latency=0</code> (o padrão é 2).</p>
+<p>No terminal: <code>lume-midia --estado</code>, <code>lume-midia --nos</code>, <code>lume-midia --tom 440</code>, <code>lume-midia --latencia</code> e <code>lume-midia --tocar musica.wav</code>. Mais em <code>man lume-midia</code> e <code>man lume-som</code>.</p>
+
 <h2>Câmera</h2>
 <p>Câmeras USB funcionam nos apps da web (Meet, Teams, Zoom) e nos programas. O navegador pede permissão na primeira vez.</p>
 

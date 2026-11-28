@@ -84,6 +84,16 @@ Mercados. Dentro de outro app, o gráfico dos Números colado no Páginas e
 no Palco fica vinculado à planilha (o vínculo vai no nome do gráfico no
 `.docx`, `.odt`, `.pptx` e `.odp`) e se atualiza com ela.
 
+## 2.7: o MediaKit
+
+Um servidor de mídia nosso sobre o OSS (`app/lume-midia`), como o Media
+Kit do BeOS: uma thread de tempo real (pelo grupo `realtime` do
+`mac_priority`) processa a cada 2,7 ms um grafo de nós (os apps, geradores,
+a mesa, a saída e gravadores); os apps entregam o som por anéis de memória
+compartilhada sem trava. A mesa de som (`app/lume-som`) mostra as faixas e
+o grafo, como o Cortex, e grava o que toca. A latência de um app fica em
+uns 5 ms mais o que a placa guarda (no FreeBSD, `hw.snd.latency`).
+
 ## 2.x
 
 
@@ -92,8 +102,6 @@ no Palco fica vinculado à planilha (o vínculo vai no nome do gráfico no
   `app/lume-numeros`) e as apresentações na 2.4 (o Palco,
   `app/lume-palco`); na 2.5, o gráfico dos Números colado no Páginas e no
   Palco com os dados.
-- **MediaKit de baixa latência**: um servidor de mídia nosso sobre o OSS, com
-  threads de tempo real e um grafo de nós como o do BeOS (alvo: uns 5 ms).
 - **Compositor próprio** sobre o lume-motor (fase 2 das janelas): abas,
   Replicants e a tinta de forma nativa.
 - **lume-macho**: um módulo de kernel para o Mach-O (como o Linuxulator) e o

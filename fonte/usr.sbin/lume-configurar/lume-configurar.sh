@@ -37,7 +37,7 @@ cabecalho()
 {
 	echo
 	echo "  ============================================================"
-	echo "     LumeBSD 2.6 \"Farol\"  -  assistente de configuração"
+	echo "     LumeBSD 2.7 \"Farol\"  -  assistente de configuração"
 	echo "  ============================================================"
 	echo
 }
@@ -183,8 +183,9 @@ aplicar()
 
 	if [ -n "$USUARIO" ]; then
 		printf '      usuário %s ' "$USUARIO"
-		# wheel: su -; operator: desligar e montar; video: aceleração.
-		grupos=wheel,operator,video
+		# wheel: su -; operator: desligar e montar; video: aceleração;
+		# realtime: a thread de tempo real do servidor de mídia (mac_priority).
+		grupos=wheel,operator,video,realtime
 		pw groupshow webcamd >/dev/null 2>&1 && grupos=$grupos,webcamd
 		printf '%s\n' "$SENHA_USUARIO" | pw useradd -n "$USUARIO" \
 		    -c "$NOME" -m -G "$grupos" -s /bin/sh -h 0 && echo "......... ok"

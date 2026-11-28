@@ -1,0 +1,264 @@
+From 293218fda1c24c03c073728a3e643256158d3d4b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sat, 28 Nov 2026 15:40:13 -0300
+Subject: [PATCH] LumeBSD 2.7: o MediaKit (servidor de midia, mesa de som e
+ tempo real)
+
+---
+ sys/amd64/conf/LUME                               |  2 +-
+ sys/conf/newvers.sh                               |  2 +-
+ sys/sys/copyright.h                               |  2 +-
+ usr.bin/login/motd.template                       |  2 +-
+ usr.bin/lume/lume.c                               |  2 +-
+ usr.sbin/forja/forja.8                            |  2 +-
+ usr.sbin/forja/forja.sh                           |  2 +-
+ usr.sbin/lume-configurar/ajuda/internet.html      | 11 +++++++++++
+ usr.sbin/lume-configurar/lume-configurar.sh       |  7 ++++---
+ usr.sbin/lume-configurar/lume-desktop.sh          |  6 ++++--
+ usr.sbin/lume-configurar/lume-instalar.sh         |  6 +++---
+ usr.sbin/lume-configurar/lume-tema.sh             | 15 +++++++++++++++
+ usr.sbin/lume-configurar/tema/metadata-noite.json |  2 +-
+ usr.sbin/lume-configurar/tema/metadata.json       |  2 +-
+ 14 files changed, 46 insertions(+), 17 deletions(-)
+
+diff --git a/sys/amd64/conf/LUME b/sys/amd64/conf/LUME
+index 0b0c7e39f..a88db27a1 100644
+--- a/sys/amd64/conf/LUME
++++ b/sys/amd64/conf/LUME
+@@ -1,5 +1,5 @@
+ #
+-# LUME -- kernel do LumeBSD 2.6 "Farol" para amd64.
++# LUME -- kernel do LumeBSD 2.7 "Farol" para amd64.
+ # Parte do GENERIC: todos os drivers e módulos, DTrace e ZFS.
+ # Os símbolos de depuração são gerados (o DTrace precisa deles para o CTF),
+ # mas não são instalados (WITHOUT_DEBUG_FILES no src.conf).
+diff --git a/sys/conf/newvers.sh b/sys/conf/newvers.sh
+index 4a3a2d864..5a82ff693 100644
+--- a/sys/conf/newvers.sh
++++ b/sys/conf/newvers.sh
+@@ -50,7 +50,7 @@
+ #
+ 
+ TYPE="LumeBSD"
+-REVISION="2.6"
++REVISION="2.7"
+ BRANCH="FAROL"
+ # Versão do FreeBSD por baixo: o compilador mira nela (x86_64-unknown-freebsd15.1).
+ FREEBSD_REVISION="15.1"
+diff --git a/sys/sys/copyright.h b/sys/sys/copyright.h
+index af9a1d274..4db10117c 100644
+--- a/sys/sys/copyright.h
++++ b/sys/sys/copyright.h
+@@ -30,7 +30,7 @@
+ /* Add a FreeBSD vendor copyright here - or via CFLAGS */
+ #ifndef COPYRIGHT_Vendor
+ #define	COPYRIGHT_Vendor \
+-	"LumeBSD 2.6 \"Farol\" - an independent BSD distribution built on FreeBSD.\n"
++	"LumeBSD 2.7 \"Farol\" - an independent BSD distribution built on FreeBSD.\n"
+ #endif
+ 
+ /* FreeBSD */
+diff --git a/usr.bin/login/motd.template b/usr.bin/login/motd.template
+index acc10a101..657a1b177 100644
+--- a/usr.bin/login/motd.template
++++ b/usr.bin/login/motd.template
+@@ -1,5 +1,5 @@
+ 
+-   LumeBSD 2.6 "Farol"  -  luz firme sobre fundação BSD
++   LumeBSD 2.7 "Farol"  -  luz firme sobre fundação BSD
+ 
+    Este é o LumeBSD, uma distribuição BSD independente construída
+    a partir do código-fonte do FreeBSD.
+diff --git a/usr.bin/lume/lume.c b/usr.bin/lume/lume.c
+index 50eea72db..e42bb3d86 100644
+--- a/usr.bin/lume/lume.c
++++ b/usr.bin/lume/lume.c
+@@ -35,7 +35,7 @@
+ #include <unistd.h>
+ 
+ #define	LUME_NAME	"LumeBSD"
+-#define	LUME_VERSION	"2.6"
++#define	LUME_VERSION	"2.7"
+ #define	LUME_CODENAME	"Farol"
+ #define	LUME_MARCA	"/var/db/lume/configurado"
+ #define	LUME_ASSISTENTE	"/usr/sbin/lume-configurar"
+diff --git a/usr.sbin/forja/forja.8 b/usr.sbin/forja/forja.8
+index 21f75e946..c71283b43 100644
+--- a/usr.sbin/forja/forja.8
++++ b/usr.sbin/forja/forja.8
+@@ -80,7 +80,7 @@ segue com a que já existe.
+ A árvore de ports confere a versão do sistema; como o
+ .Xr uname 1
+ do LumeBSD diz
+-.Dq 2.6-FAROL ,
++.Dq 2.7-FAROL ,
+ a forja passa a ela a versão do FreeBSD por baixo
+ .Pq Va _OSRELEASE ,
+ tirada de
+diff --git a/usr.sbin/forja/forja.sh b/usr.sbin/forja/forja.sh
+index a4fffa6e3..e84ffeb13 100644
+--- a/usr.sbin/forja/forja.sh
++++ b/usr.sbin/forja/forja.sh
+@@ -25,7 +25,7 @@ LOGS=/var/log/forja
+ PORTS=${PORTSDIR:-/usr/ports}
+ 
+ # Para a árvore de ports e os programas que ela compila, o sistema é o
+-# FreeBSD por baixo do LumeBSD: o uname diz "LumeBSD 2.6-FAROL", que o
++# FreeBSD por baixo do LumeBSD: o uname diz "LumeBSD 2.7-FAROL", que o
+ # configure dos programas não conhece. A versão vem do kern.osreldate
+ # (1501000 -> 15.1-RELEASE); o uname(1) respeita UNAME_s e UNAME_r, e os
+ # ports repassam essas variáveis para cada compilação.
+diff --git a/usr.sbin/lume-configurar/ajuda/internet.html b/usr.sbin/lume-configurar/ajuda/internet.html
+index 4906c6350..601851a6e 100644
+--- a/usr.sbin/lume-configurar/ajuda/internet.html
++++ b/usr.sbin/lume-configurar/ajuda/internet.html
+@@ -34,6 +34,17 @@ lume video auto</code></pre>
+ <h2>Som</h2>
+ <p>O volume fica na bandeja. Para escolher a saída (alto-falante, fone, HDMI), clique com o botão direito no ícone de som, ou abra <span class="menu">Configurações do Sistema › Som</span>.</p>
+ 
++<h3>A mesa de som e o servidor de mídia</h3>
++<p>Como o Media Kit do BeOS, o LumeBSD tem um servidor de mídia próprio, de baixa latência, que entra com a sessão: o <code>lume-midia</code>. Ele mistura o som dos apps num grafo de nós (os apps, a mesa, a placa, os gravadores), com uma linha de tempo real que toca a cada 2,7 ms. Os outros programas (o navegador, os de vídeo) continuam tocando direto na placa: o FreeBSD mistura tudo.</p>
++<p>A <b>mesa de som</b> (<span class="menu">Menu › Multimídia › Som</span>) mostra o que passa pelo servidor:</p>
++<ul>
++<li><b>Mesa</b>: uma faixa por app, com o medidor, o volume (de 0 a 200%; dois cliques voltam a 100%) e o mudo; à direita, o volume de tudo.</li>
++<li><b>Grafo</b>: os nós e as ligações, como o Cortex do BeOS. Arraste da saída de um nó (o círculo à direita) até outro para ligar; botão direito numa ligação para desligar.</li>
++<li><b>Gravar</b>: grava o que está tocando num <code>.wav</code> na pasta Música.</li>
++</ul>
++<p>No alto da mesa aparece quanto a placa guarda (a latência dela) e se o servidor tem a prioridade de tempo real (o seu usuário está no grupo <code>realtime</code>). Para menos latência, ao custo de mais risco de falhas no som em máquinas fracas: <code>doas sysctl hw.snd.latency=0</code> (o padrão é 2).</p>
++<p>No terminal: <code>lume-midia --estado</code>, <code>lume-midia --nos</code>, <code>lume-midia --tom 440</code>, <code>lume-midia --latencia</code> e <code>lume-midia --tocar musica.wav</code>. Mais em <code>man lume-midia</code> e <code>man lume-som</code>.</p>
++
+ <h2>Câmera</h2>
+ <p>Câmeras USB funcionam nos apps da web (Meet, Teams, Zoom) e nos programas. O navegador pede permissão na primeira vez.</p>
+ 
+diff --git a/usr.sbin/lume-configurar/lume-configurar.sh b/usr.sbin/lume-configurar/lume-configurar.sh
+index 2746c273d..2f6d908cb 100644
+--- a/usr.sbin/lume-configurar/lume-configurar.sh
++++ b/usr.sbin/lume-configurar/lume-configurar.sh
+@@ -37,7 +37,7 @@ cabecalho()
+ {
+ 	echo
+ 	echo "  ============================================================"
+-	echo "     LumeBSD 2.6 \"Farol\"  -  assistente de configuração"
++	echo "     LumeBSD 2.7 \"Farol\"  -  assistente de configuração"
+ 	echo "  ============================================================"
+ 	echo
+ }
+@@ -183,8 +183,9 @@ aplicar()
+ 
+ 	if [ -n "$USUARIO" ]; then
+ 		printf '      usuário %s ' "$USUARIO"
+-		# wheel: su -; operator: desligar e montar; video: aceleração.
+-		grupos=wheel,operator,video
++		# wheel: su -; operator: desligar e montar; video: aceleração;
++		# realtime: a thread de tempo real do servidor de mídia (mac_priority).
++		grupos=wheel,operator,video,realtime
+ 		pw groupshow webcamd >/dev/null 2>&1 && grupos=$grupos,webcamd
+ 		printf '%s\n' "$SENHA_USUARIO" | pw useradd -n "$USUARIO" \
+ 		    -c "$NOME" -m -G "$grupos" -s /bin/sh -h 0 && echo "......... ok"
+diff --git a/usr.sbin/lume-configurar/lume-desktop.sh b/usr.sbin/lume-configurar/lume-desktop.sh
+index 455d68105..fc2cfa197 100644
+--- a/usr.sbin/lume-configurar/lume-desktop.sh
++++ b/usr.sbin/lume-configurar/lume-desktop.sh
+@@ -76,12 +76,14 @@ fi
+ 
+ sysrc -q dbus_enable=YES sddm_enable=YES webcamd_enable=YES cupsd_enable=YES \
+     lume_video_enable=YES >/dev/null
+-sysrc -q kld_list+="cuse" >/dev/null
+-# Quem é do grupo wheel ganha vídeo e câmera.
++sysrc -q kld_list+="cuse mac_priority" >/dev/null
++# Quem é do grupo wheel ganha vídeo, câmera e o tempo real do som (o
++# servidor de mídia, pelo mac_priority).
+ for u in $(pw groupshow wheel | awk -F: '{print $4}' | tr ',' ' '); do
+ 	[ "$u" = root ] && continue
+ 	pw groupmod video -m "$u" 2>/dev/null
+ 	pw groupmod webcamd -m "$u" 2>/dev/null
++	pw groupmod realtime -m "$u" 2>/dev/null
+ done
+ 
+ # O indexador de arquivos do KDE (Baloo) sem pasta nenhuma para indexar: o
+diff --git a/usr.sbin/lume-configurar/lume-instalar.sh b/usr.sbin/lume-configurar/lume-instalar.sh
+index 06f27bb31..b2658529a 100644
+--- a/usr.sbin/lume-configurar/lume-instalar.sh
++++ b/usr.sbin/lume-configurar/lume-instalar.sh
+@@ -63,7 +63,7 @@ roda()
+     morrer "lume instalar roda a partir do pendrive do LumeBSD"
+ : > "$LOG"
+ 
+-printf "\n  ${NEGRITO}LumeBSD 2.6 \"Farol\" - instalação${FIM}\n\n"
++printf "\n  ${NEGRITO}LumeBSD 2.7 \"Farol\" - instalação${FIM}\n\n"
+ 
+ # --- 1. escolher o disco ------------------------------------------------
+ 
+@@ -275,7 +275,7 @@ case "$(sysctl -n hw.model 2>/dev/null)" in
+ *)	ucode=intel-ucode.bin; sensor=coretemp ;;
+ esac
+ cat > "$ALVO/boot/loader.conf" <<EOF
+-# LumeBSD 2.6 - notebook
++# LumeBSD 2.7 - notebook
+ zfs_load="YES"
+ aesni_load="YES"
+ geom_eli_load="YES"
+@@ -307,7 +307,7 @@ echo 'kern.corefile=/var/crash/%N.%P.core' >> "$ALVO/etc/sysctl.conf"
+ # Ports usados direto (sem a forja): a versão do FreeBSD por baixo.
+ cat >> "$ALVO/etc/make.conf" <<'EOF'
+ # LumeBSD: para a árvore de ports, o sistema é o FreeBSD por baixo. O uname
+-# diz "LumeBSD 2.6-FAROL", que o configure dos programas não conhece; a
++# diz "LumeBSD 2.7-FAROL", que o configure dos programas não conhece; a
+ # versão vem do kern.osreldate (1501000 -> 15.1-RELEASE).
+ .if !defined(_OSRELEASE)
+ _LUME_OSREL!=	/sbin/sysctl -n kern.osreldate
+diff --git a/usr.sbin/lume-configurar/lume-tema.sh b/usr.sbin/lume-configurar/lume-tema.sh
+index cc7a28b21..621ef7c8c 100644
+--- a/usr.sbin/lume-configurar/lume-tema.sh
++++ b/usr.sbin/lume-configurar/lume-tema.sh
+@@ -332,6 +332,21 @@ integrar()
+ 		padrao_mime "application/vnd.openxmlformats-officedocument.presentationml.presentation application/vnd.oasis.opendocument.presentation" \
+ 		    lume-palco.desktop
+ 	fi
++	# O MediaKit: o servidor de mídia entra com a sessão e a mesa de som vai
++	# para o menu. A thread de tempo real dele, para quem é do wheel, pelo
++	# grupo realtime do mac_priority(4) (sem root).
++	if [ -x /usr/bin/lume-midia ]; then
++		instalar $A/lume-midia.desktop $XDG/autostart/lume-midia.desktop 0644
++		sysrc -q kld_list+="mac_priority" >/dev/null
++		kldload -n mac_priority 2>/dev/null
++		for u in $(pw groupshow wheel | awk -F: '{print $4}' | tr ',' ' '); do
++			[ "$u" = root ] && continue
++			pw groupmod realtime -m "$u" 2>/dev/null
++		done
++	fi
++	if [ -x /usr/bin/lume-som ]; then
++		instalar $A/lume-som.desktop $P/share/applications/lume-som.desktop 0644
++	fi
+ 	# A mesa dos replicantes (pedaços vivos dos apps na área de trabalho,
+ 	# como no BeOS): entra com a sessão e traz de volta os que estavam lá.
+ 	if [ -x /usr/bin/lume-mesa ]; then
+diff --git a/usr.sbin/lume-configurar/tema/metadata-noite.json b/usr.sbin/lume-configurar/tema/metadata-noite.json
+index b2d369d1a..244526f17 100644
+--- a/usr.sbin/lume-configurar/tema/metadata-noite.json
++++ b/usr.sbin/lume-configurar/tema/metadata-noite.json
+@@ -5,7 +5,7 @@
+         "Id": "org.lumebsd.papel-noite",
+         "License": "BSD-2-Clause",
+         "Name": "Papel noite (LumeBSD)",
+-        "Version": "2.6"
++        "Version": "2.7"
+     },
+     "KPackageStructure": "Plasma/LookAndFeel",
+     "X-Plasma-APIVersion": "2"
+diff --git a/usr.sbin/lume-configurar/tema/metadata.json b/usr.sbin/lume-configurar/tema/metadata.json
+index 47978d2a7..94b8a7e71 100644
+--- a/usr.sbin/lume-configurar/tema/metadata.json
++++ b/usr.sbin/lume-configurar/tema/metadata.json
+@@ -5,7 +5,7 @@
+         "Id": "org.lumebsd.papel",
+         "License": "BSD-2-Clause",
+         "Name": "Papel (LumeBSD)",
+-        "Version": "2.6"
++        "Version": "2.7"
+     },
+     "KPackageStructure": "Plasma/LookAndFeel",
+     "X-Plasma-APIVersion": "2"
+-- 
+2.43.0
+

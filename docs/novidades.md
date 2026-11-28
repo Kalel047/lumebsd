@@ -1,3 +1,21 @@
+# LumeBSD 2.7 "Farol"
+
+O MediaKit, como o do BeOS: um servidor de mídia próprio, de baixa latência, e a mesa de som.
+
+## O servidor de mídia (`lume-midia`)
+
+- **Entra com a sessão** e mistura o som dos apps num **grafo de nós**: os apps que tocam e que gravam, geradores de tom, a mesa, a placa e gravadores em .wav. Os nós se ligam e desligam ao vivo.
+- **Tempo real:** uma linha de tempo real toca a cada **2,7 ms** (128 quadros a 48 kHz). O seu usuário entra no grupo `realtime` do FreeBSD, então isso funciona sem ser root.
+- **Os apps entregam o som** por memória compartilhada, num anel sem trava: a linha de tempo real nunca espera por um app.
+- **Os outros programas continuam tocando** (o navegador, os de vídeo): o FreeBSD mistura tudo na placa.
+- **No terminal:** `lume-midia --estado`, `--nos`, `--tom 440`, `--tocar musica.wav`, `--gravar saida.wav 10` e `--latencia`, que mede quanto tempo o som de um app leva até a placa.
+
+## A mesa de som (`lume-som`)
+
+- **Mesa:** uma faixa por app, com o medidor, o volume (de 0 a 200%) e o mudo; à direita, o volume de tudo.
+- **Grafo:** os nós e as ligações, como o Cortex do BeOS. Arraste da saída de um nó até outro para ligar; botão direito numa ligação para desligar.
+- **Gravar:** grava o que está tocando num .wav na pasta Música.
+
 # LumeBSD 2.6 "Farol"
 
 Os Replicants, como no BeOS: pedaços vivos dos apps na área de trabalho e dentro de outros apps.
