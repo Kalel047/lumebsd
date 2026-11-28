@@ -19,8 +19,8 @@ su -m kalel -c 'lume-midia --tocar /tmp/acorde.wav'; sleep 0.5
 su -m kalel -c 'lume-midia --estado; lume-midia --nos'; cat /tmp/midia.log /tmp/outro.log
 MONITOR stopcapture 0
 fetch -qo /tmp/lume-som $R/lume-som; install -m 555 /tmp/lume-som /usr/bin/lume-som; ldd /usr/bin/lume-som | grep -c "not found"
-eval "$S"; su -m kalel -c 'cd /tmp; lume-midia --tom 440 40 >/dev/null 2>&1 & lume-midia --tocar /tmp/acorde.wav >/dev/null 2>&1 & daemon -f lume-midia --gerador 660 0.1; daemon -f -o /tmp/grav.log lume-midia --gravador /tmp/teste-gravador.wav; sleep 0.5; env HOME=/home/kalel daemon -f lume-som'; sleep 12
+eval "$S"; su -m kalel -c 'cd /tmp; lume-midia --tom 440 40 >/dev/null 2>&1 & lume-midia --tocar /tmp/acorde.wav >/dev/null 2>&1 & daemon -f lume-midia --gerador 660 0.1; daemon -f -o /tmp/grav.log lume-midia --gravador /tmp/teste-gravador.wav; sleep 0.5; env HOME=/home/kalel daemon -f lume-som'; sleep 50
 FOTO som-1-mesa
-eval "$S"; w=$(xdotool search --classname lume-som | head -1); xdotool windowactivate --sync $w key ctrl+2; sleep 2
+eval "$S"; w=$(xdotool search --classname lume-som | head -1); xdotool windowactivate --sync $w key ctrl+2; sleep 8
 FOTO som-2-grafo
 su -m kalel -c 'lume-midia --nos; lume-som --resumo'; pkill -u kalel lume-som
