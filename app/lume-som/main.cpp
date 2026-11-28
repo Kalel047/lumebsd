@@ -18,6 +18,7 @@
 #include <QContextMenuEvent>
 #include <QDateTime>
 #include <QDir>
+#include <QKeyEvent>
 #include <QStandardPaths>
 #include <QFontDatabase>
 #include <QMenu>
@@ -300,6 +301,23 @@ protected:
 			desenharGrafo(p, area);
 		else
 			desenharMesa(p, area);
+	}
+
+	// Ctrl+1: a mesa; Ctrl+2: o grafo; Ctrl+R: gravar (ou parar).
+	void keyPressEvent(QKeyEvent *e) override
+	{
+		if (e->modifiers() & Qt::ControlModifier) {
+			if (e->key() == Qt::Key_1 || e->key() == Qt::Key_2) {
+				grafo = e->key() == Qt::Key_2;
+				update();
+				return;
+			}
+			if (e->key() == Qt::Key_R && s_.vivo) {
+				alternarGravacao();
+				return;
+			}
+		}
+		QWidget::keyPressEvent(e);
 	}
 
 	void mousePressEvent(QMouseEvent *e) override
