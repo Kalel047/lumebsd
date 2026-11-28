@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- Som do LumeBSD: três faders de uma mesa de som (tema Papel). -->
+  <circle cx="32" cy="32" r="30" fill="#f2efe8" stroke="#222" stroke-width="2"/>
+  <path d="M21 16 v32 M32 16 v32 M43 16 v32" stroke="#222" stroke-width="2" stroke-linecap="round"/>
+  <rect x="16" y="34" width="10" height="5" fill="#222"/>
+  <rect x="27" y="22" width="10" height="5" fill="#222"/>
+  <rect x="38" y="29" width="10" height="5" fill="#222"/>
+</svg>

@@ -1,0 +1,40 @@
+.\" SPDX-License-Identifier: BSD-2-Clause
+.Dd November 28, 2026
+.Dt LUME-SOM 1
+.Os LumeBSD
+.Sh NAME
+.Nm lume-som
+.Nd a mesa de som do LumeBSD (o MediaKit)
+.Sh SYNOPSIS
+.Nm
+.Nm
+.Fl -resumo
+.Nm
+.Fl -foto Ar saida.png Op Fl -grafo
+.Sh DESCRIPTION
+Mostra o que o servidor de mídia,
+.Xr lume-midia 1 ,
+está tocando.
+Na
+.Em Mesa ,
+uma faixa por app (e por gerador), com o medidor dos dois canais, o
+volume (de 0 a 200%; dois cliques voltam a 100%) e o mudo; à direita, a
+mesa, o volume de tudo.
+No
+.Em Grafo ,
+como o Cortex do BeOS: os nós e as ligações.
+Arrastar da saída de um nó (o círculo à direita) até outro liga; o botão
+direito numa ligação desliga, e num nó tem mudo, volume, tirar (os
+geradores e gravadores) e um tom de 440 Hz.
+.Pp
+No alto, a saída, o período, o que a placa guarda e se a thread do
+servidor é de tempo real.
+Sem o servidor, a janela o oferece para iniciar.
+.Bl -tag -width Ds
+.It Fl -resumo
+os nós, como a janela os vê.
+.It Fl -foto Ar saida.png Op Fl -grafo
+desenha a janela (a mesa, ou o grafo) num arquivo.
+.El
+.Sh SEE ALSO
+.Xr lume-midia 1

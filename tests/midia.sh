@@ -9,9 +9,11 @@
 # no .wav da saída) bate com o que o servidor diz ao app, e a latência
 # fica perto de dois períodos.
 #
-#   sh tests/midia.sh LUME-MIDIA PASTA
+# Com o LUME-SOM, a mesa de som também: o resumo dos nós, e as duas vistas.
+#
+#   sh tests/midia.sh LUME-MIDIA PASTA [LUME-SOM]
 set -u
-M=$(realpath "$1"); T=$2
+M=$(realpath "$1"); T=$2; SOM=${3:+$(realpath "$3")}
 rm -rf "$T"; mkdir -p "$T"; T=$(realpath "$T")
 export LUME_MIDIA="$T/sock"
 falhou=0
@@ -94,6 +96,16 @@ id=$(cut -d' ' -f2 "$T/g.txt")
 "$M" --ligar 1 "$id" | grep -q "ERRO mesa não liga em gerador" || erro "ligar na entrada de um gerador"
 "$M" --ligar 1 1 | grep -q ERRO || erro "ligar um nó nele mesmo"
 "$M" --remover 1 | grep -q "ERRO" || erro "tirar a mesa"
+if [ -n "$SOM" ]; then
+	"$SOM" --resumo > "$T/som.txt"
+	cat > "$T/som-esperado.txt" <<'E'
+1 mesa "Mesa" 200% tocando
+2 saida "Saída" 100%
+3 gerador "Tom 1000 Hz" 50% tocando
+E
+	diff -u "$T/som-esperado.txt" "$T/som.txt" || erro "lume-som --resumo"
+	"$SOM" --foto "$T/mesa.png" && "$SOM" --foto "$T/grafo.png" --grafo && [ -s "$T/mesa.png" ] && [ -s "$T/grafo.png" ] || erro "lume-som --foto"
+fi
 "$M" --remover "$id" >/dev/null; sleep 0.1
 "$M" --nos | grep -q gerador && erro "--remover"
 kill $G
@@ -145,6 +157,10 @@ PY
 cat "$T/latencia.txt"
 
 grep -q "lume-midia: arquivo" "$T/servidor.log" || erro "o servidor diz a saída"
+if [ -n "$SOM" ]; then
+	[ "$("$SOM" --resumo)" = "sem o servidor" ] || erro "lume-som sem o servidor"
+	"$SOM" --foto "$T/sem.png" || erro "lume-som --foto sem o servidor"
+fi
 [ -e "$T/sock" ] && erro "o socket ficou depois do servidor sair"
 [ $falhou -eq 0 ] && echo "mídia: tudo certo"
 exit $falhou

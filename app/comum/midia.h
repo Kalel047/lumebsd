@@ -341,6 +341,7 @@ public:
 			munmap(a_, tam_);
 		a_ = nullptr;
 		id_ = -1;
+		marcos_.clear();
 	}
 
 	bool aberto() const { return a_ && !a_->fechado.load(); }
@@ -369,20 +370,45 @@ public:
 	// Quanto do que já foi escrito ainda não tocou (em quadros).
 	uint32_t naFila() const { return a_ ? uint32_t(a_->escrito.load() - a_->lido.load()) : 0; }
 
-	// Quando o quadro q (contado desde o começo do anel) toca: ns no
-	// CLOCK_MONOTONIC, pelo relógio da saída que o servidor publica.
-	int64_t quandoToca(uint64_t q) const
+	// Guarda o marco do período de agora (o app chama de tempos em tempos,
+	// mais de uma vez por período, se quer saber quando cada quadro tocou).
+	void observarRelogio()
 	{
+		if (!a_)
+			return;
 		uint64_t mq;
 		int64_t mt;
 		lerMarco(a_, mq, mt);
-		return mt + int64_t((int64_t(q) - int64_t(mq)) * 1000000000LL / int64_t(a_->taxa));
+		if (!mt || (!marcos_.empty() && marcos_.back().first == mq && marcos_.back().second == mt))
+			return;
+		marcos_.push_back({mq, mt});
+		if (marcos_.size() > 512)
+			marcos_.erase(marcos_.begin(), marcos_.begin() + 256);
+	}
+
+	// Quando o quadro q (contado desde o começo do anel) toca: ns no
+	// CLOCK_MONOTONIC. Pelo marco do período que o leu (num período, o
+	// servidor toca o que o anel tem e completa com silêncio: de um período
+	// para o outro, a conta não é uma reta).
+	int64_t quandoToca(uint64_t q)
+	{
+		observarRelogio();
+		if (marcos_.empty())
+			return 0;
+		auto m = marcos_.back();
+		for (auto it = marcos_.rbegin(); it != marcos_.rend(); ++it)
+			if (it->first <= q) {
+				m = *it;
+				break;
+			}
+		return m.second + int64_t((int64_t(q) - int64_t(m.first)) * 1000000000LL / int64_t(a_->taxa));
 	}
 
 	float nivel(int canal) const { return a_ ? bitsParaFloat(a_->nivel[canal & 1].load()) : 0; }
 
 private:
 	Conexao con_;
+	std::vector<std::pair<uint64_t, int64_t>> marcos_;
 	Anel *a_ = nullptr;
 	size_t tam_ = 0;
 	int id_ = -1;

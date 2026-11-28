@@ -1034,6 +1034,7 @@ int latencia(int vezes)
 			}
 			escrito += n.escrever(silencio.data(), uint32_t(periodo));
 		}
+		n.observarRelogio();
 		// Mede as que já tocaram (o marco passou do quadro).
 		for (auto it = pendentes.begin(); it != pendentes.end();) {
 			if (n.anel()->lido.load() > it->quadro + uint64_t(periodo) && n.anel()->marcoQuadro.load() > it->quadro) {
@@ -1085,6 +1086,7 @@ int impulso()
 			}
 			escrito += n.escrever(bloco.data(), uint32_t(periodo));
 		}
+		n.observarRelogio();
 		usleep(250);
 	}
 	printf("impulso escrito=%lld toca=%lld\n", (long long)quando, (long long)n.quandoToca(quadro));
