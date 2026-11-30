@@ -94,6 +94,15 @@
 </ul>
 <pre><code>lume tema animacao esmaecer   # ou refresh, ou nenhuma</code></pre>
 
+<h2>A sessão experimental: o compositor do LumeBSD</h2>
+<p>Na tela de login, a sessão <b>LumeBSD (experimental)</b> abre o <b>lume-moldura</b>, o compositor feito para o LumeBSD: ele desenha direto na placa de vídeo, com o papel e a tinta em cada janela e o quadro assentando como no e-ink; as molduras, as abas, o painel e o menu de programas são desenhados com as letras em curvas, nítidas em qualquer tamanho. O Plasma continua a sessão de todo dia.</p>
+<ul>
+<li><kbd>Super</kbd>+<kbd>Espaço</kbd> (ou o botão <b>Programas</b>) abre o menu: digite para procurar.</li>
+<li><kbd>Ctrl</kbd>+<kbd>Super</kbd>+<kbd>E</kbd> empilha a janela sobre a anterior, como nas abas do Plasma; ou arraste a barra com <kbd>Ctrl</kbd> e solte sobre a barra da outra.</li>
+<li><kbd>Super</kbd>+<kbd>T</kbd> liga e desliga a tinta; <kbd>Print</kbd> guarda uma foto da tela em Imagens.</li>
+</ul>
+<p>É a primeira fase: os programas que só falam X11 ainda não abrem nela (os do Qt, do GTK e o Firefox abrem). Para sair, <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Backspace</kbd> ou <b>Sair da sessão</b> no menu. Se a sessão não abrir pela tela de login, entre num console (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F2</kbd>) e rode <code>lume-moldura --sessao</code>. Mais em <code>man lume-moldura</code>.</p>
+
 <h2>Se a tela ficar lenta</h2>
 <p>O filtro e as animações usam a placa de vídeo. Num computador sem aceleração de vídeo (por exemplo, depois que o LumeBSD voltou ao modo seguro por causa de um driver), tudo é feito pelo processador: o KDE desliga sozinho as animações das janelas, e o filtro pode ficar lento; desligue o filtro com <kbd>Ctrl</kbd>+<kbd>Meta</kbd>+<kbd>T</kbd> e veja <a href="internet.html">a parte de tela e vídeo</a>.</p>
 

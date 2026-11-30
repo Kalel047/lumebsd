@@ -7,6 +7,7 @@
 //!            Programas, o ícone de rede, os atributos dos arquivos, as
 //!            Finanças e os Mercados
 //!   motor    o lume-motor: a biblioteca liblume-motor e a demonstração
+//!   moldura  o lume-moldura, o compositor Wayland (sobre o lume-motor)
 //!   efeitos  os efeitos do KWin (lume_tinta, lume_abas), a decoração Papel
 //!            e as animações em JavaScript
 //!   mac      o lume-macho e o programa de teste do macOS (Mach-O)
@@ -279,6 +280,88 @@ pub fn motor(args: &[String]) {
         novas.push(format!("./usr/include/lume/{h} type=file {RAIZ} mode=0444 tags=package=lume"));
     }
     novas.push(format!("./usr/share/man/man1/lume-motor.1.gz type=file {RAIZ} mode=0444 tags=package=lume"));
+    atualizar_build(&stage, &novas, None);
+}
+
+// --- moldura ---------------------------------------------------------------
+
+const PACOTES_MOLDURA: &[&str] = &["libglvnd", "mesa-libs", "libdrm", "freetype2", "png", "wayland",
+                                   "libinput", "libxkbcommon", "libudev-devd"];
+const FONTES_MOLDURA: &[&str] = &["main.c", "protocolo.c", "assento.c", "janelas.c", "desenho.c",
+                                  "controle.c"];
+const PROTOCOLOS: &[&str] = &["xdg-shell", "xdg-decoration-unstable-v1"];
+const SESSAO_MOLDURA: &str = "usr/share/lume/moldura";
+
+pub const USO_MOLDURA: &str = "uso: lume-montar moldura STAGE PACOTES
+     lume-montar moldura --so-compilar RAIZ PACOTES PASTA
+
+O lume-moldura, o compositor Wayland do LumeBSD: C, sobre a libwayland-server,
+a libinput, o xkbcommon e o lume-motor (a biblioteca do motor vai junto, com a
+troca de quadros sem esperar). Os protocolos (app/lume-moldura/protocolos) viram
+código pelo wayland-scanner daqui. Vai para /usr/bin/lume-moldura, com o manual
+e a sessão da tela de login em /usr/share/lume/moldura (o \"lume tema
+integrar\" a instala).";
+
+fn compilar_moldura(base: &Path, pacotes: &Path, pasta: &Path) {
+    let t = tmp();
+    // O motor primeiro (a biblioteca nova, que a moldura usa).
+    let motor = t.path().join("motor");
+    compilar_motor(base, pacotes, &motor);
+    let (local, raiz) = preparar_raiz(t.path(), base, pacotes, PACOTES_MOLDURA, "montar-moldura");
+    let inc = local.join("include");
+    let gerado = t.path().join("gerado");
+    embutir_papel(&gerado);
+    let fonte = topo().join("app/lume-moldura");
+    let mut cmd = v![llvm("clang"), ALVO, format!("--sysroot={}", s(&raiz)), "-std=c11", "-O2",
+                     "-Wall", "-Wextra", "-Wno-unused-parameter", "-D_XOPEN_SOURCE=700",
+                     "-D__BSD_VISIBLE=1", "-I", s(&gerado), "-I", s(&topo().join("app/lume-motor")),
+                     "-isystem", s(&inc), "-isystem", s(&inc.join("libdrm")),
+                     "-fuse-ld=lld"];
+    for p in PROTOCOLOS {
+        let xml = s(&fonte.join("protocolos").join(format!("{p}.xml")));
+        rodar(&v!["wayland-scanner", "server-header", xml.clone(),
+                  s(&gerado.join(format!("{p}-protocol.h")))], None);
+        rodar(&v!["wayland-scanner", "private-code", xml,
+                  s(&gerado.join(format!("{p}-protocol.c")))], None);
+        cmd.push(s(&gerado.join(format!("{p}-protocol.c"))));
+    }
+    cmd.extend(FONTES_MOLDURA.iter().map(|a| s(&fonte.join(a))));
+    criar_pastas(pasta);
+    let prog = pasta.join("lume-moldura");
+    cmd.extend(v!["-o", s(&prog), format!("-L{}", s(&motor)), "-llume-motor",
+                  format!("-L{}/lib", s(&local)), "-lwayland-server", "-linput", "-lxkbcommon",
+                  "-ldrm", "-lEGL", "-lGLESv2", "-lm", "-Wl,-rpath,/usr/local/lib",
+                  "-Wl,--allow-shlib-undefined"]);
+    rodar(&cmd, None);
+    strip(&prog, &["--strip-unneeded"]);
+    for f in ["liblume-motor.so.1", "lume-motor"] {
+        copiar(motor.join(f), pasta.join(f));
+    }
+    println!("moldura: lume-moldura ({} KiB)", tamanho(&prog) / 1024);
+}
+
+pub fn moldura(args: &[String]) {
+    if let Some(a) = modo_ci(args, 3) {
+        compilar_moldura(&a[0], &a[1], &a[2]);
+        return;
+    }
+    if args.len() != 2 {
+        sair(USO_MOLDURA);
+    }
+    let (stage, pacotes) = (absoluto(&args[0]), absoluto(&args[1]));
+    let t = tmp();
+    compilar_moldura(&stage, &pacotes, t.path());
+    copiar(t.path().join("lume-moldura"), stage.join("usr/bin/lume-moldura"));
+    let fonte = topo().join("app/lume-moldura");
+    gzip(&fonte.join("lume-moldura.1"), &stage.join("usr/share/man/man1/lume-moldura.1.gz"));
+    criar_pastas(stage.join(SESSAO_MOLDURA));
+    copiar(fonte.join("lume-moldura.desktop"), stage.join(SESSAO_MOLDURA).join("lume-moldura.desktop"));
+    let novas = vec![
+        format!("./usr/bin/lume-moldura type=file {RAIZ} mode=0555 tags=package=lume"),
+        format!("./usr/share/man/man1/lume-moldura.1.gz type=file {RAIZ} mode=0444 tags=package=lume"),
+        format!("./{SESSAO_MOLDURA} type=dir {RAIZ} mode=0755 tags=package=lume"),
+        format!("./{SESSAO_MOLDURA}/lume-moldura.desktop type=file {RAIZ} mode=0444 tags=package=lume"),
+    ];
     atualizar_build(&stage, &novas, None);
 }
 

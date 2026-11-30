@@ -6,6 +6,7 @@
 //!   pacotes       baixa e confere pacotes do FreeBSD 15
 //!   app           compila os apps em Qt e os põe no stage
 //!   motor         compila o lume-motor (a biblioteca e a demonstração)
+//!   moldura       compila o lume-moldura (o compositor Wayland)
 //!   efeitos       compila os efeitos e a decoração do KWin
 //!   mac           compila o lume-macho e o programa de teste do macOS
 //!   fonte         gera e confere a cópia legível fonte/ dos patches
@@ -35,6 +36,7 @@ const USO: &str = "uso: lume-montar SUBCOMANDO [argumentos]
   pacotes [--sem-dependencias] DESTINO pacote...
   app STAGE QT6BASE.pkg          | app --so-compilar RAIZ QT6BASE.pkg PASTA
   motor STAGE PACOTES            | motor --so-compilar RAIZ PACOTES PASTA
+  moldura STAGE PACOTES          | moldura --so-compilar RAIZ PACOTES PASTA
   efeitos STAGE PACOTES          | efeitos --so-compilar RAIZ PACOTES PASTA
   mac STAGE                      | mac --so-compilar RAIZ PASTA
   fonte gerar|conferir SRC
@@ -56,6 +58,7 @@ fn main() {
         "pacotes" => pacotes::main(resto),
         "app" => compilar::app(resto),
         "motor" => compilar::motor(resto),
+        "moldura" => compilar::moldura(resto),
         "efeitos" => compilar::efeitos(resto),
         "mac" => compilar::mac(resto),
         "fonte" => fonte::main(resto),

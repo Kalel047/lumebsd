@@ -1,0 +1,376 @@
+/*
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * lume-moldura: o compositor Wayland do LumeBSD.
+ *
+ * Um servidor Wayland feito aqui, sem biblioteca de compositor por baixo:
+ * só a libwayland-server (o protocolo), a libinput (teclado e mouse), o
+ * xkbcommon (o mapa do teclado) e o lume-motor (a tela pelo DRM/KMS, o
+ * texto vetorial e o papel). As janelas dos programas viram texturas na
+ * GPU; cada uma passa pela tinta do e-ink (as fotos e os vídeos ficam com
+ * cor) e o quadro inteiro assenta sobre o anterior (a viscosidade). As
+ * molduras, as abas, o painel e o menu de programas são desenhados pelo
+ * motor, com as letras em curvas.
+ *
+ * Arquivos:
+ *   main.c        a linha de comando, a tela (DRM ou sem tela), o laço
+ *   protocolo.c   wl_compositor, wl_surface, wl_subcompositor, wl_output,
+ *                 xdg_wm_base (janelas e menus), a decoração do servidor
+ *   assento.c     wl_seat (teclado e ponteiro), a área de transferência,
+ *                 a libinput e o serviço "assento" do vigia
+ *   janelas.c     o gerente de janelas: lugar, foco, mover, redimensionar,
+ *                 maximizar, as pilhas de abas, os atalhos, o menu
+ *   desenho.c     o desenho na GPU (GLES 3), a tinta, a viscosidade
+ *   controle.c    o socket de controle (fotos e testes) e os programas
+ */
+#ifndef LUME_MOLDURA_H
+#define LUME_MOLDURA_H
+
+#include <limits.h>
+#include <stdbool.h>
+#include <stdint.h>
+
+#include <GLES3/gl31.h>
+#include <wayland-server-core.h>
+#include <wayland-server-protocol.h>
+#include <xkbcommon/xkbcommon.h>
+
+#include "xdg-shell-protocol.h"
+#include "xdg-decoration-unstable-v1-protocol.h"
+
+#include "motor.h"
+#include "saida.h"
+
+#define VERSAO_MOLDURA	"2.8"
+
+#define BARRA		30	/* a barra de título (as abas) */
+#define PAINEL		30	/* o painel no alto da tela */
+#define BORDA		6	/* a margem invisível de redimensionar */
+#define MAX_PILHA	16	/* janelas numa pilha de abas */
+#define MAX_TECLAS	32
+
+/* Os botões e algumas teclas do evdev (linux/input-event-codes.h), aqui
+ * para não depender do cabeçalho. */
+#define BTN_ESQ		0x110
+#define BTN_DIR		0x111
+#define BTN_MEIO	0x112
+
+struct item_painel {
+	struct janela *j;
+	int x, w;
+};
+
+#define MENU_X		4
+#define MENU_W		400
+#define MENU_ITEM	28
+#define MENU_ITENS	16
+
+struct moldura;
+struct janela;
+struct xsup;
+
+enum papel {
+	P_NENHUM,
+	P_XDG,		/* uma janela ou um menu (xdg_surface) */
+	P_SUB,		/* uma subsuperfície */
+	P_CURSOR,
+};
+
+/* Uma wl_surface. */
+struct sup {
+	struct wl_resource *res;
+	struct moldura *m;
+	/* o que o cliente mandou e ainda não confirmou (commit) */
+	struct wl_resource *p_buf;
+	struct wl_listener p_buf_morreu;
+	bool p_anexou;
+	int p_dx, p_dy;
+	int p_escala;
+	bool p_dano;
+	struct wl_list p_quadros;	/* wl_callback (frame) */
+	/* o que vale */
+	GLuint tex;
+	int tw, th;			/* o buffer, em pixels */
+	int w, h;			/* a superfície (buffer / escala) */
+	int escala;
+	bool opaca;			/* XRGB: sem alfa */
+	bool tem_buffer;
+	struct wl_list quadros;
+	enum papel papel;
+	struct xsup *xdg;
+	struct sub *sub;		/* se é uma subsuperfície */
+	struct wl_list subs;		/* struct sub.link, de baixo para cima */
+	struct wl_list link;		/* moldura.sups */
+	int cursor_hx, cursor_hy;
+};
+
+struct sub {
+	struct wl_resource *res;
+	struct sup *s, *pai;
+	int x, y, px, py;
+	bool p_pos;
+	struct wl_list link;		/* sup.subs do pai */
+};
+
+/* Um xdg_surface: a base de uma janela (toplevel) ou de um menu (popup). */
+struct xsup {
+	struct wl_resource *res;
+	struct sup *s;
+	struct janela *j;
+	struct popup *p;
+	int gx, gy, gw, gh;		/* a geometria (sem a sombra do cliente) */
+	bool tem_geo;
+	int pgx, pgy, pgw, pgh;
+	bool p_geo;
+	uint32_t serial;		/* o último configure mandado */
+	bool configurou;		/* já mandou o primeiro configure */
+	bool confirmou;			/* o cliente já respondeu (ack) */
+};
+
+/* Uma pilha de abas: as janelas dividem um lugar; uma aparece. */
+struct pilha {
+	struct janela *j[MAX_PILHA];
+	int n;
+	int atual;
+};
+
+struct janela {
+	struct wl_resource *res;
+	struct xsup *xs;
+	struct moldura *m;
+	int id;
+	char titulo[256];
+	char app[128];
+	int x, y;			/* o canto do conteúdo na tela */
+	int w, h;			/* o tamanho pedido (0: o cliente escolhe) */
+	bool max, cheia, minimizada, mapeada, colocada;
+	int min_w, min_h, max_w, max_h;
+	int antes_x, antes_y, antes_w, antes_h;
+	bool ssd;			/* a moldura é nossa */
+	struct wl_resource *deco;
+	struct pilha *pilha;
+	struct janela *pai;
+	GLuint barra_tex;
+	int barra_w;
+	bool barra_suja;
+	float tinta;			/* 1: e-ink; 0: as cores (fotos, vídeo) */
+	bool redimensionando;
+	struct wl_list link;		/* moldura.janelas, de baixo para cima */
+};
+
+struct posic {
+	int w, h;
+	int ax, ay, aw, ah;
+	uint32_t ancora, gravidade, ajuste;
+	int ox, oy;
+};
+
+struct popup {
+	struct wl_resource *res;
+	struct xsup *xs;
+	struct xsup *pai;
+	struct posic pos;
+	int x, y, w, h;			/* em relação à geometria do pai */
+	bool grab;
+	bool mapeado;
+	struct wl_list link;		/* moldura.popups, de baixo para cima */
+};
+
+struct programa {
+	char nome[128];
+	char exec[512];
+};
+
+/* A área de transferência: o que um cliente ofereceu (wl_data_source). */
+struct fonte_dados {
+	struct wl_resource *res;
+	struct moldura *m;
+	char *tipos[32];
+	int ntipos;
+};
+
+enum interacao {
+	I_NADA,
+	I_MOVER,
+	I_REDIM,
+	I_CLIENTE,		/* botão apertado sobre um cliente */
+};
+
+struct moldura {
+	struct wl_display *d;
+	struct wl_event_loop *laco;
+	const char *nome_socket;
+	bool sair;
+
+	/* a tela */
+	saida tela;
+	bool drm;
+	bool vt_ativa;
+	int w, h;
+	float hz;
+	int tty;
+
+	/* os recursos dos clientes (wl_resource_get_link) */
+	struct wl_list ponteiros, teclados, saidas, disp_dados;
+	struct wl_list sups, janelas, popups;
+	int proximo_id;
+
+	/* o teclado */
+	struct xkb_context *xkb;
+	struct xkb_keymap *mapa;
+	struct xkb_state *est;
+	int mapa_fd;
+	uint32_t mapa_tam;
+	uint32_t teclas[MAX_TECLAS];
+	int nteclas;
+	uint32_t mods[4];		/* deprimidos, travados, presos, grupo */
+	struct sup *foco_t;
+	struct janela *ativa, *anterior;
+
+	/* o ponteiro */
+	double px, py;
+	struct sup *foco_p;
+	double fx, fy;			/* a origem da superfície em foco */
+	int botoes;
+	enum interacao inter;
+	struct janela *alvo;
+	uint32_t bordas;
+	double ix, iy;
+	int jx, jy, jw, jh;
+	struct sup *cursor;		/* o cursor do cliente; NULL: o nosso */
+	bool cursor_escondido;
+	bool cursor_nosso;
+
+	/* o desenho */
+	GLuint p_janela, p_cor, p_fundo, p_mistura, p_textura;
+	GLuint vao, vbo;
+	GLuint fb_quadro, tex_quadro, fb_hist[2], tex_hist[2];
+	int lido;
+	bool hist_limpo;
+	GLuint tex_seta;
+	motor *mot_barra, *mot_painel, *mot_menu;
+	motor_fonte *fonte;
+	GLuint painel_tex, menu_tex;
+	bool painel_sujo, menu_sujo;
+	bool sujo;
+	bool agendado;
+	bool esperando_flip;
+	double desde_mudanca;
+	double ultimo_quadro;
+	struct wl_event_source *t_quadro, *t_relogio, *t_entrada;
+	float viscosidade, grao, tinta;
+	bool tinta_ligada;
+	bool noite;
+	float papel[3], cor_tinta[3];
+
+	/* o menu de programas */
+	bool menu_aberto;
+	char filtro[64];
+	int sel;
+	struct programa *progs;
+	int nprogs;
+	int vistos[32];
+	int nvistos;
+
+	/* a área de transferência */
+	struct fonte_dados *selecao;
+
+	/* a entrada */
+	struct libinput *li;
+	struct wl_event_source *f_entrada;
+	char vistos_disp[64][32];
+	int ndisp;
+	int assento;			/* o socket do serviço "assento" (-1) */
+
+	/* o controle */
+	int ctl;
+	char ctl_caminho[PATH_MAX];
+	char foto[PATH_MAX];
+	int foto_resposta;		/* o cliente esperando a foto (-1) */
+
+	/* a configuração (~/.config/lume/moldura) */
+	char teclado[64], variante[64];
+	char terminal[256];
+	char excecoes[64][48];
+	int nexcecoes;
+};
+
+/* main.c */
+uint32_t moldura_agora_ms(void);
+void moldura_sair(struct moldura *m);
+
+/* protocolo.c */
+bool protocolo_iniciar(struct moldura *m);
+struct sup *sup_de(struct wl_resource *r);
+void sup_quadros_feitos(struct moldura *m, uint32_t ms);
+void janela_configurar(struct janela *j);
+void popup_fechar_todos(struct moldura *m);
+void xsup_origem(struct xsup *x, int *ox, int *oy);
+bool popup_e_da_cadeia(struct moldura *m, struct sup *s);
+
+/* assento.c */
+bool assento_iniciar(struct moldura *m);
+void assento_teclado_foco(struct moldura *m, struct sup *s);
+void assento_ponteiro_mover(struct moldura *m, double x, double y, uint32_t ms);
+void assento_ponteiro_botao(struct moldura *m, uint32_t botao, bool apertou, uint32_t ms);
+void assento_ponteiro_rolar(struct moldura *m, double v, double hz, uint32_t ms);
+void assento_tecla(struct moldura *m, uint32_t tecla, bool apertou, uint32_t ms);
+void assento_sup_morreu(struct moldura *m, struct sup *s);
+void assento_fonte_morreu(struct moldura *m, struct fonte_dados *f);
+void assento_dados_criar(struct wl_client *c, struct moldura *m);
+bool entrada_iniciar(struct moldura *m);
+void entrada_suspender(struct moldura *m, bool suspender);
+int assento_abrir(struct moldura *m, const char *caminho, int flags);
+void assento_drm(struct moldura *m, bool pegar);
+
+/* janelas.c */
+void janelas_mapeou(struct moldura *m, struct janela *j);
+void janelas_saiu(struct moldura *m, struct janela *j);
+void janelas_ativar(struct moldura *m, struct janela *j);
+void janelas_mover_inicio(struct moldura *m, struct janela *j);
+void janelas_redim_inicio(struct moldura *m, struct janela *j, uint32_t bordas);
+void janelas_maximizar(struct moldura *m, struct janela *j, bool sim);
+void janelas_tela_cheia(struct moldura *m, struct janela *j, bool sim);
+void janelas_minimizar(struct moldura *m, struct janela *j);
+bool janelas_visivel(const struct janela *j);
+/* O que está debaixo do ponteiro: a superfície de um cliente (e a origem
+ * dela na tela) ou nada (a moldura, o painel, a área de trabalho). */
+struct sup *janelas_sup_em(struct moldura *m, double x, double y, double *ox, double *oy);
+/* Devolve true se o clique foi da moldura (barra, bordas, painel, menu). */
+bool janelas_clique(struct moldura *m, uint32_t botao, bool apertou);
+void janelas_arrastar(struct moldura *m);
+bool janelas_atalho(struct moldura *m, xkb_keysym_t sym, uint32_t tecla);
+bool janelas_menu_tecla(struct moldura *m, xkb_keysym_t sym, const char *utf8);
+void janelas_empilhar(struct moldura *m, struct janela *j, struct janela *sobre);
+void janelas_desempilhar(struct moldura *m, struct janela *j);
+void janelas_aba(struct moldura *m, struct janela *j, int passo);
+void janelas_menu(struct moldura *m, bool abrir);
+void janelas_programas(struct moldura *m);
+void janelas_tinta_de(struct moldura *m, struct janela *j);
+struct janela *janelas_de_id(struct moldura *m, int id);
+int janelas_painel(struct moldura *m, struct item_painel *itens, int max);
+int janelas_abas(const struct janela *j, int *largura_aba);
+int janelas_largura(const struct janela *j);
+int janelas_altura(const struct janela *j);
+void janelas_menu_filtrar(struct moldura *m);
+int janelas_menu_altura(const struct moldura *m);
+void janelas_foto(struct moldura *m);
+void moldura_vt(struct moldura *m, int n);
+
+/* desenho.c */
+bool desenho_iniciar(struct moldura *m);
+void desenho_quadro(struct moldura *m);
+void desenho_enviar(struct sup *s, struct wl_resource *buf);
+void desenho_agendar(struct moldura *m);
+void desenho_mudou(struct moldura *m);
+void desenho_tela_mudou(struct moldura *m);
+
+/* controle.c */
+bool controle_iniciar(struct moldura *m);
+void controle_foto_pronta(struct moldura *m);
+void controle_fechar(struct moldura *m);
+int controle_cliente(int argc, char **argv);
+void lancar(struct moldura *m, const char *comando);
+void moldura_config(struct moldura *m);
+
+#endif

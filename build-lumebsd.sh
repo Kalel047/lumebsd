@@ -4,7 +4,8 @@
 # Roda em Linux (cross-build com LLVM) ou FreeBSD. Uso: sh build-lumebsd.sh
 #
 # Precisa de: git, cargo (Rust: as ferramentas, ferramentas/montar), curl e
-# bsdtar (libarchive-tools); no Linux também python3 (o tools/build/make.py
+# bsdtar (libarchive-tools), o wayland-scanner (libwayland-bin; os
+# protocolos do lume-moldura); no Linux também python3 (o tools/build/make.py
 # do FreeBSD), clang/lld/llvm 19 (o mesmo LLVM do FreeBSD 15.1),
 # libarchive-dev, libbz2-dev, zlib1g-dev, bison, flex e time. Veja
 # docs/ARQUITETURA.md.
@@ -76,11 +77,13 @@ mk -DNO_ROOT DESTDIR="$STAGE" installworld distribution installkernel
 "$TOP/ferramentas/montar" pacotes --sem-dependencias "$TOP/qt" qt6-base qt6-multimedia \
     kf6-kcoreaddons kf6-kconfig kf6-kglobalaccel plasma6-kwin plasma6-kwin-x11 \
     libepoxy libxcb xorgproto libdrm wayland libxkbcommon libglvnd mesa-libs \
-    freetype2 png plasma6-kdecoration kf6-kwindowsystem
+    freetype2 png plasma6-kdecoration kf6-kwindowsystem libinput libudev-devd
 "$TOP/ferramentas/montar" app "$STAGE" "$(ls "$TOP"/qt/qt6-base-[0-9]*.pkg | head -1)"
 "$TOP/ferramentas/montar" efeitos "$STAGE" "$TOP/qt"
 # O lume-motor (app/lume-motor): o motor de renderização vetorial
 "$TOP/ferramentas/montar" motor "$STAGE" "$TOP/qt"
+# O lume-moldura (app/lume-moldura): o compositor Wayland, sobre o motor
+"$TOP/ferramentas/montar" moldura "$STAGE" "$TOP/qt"
 # O lume-macho (mac/): programas do macOS, experimental
 "$TOP/ferramentas/montar" mac "$STAGE"
 

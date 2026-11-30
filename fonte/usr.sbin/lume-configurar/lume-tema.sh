@@ -347,6 +347,12 @@ integrar()
 	if [ -x /usr/bin/lume-som ]; then
 		instalar $A/lume-som.desktop $P/share/applications/lume-som.desktop 0644
 	fi
+	# O compositor do LumeBSD (lume-moldura): uma sessão a mais na tela de
+	# login, "LumeBSD (experimental)"; o Plasma continua o padrão.
+	if [ -x /usr/bin/lume-moldura ]; then
+		instalar /usr/share/lume/moldura/lume-moldura.desktop \
+		    $P/share/wayland-sessions/lume-moldura.desktop 0644
+	fi
 	# A mesa dos replicantes (pedaços vivos dos apps na área de trabalho,
 	# como no BeOS): entra com a sessão e traz de volta os que estavam lá.
 	if [ -x /usr/bin/lume-mesa ]; then

@@ -94,6 +94,23 @@ compartilhada sem trava. A mesa de som (`app/lume-som`) mostra as faixas e
 o grafo, como o Cortex, e grava o que toca. A latência de um app fica em
 uns 5 ms mais o que a placa guarda (no FreeBSD, `hw.snd.latency`).
 
+## 2.8: o compositor e o clean room do 3DS
+
+O **lume-moldura** (`app/lume-moldura`, C): a fase 2 das janelas, um
+servidor Wayland feito aqui (sem wlroots), sobre o `lume-motor` (o DRM/KMS
+com a troca de quadros sem esperar), a libinput e o xkbcommon. A tinta do
+e-ink em cada janela e a viscosidade no quadro inteiro; as molduras, as
+abas (as pilhas, como no BeOS), o painel e o menu de programas desenhados
+pelo motor. Entra como a sessão opcional "LumeBSD (experimental)"; o Plasma
+continua o padrão.
+
+Do clean room do sistema do Nintendo 3DS (só a documentação pública), duas
+ideias: o **registro de serviços** no vigia (pedir um serviço pelo nome,
+com a lista de acesso e a espera; o primeiro é o `assento`, que entrega a
+placa de vídeo, o teclado e o mouse ao compositor sem root) e o **modo de
+recuperação** no menu do boot. A atualização atômica (num ambiente de
+boot novo, que volta sozinho se falhar) já existia.
+
 ## 2.x
 
 
@@ -102,7 +119,12 @@ uns 5 ms mais o que a placa guarda (no FreeBSD, `hw.snd.latency`).
   `app/lume-numeros`) e as apresentações na 2.4 (o Palco,
   `app/lume-palco`); na 2.5, o gráfico dos Números colado no Páginas e no
   Palco com os dados.
-- **Compositor próprio** sobre o lume-motor (fase 2 das janelas): abas,
-  Replicants e a tinta de forma nativa.
+- **O compositor, fase 2** (a fase 1 saiu na 2.8): o Xwayland, os buffers
+  da GPU (dmabuf), arrastar e soltar entre os apps, vários monitores, a
+  escala de telas de alta densidade e os Replicants nele.
+- **Mais do clean room do 3DS:** o manifesto de permissões dos apps da
+  loja (Capsicum, jails e rctl), o barramento de eventos (`lume-eventos`
+  sobre o devd: bateria, tampa, luz ambiente), as pastas privadas por app
+  com o seletor de arquivos do sistema e os diálogos padrão.
 - **lume-macho**: um módulo de kernel para o Mach-O (como o Linuxulator) e o
   dyld e a libSystem do Darling, para rodar programas do Mac de verdade.

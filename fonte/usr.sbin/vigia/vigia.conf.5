@@ -110,6 +110,27 @@ não se aplica a este modo.
 Conexões atendidas ao mesmo tempo (padrão 16, máximo 256); as demais
 esperam na fila do kernel.
 .El
+.Ss Registro de serviços
+Um serviço que atende pedidos por nome
+.Pq Nm vigia Cm pedir , Xr vigia 8 .
+O próprio serviço escuta no socket do registro; não usa
+.Cm escutar .
+.Bl -tag -width "sob_pedido"
+.It Cm registro
+O caminho absoluto do socket Unix onde o serviço atende.
+.It Cm acesso
+Quem pode pedir, separados por espaço:
+.Li todos ,
+.Li grupo:NOME
+ou
+.Li usuario:NOME .
+Sem esta chave, só o root.
+.It Cm sob_pedido
+.Li sim
+para subir o serviço no primeiro pedido (com
+.Cm ativo = nao ,
+ele não sobe no boot).
+.El
 .Sh EXAMPLES
 Um serviço comum, com limites:
 .Bd -literal -offset indent
@@ -128,7 +149,19 @@ escutar = tcp:7777
 comando = date
 usuario = nobody
 .Ed
+.Pp
+Um serviço do registro, que sobe no primeiro pedido de alguém do grupo
+.Dq video :
+.Bd -literal -offset indent
+descricao = Placa de vídeo, teclado e mouse para a sessão gráfica
+comando = /usr/libexec/lume-assento
+registro = /var/run/lume-assento.sock
+acesso = grupo:video grupo:wheel
+sob_pedido = sim
+ativo = nao
+.Ed
 .Sh SEE ALSO
 .Xr inetd 8 ,
+.Xr lume-assento 8 ,
 .Xr rctl 8 ,
 .Xr vigia 8

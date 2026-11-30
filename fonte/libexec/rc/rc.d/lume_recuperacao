@@ -1,0 +1,33 @@
+#!/bin/sh
+#
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# LumeBSD: o modo de recuperação. Escolhido no menu do boot ("Recuperar o
+# sistema"), o carregador marca lume.recuperacao=1 e, antes do resto do
+# sistema subir, o menu do lume-recuperar aparece no console. "Continuar"
+# segue o boot normal.
+#
+
+# PROVIDE: lume_recuperacao
+# REQUIRE: FILESYSTEMS ldconfig
+# BEFORE: netif vigia LOGIN
+# KEYWORD: nojail
+
+. /etc/rc.subr
+
+name="lume_recuperacao"
+desc="Modo de recuperação do LumeBSD (pelo menu do boot)"
+start_cmd="lume_recuperacao_start"
+stop_cmd=":"
+
+lume_recuperacao_start()
+{
+	[ "$(kenv -q lume.recuperacao)" = 1 ] || return 0
+	[ -x /usr/sbin/lume-recuperar ] || return 0
+	/usr/sbin/lume-recuperar < /dev/console > /dev/console 2>&1
+	# Só uma vez: se o boot seguir, o próximo é normal.
+	kenv -u lume.recuperacao > /dev/null 2>&1
+}
+
+load_rc_config $name
+run_rc_command "$1"

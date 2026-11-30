@@ -102,12 +102,12 @@ lume-motor
 
 ## O que ainda não é
 
-- **O desktop não usa o motor.** Os programas de hoje (Firefox, LibreOffice,
-  a loja) desenham pelo X11 ou pelo Wayland; um motor que não passe por eles
-  precisa, no fim, fazer o papel de servidor gráfico. O caminho realista:
-  1. o motor como **compositor Wayland** (com a wlroots ou a Smithay): as
-     janelas dos programas viram texturas, e o motor desenha a moldura, o
-     painel, o texto do sistema e o papel e a tinta por cima;
+- **O desktop de todo dia ainda não usa o motor.** O caminho:
+  1. o motor como **compositor Wayland**: feito na 2.8, sem wlroots, o
+     `lume-moldura` (`app/lume-moldura`, a sessão "LumeBSD (experimental)";
+     veja docs/ARQUITETURA.md): as janelas dos programas viram texturas, e o
+     motor desenha a moldura, as abas, o painel e o menu de programas, com o
+     papel e a tinta;
   2. os programas do próprio LumeBSD (a loja, as atualizações, a ajuda)
      desenhando pelo motor, pela primitiva declarativa;
   3. só então tirar o X11 da sessão.

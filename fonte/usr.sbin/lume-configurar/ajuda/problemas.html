@@ -32,7 +32,10 @@ lume tempo voltar 3    # como root: volta para a foto 3</code></pre>
 <p>Desligue segurando o botão e ligue de novo. Se o driver de vídeo foi o culpado, o LumeBSD percebe e volta para o modo sem aceleração. Depois, <code>lume hardware</code> mostra o que aconteceu.</p>
 <p>Se o problema começou numa atualização, ela também volta sozinha para a versão anterior no boot seguinte.</p>
 
-<h2>6. Nada disso resolveu</h2>
+<h2>6. O modo de recuperação</h2>
+<p>No menu do boot (aparece por alguns segundos ao ligar), aperte <kbd>L</kbd>: <b>Recuperar o sistema</b>. Antes de tudo subir, um menu só com o que conserta: voltar para a versão anterior do sistema, voltar o sistema para uma foto da máquina do tempo, conferir o disco, atualizar e um terminal de root. <b>Continuar o boot</b> segue normal. Nada ali apaga as suas pastas pessoais. Com o sistema de pé, <code>lume recuperar</code> (como root) abre o mesmo menu.</p>
+
+<h2>7. Nada disso resolveu</h2>
 <p>No menu de boot do LumeBSD (logo depois de ligar), a opção de ambientes de boot permite iniciar qualquer versão guardada do sistema. E para pedir ajuda, abra um relato em <a href="https://github.com/Kalel047/lumebsd/issues">github.com/Kalel047/lumebsd/issues</a> com a saída de:</p>
 <pre><code>lume
 lume hardware

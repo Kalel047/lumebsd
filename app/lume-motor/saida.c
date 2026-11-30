@@ -202,16 +202,23 @@ taxa(const drmModeModeInfo *m)
 bool
 motor_saida_drm(saida *s, const char *dispositivo)
 {
-	memset(s, 0, sizeof(*s));
-	s->fd = open(dispositivo, O_RDWR | O_CLOEXEC);
-	if (s->fd < 0) {
+	int fd = open(dispositivo, O_RDWR | O_CLOEXEC);
+	if (fd < 0) {
+		memset(s, 0, sizeof(*s));
 		snprintf(erro, sizeof(erro), "%s: %s", dispositivo, strerror(errno));
 		return false;
 	}
+	return motor_saida_drm_fd(s, fd);
+}
+
+bool
+motor_saida_drm_fd(saida *s, int fd)
+{
+	memset(s, 0, sizeof(*s));
+	s->fd = fd;
 	drmModeRes *res = drmModeGetResources(s->fd);
 	if (res == NULL) {
-		snprintf(erro, sizeof(erro), "%s não é um dispositivo KMS (o driver de vídeo está carregado? lume video)",
-		    dispositivo);
+		snprintf(erro, sizeof(erro), "não é um dispositivo KMS (o driver de vídeo está carregado? lume video)");
 		return false;
 	}
 	drmModeConnector *con = NULL;
@@ -340,6 +347,72 @@ motor_saida_mostrar(saida *s)
 		gbm_surface_release_buffer(s->superficie, s->bo_anterior);
 	s->bo_anterior = bo;
 	return true;
+}
+
+static void
+virou_contar(int fd, unsigned int seq, unsigned int seg, unsigned int us, void *dados)
+{
+	saida *s = dados;
+	(void)fd;
+	(void)seq;
+	(void)seg;
+	(void)us;
+	if (s->bo_anterior)
+		gbm_surface_release_buffer(s->superficie, s->bo_anterior);
+	s->bo_anterior = s->bo_proximo;
+	s->bo_proximo = NULL;
+	s->viradas++;
+}
+
+int
+motor_saida_trocar(saida *s)
+{
+	if (s->gbm == NULL)
+		return 0;
+	eglSwapBuffers(s->dpy, s->surf);
+	struct gbm_bo *bo = gbm_surface_lock_front_buffer(s->superficie);
+	uint32_t fb = bo ? fb_de(s, bo) : 0;
+	if (!fb) {
+		if (bo)
+			gbm_surface_release_buffer(s->superficie, bo);
+		snprintf(erro, sizeof(erro), "DRM: não criou o framebuffer");
+		return -1;
+	}
+	if (!s->modo_ligado) {
+		if (drmModeSetCrtc(s->fd, s->crtc, fb, 0, 0, &s->conector, 1, &s->modo) != 0) {
+			gbm_surface_release_buffer(s->superficie, bo);
+			snprintf(erro, sizeof(erro), "DRM: não ligou o modo: %s", strerror(errno));
+			return -1;
+		}
+		s->modo_ligado = true;
+		/* Sem troca pendente: o quadro já está na tela. */
+		s->bo_proximo = bo;
+		virou_contar(s->fd, 0, 0, 0, s);
+		s->viradas--;
+		return 0;
+	}
+	if (drmModePageFlip(s->fd, s->crtc, fb, DRM_MODE_PAGE_FLIP_EVENT, s) != 0) {
+		gbm_surface_release_buffer(s->superficie, bo);
+		snprintf(erro, sizeof(erro), "DRM: page flip: %s", strerror(errno));
+		return -1;
+	}
+	s->bo_proximo = bo;
+	return 1;
+}
+
+int
+motor_saida_eventos(saida *s)
+{
+	drmEventContext ev = { .version = 2, .page_flip_handler = virou_contar };
+	int antes = s->viradas;
+	drmHandleEvent(s->fd, &ev);
+	return s->viradas - antes;
+}
+
+void
+motor_saida_religar(saida *s)
+{
+	s->modo_ligado = false;
 }
 
 void

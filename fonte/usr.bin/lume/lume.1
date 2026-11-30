@@ -25,6 +25,8 @@
 .Cm tempo
 .Op Cm linha | versoes | recuperar | foto | mudou | voltar | apagar | ligar | desligar
 .Nm
+.Cm recuperar
+.Nm
 .Cm atributo
 .Ar arquivo ...
 .Op Ar nome Ns Op = Ns Ar valor ...
@@ -199,6 +201,14 @@ No Dolphin, botão direito
 .Sy Versões anteriores .
 Veja
 .Xr lume-tempo 8 .
+.It Cm recuperar
+O modo de recuperação, o mesmo que o menu do boot abre com
+.Sy L
+.Pq Dq Recuperar o sistema ,
+antes do resto do sistema subir: voltar para a versão anterior, voltar o
+sistema para uma foto da máquina do tempo, conferir o disco, atualizar e
+um terminal de root.
+As pastas pessoais não mudam.
 .It Cm instalar
 Instala o LumeBSD num disco inteiro, a partir do pendrive: ZFS com
 ambientes de boot, criptografia GELI pedindo senha no boot, swap

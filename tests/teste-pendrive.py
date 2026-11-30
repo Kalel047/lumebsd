@@ -30,10 +30,13 @@ uso: python3 tests/teste-pendrive.py FASE LOG
              $AJUSTES (um por linha; para diagnóstico; "FOTO nome"
              fotografa, "MONITOR cmd" manda ao monitor do QEMU)
   ajustar    entra como root no instalado e roda os comandos de $AJUSTES
+             ("MONITOR cmd" manda ao monitor; "ENVIAR texto" escreve num
+             programa interativo, \r é Enter; "ESPERAR texto" espera)
 
 Variáveis: LUME_IMG (a imagem), LUME_TESTE_DIR (onde ficam disco NVMe,
 fotos e o socket do monitor), OVMF_CODE/OVMF_VARS, LUME_KVM=1 para usar
-aceleração, LUME_SOM=1 para uma placa de som (HDA; nos AJUSTES,
+aceleração, LUME_ENTRADA=1 para teclado e mouse USB (o monitor aperta e
+move: "MONITOR sendkey ..."), LUME_SOM=1 para uma placa de som (HDA; nos AJUSTES,
 "MONITOR wavcapture ARQ.wav som 48000" grava o que ela toca),
 LUME_REPO_URL (espelho de pacotes para "aovivo"), PREPARO
 (comandos antes do teste "tempo"), LUME_TESTE_KIT (o kit que o "aovivo"
@@ -89,6 +92,11 @@ if os.environ.get("LUME_SOM"):
     # grava o que ela toca ("MONITOR wavcapture arquivo.wav som 48000").
     args += ["-audiodev", "none,id=som", "-device", "ich9-intel-hda",
              "-device", "hda-output,audiodev=som"]
+if os.environ.get("LUME_ENTRADA"):
+    # Teclado e mouse USB (o mouse absoluto, um tablet): no FreeBSD viram
+    # /dev/input/event* (evdev), e o monitor do QEMU aperta as teclas e move
+    # o ponteiro ("MONITOR sendkey ctrl-meta_l-e", "MONITOR mouse_move").
+    args += ["-device", "usb-kbd,bus=xhci.0", "-device", "usb-tablet,bus=xhci.0"]
 if os.environ.get("LUME_KVM"):
     args += ["-enable-kvm", "-cpu", "host"]
 if fase in ("iso", "isousb"):
@@ -360,7 +368,17 @@ elif fase == "ajustar":
         enviar(os.environ.get("SENHA_ROOT", "farol123"))
         esperar(P, 60)
     for c in os.environ["AJUSTES"].splitlines():
-        if c.strip():
+        if c.startswith("MONITOR "):
+            monitor(c[8:].strip())
+        elif c.startswith("ENVIAR "):
+            # Texto para um programa interativo (sem esperar o prompt);
+            # \r vira Enter.
+            p.stdin.write(c[7:].replace("\\r", "\r").encode())
+            p.stdin.flush()
+            time.sleep(3)
+        elif c.startswith("ESPERAR "):
+            esperar(c[8:].strip(), int(os.environ.get("AJUSTES_TEMPO", "300")))
+        elif c.strip():
             comando(c, P, int(os.environ.get("AJUSTES_TEMPO", "300")))
     enviar("shutdown -p now")
     esperar("Uptime", 300)

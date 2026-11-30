@@ -14,7 +14,7 @@ on:
       tag:
         description: "Tag da Release"
         type: string
-        default: "v2.7.0"
+        default: "v2.8.0"
   schedule:
     - cron: "23 5 1 * *"
 
@@ -51,7 +51,7 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q clang-19 lld-19 llvm-19 libarchive-dev \
               libarchive-tools libbz2-dev zlib1g-dev bison flex time python3 \
-              qemu-system-x86 ovmf xz-utils
+              qemu-system-x86 ovmf xz-utils libwayland-bin
 
       - name: Build (world, kernel LUME, pacotes, imagem)
         # Em primeiro plano: um processo em segundo plano (&) herda o

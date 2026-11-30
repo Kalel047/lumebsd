@@ -52,6 +52,7 @@ eles criam, gerada por `ferramentas/montar fonte` e conferida no CI.
 | `app/comum/` | o que os apps dividem: `grafico.h` (os dados de um gráfico, o formato da área de transferência e o desenho), `grafico-arquivos.h` (o gráfico de verdade do Office, com a planilha embutida, e o do ODF, para gravar e ler), `replicante.h` (a mesa e a janela dos replicantes), `vinculo.h` (o gráfico vinculado à planilha) e `midia.h` (o anel, o protocolo e a biblioteca do servidor de mídia, sem Qt) |
 | `app/lume-midia/` | o servidor de mídia (o MediaKit): a thread de tempo real e o grafo de nós sobre o OSS |
 | `app/lume-som/` | a mesa de som: as faixas, o grafo (como o Cortex) e gravar |
+| `app/lume-moldura/` | o compositor Wayland (C): o protocolo, a libinput, o desenho com a tinta e a viscosidade, as molduras e as abas pelo lume-motor |
 | `app/lume-mesa/` | a mesa dos replicantes: um processo por replicante, que volta se cair |
 | `app/lume-financas/` | as Finanças do LumeBSD (C++/Qt): juros, financiamento, projetos, inflação (SGS do Banco Central), regressão e o orçamento do mês; também na linha de comando |
 | `app/lume-mercados/` | os Mercados do LumeBSD (C++/Qt, com o QtNetwork): o terminal de mercados; `main.cpp` e as partes ao lado (`base.h` a rede, o gráfico e a configuração, `ws.h` um cliente de WebSocket, `dados.h` as cotações e as contas, `relcvm.h` o Formulário de Referência, `sec.h` a SEC, `telas1.h` a `telas6.h` as funções), o mapa (Natural Earth) e as relações entre empresas (`lume-mercados-relacoes.tsv`) |
@@ -818,6 +819,93 @@ levam o do Páginas por `.odt` -> `.docx` -> `.odt` e conferem o
 `lume-numeros --copiar-grafico`; o LibreOffice abre os dois formatos com o
 gráfico como gráfico, e o que ele grava volta igual.
 
+## O compositor (2.8)
+
+O `lume-moldura` (`app/lume-moldura`, C) é a fase 2 das janelas do
+roteiro: um servidor Wayland feito aqui, sem wlroots nem outra biblioteca
+de compositor. Só a `libwayland-server` (o protocolo), a `libinput` (o
+teclado e o mouse, pelo caminho, sem udev), o `xkbcommon` (o mapa do
+teclado, o mesmo do `lume configurar`) e o `lume-motor` (a tela).
+
+**A tela.** Pelo `lume-motor`: o DRM/KMS no modo de maior taxa do monitor,
+com a troca de quadros sem esperar (`motor_saida_trocar`, nova na
+biblioteca: o page flip volta como evento no laço do Wayland, e o quadro
+seguinte sai quando ele chega), ou sem tela (EGL surfaceless), para os
+testes. Num console, o compositor põe o terminal em modo gráfico e troca de
+terminal (Ctrl+Alt+Fn) pelo `VT_PROCESS`: ao sair, solta a placa; ao
+voltar, liga o modo de novo.
+
+**O desenho** (GLES 3). Os buffers dos clientes (`wl_shm`) viram texturas
+no commit (o buffer é devolvido na hora). Por quadro: o fundo de papel; o
+painel; para cada janela de baixo para cima, a barra, o fio da moldura e o
+conteúdo, com a tinta do e-ink no shader (as contas de `papel.glsl`, as
+mesmas do filtro do KWin; os apps de fotos e vídeo, pelo `app_id`, ficam
+com cor); os menus dos apps; o menu de programas. O quadro assenta sobre o
+anterior (a viscosidade, τ = 35 ms; depois de 6τ sem mudança, para de
+redesenhar). O cursor vai por cima, já na tela, sem assentar.
+
+**As peças do motor.** A barra de cada janela (as abas, os botões), o
+painel (o menu de programas, uma tarefa por janela, o relógio) e o menu de
+programas são cenas do `lume-motor`: letras em curvas e o papel, desenhadas
+numa textura só quando mudam (o título, a pilha, o foco).
+
+**O protocolo.** `wl_compositor` 4, `wl_subcompositor`, `wl_shm`,
+`wl_output`, `wl_seat` 7 (teclado e ponteiro, com o "grab" implícito do
+botão apertado), `wl_data_device_manager` (copiar e colar entre os apps),
+`xdg_wm_base` 3 (janelas e menus, com o `xdg_positioner`: âncora,
+gravidade, deslocamento, virar e escorregar para caber na tela; um clique
+fora dos menus que pegaram o teclado fecha todos) e `zxdg_decoration_manager_v1`
+(a moldura é sempre do servidor: o Qt não desenha a dele).
+
+**As janelas.** Lugar (no meio, em cascata; os diálogos sobre o pai),
+foco, mover e redimensionar pela moldura (ou Super+arrastar), maximizar,
+tela cheia, minimizar (o painel traz de volta) e as **pilhas de abas**,
+como no BeOS e no plugin do KWin da 2.0: as janelas de uma pilha dividem o
+lugar e o tamanho, uma aparece, e a barra mostra uma aba para cada.
+
+**O assento.** Quem não é root pede ao vigia o serviço `assento` (o
+registro de serviços, abaixo), que entrega um socket ligado ao
+`lume-assento`: ele abre a placa (`/dev/dri/card*`, já como "master") e os
+`/dev/input/event*` e manda os descritores; solta e pega o "master" na
+troca de terminal; e revoga os dispositivos de entrada (`EVIOCREVOKE`)
+quando a sessão sai.
+
+**O controle.** Um socket ao lado do do Wayland
+(`$XDG_RUNTIME_DIR/<socket>.lume`): fotos da tela, a lista das janelas, o
+estado, o ponteiro e as teclas de mentira. É por ele que `tests/moldura.sh`
+(no CI, com o Páginas e o Som pelo Wayland) e `tests/sessao-moldura.sh` (na
+máquina virtual, com o teclado e o mouse USB pela libinput) conferem tudo.
+
+**O que falta** (a primeira fase): o Xwayland (os programas só do X11), os
+buffers da GPU (`zwp_linux_dmabuf_v1`: o 3D dos apps roda pela CPU),
+arrastar e soltar entre os apps, mais de um monitor, a escala para telas de
+alta densidade.
+
+## O registro de serviços e a recuperação (2.8)
+
+Duas ideias do sistema do Nintendo 3DS, tiradas só da documentação pública
+(o clean room do projeto; nenhum código, formato ou nome de lá):
+
+- **Serviços pedidos pelo nome.** No 3DS, um programa pede um serviço ao
+  gerente de serviços e só recebe os da lista dele; se o serviço ainda não
+  subiu, o pedido espera. No LumeBSD, o vigia faz isso: um serviço com
+  `registro` (o socket onde ele atende), `acesso` (todos, `grupo:` ou
+  `usuario:`) e `sob_pedido` atende `pedir NOME SEGUNDOS` no
+  `/var/run/vigia.sock`. O vigia confere o usuário e os grupos do processo
+  (`LOCAL_PEERCRED`), sobe o serviço se preciso, espera ele atender,
+  conecta, diz ao serviço quem é o cliente (a primeira linha; só o root
+  conecta ali) e entrega o socket ligado (`SCM_RIGHTS`). Acaba a corrida
+  da ordem do boot. `vigia registro` e `vigia pedir` no terminal.
+- **O modo de recuperação.** O 3DS tem um modo de boot à parte que só
+  configura e atualiza. Aqui, `L` no menu do carregador ("Recuperar o
+  sistema") marca `lume.recuperacao=1`, e o `rc.d/lume_recuperacao`, antes
+  da rede e do vigia, abre o `lume-recuperar` no console: voltar para outro
+  ambiente de boot (a versão anterior), voltar o sistema para uma foto da
+  máquina do tempo, conferir o disco, atualizar, um terminal de root;
+  "Continuar o boot" segue normal. A atualização atômica (o ambiente de
+  boot novo que vale para um boot e volta sozinho se a checagem de saúde
+  falhar) o `lume atualizar` já fazia.
+
 ## O MediaKit (2.7)
 
 Como o Media Kit do BeOS, um servidor (`lume-midia`, um por sessão) que
@@ -976,7 +1064,9 @@ quando um cai, reinicia com espera crescente e põe em manutenção depois de
 5 quedas seguidas. Cada serviço roda numa classe de login `v-<nome>`, que
 dá a visão do serviço inteiro (soma de memória/CPU de todos os processos) e
 os limites via RCTL. Sockets sob demanda: o vigia abre a porta e cria um
-processo por conexão (como o `inetd`). Manuais: `vigia(8)`, `vigia.conf(5)`.
+processo por conexão (como o `inetd`). Desde a 2.8, o registro de serviços
+(`pedir`, veja "O registro de serviços e a recuperação"). Manuais:
+`vigia(8)`, `vigia.conf(5)`, `lume-assento(8)`.
 
 ## Tema Papel
 

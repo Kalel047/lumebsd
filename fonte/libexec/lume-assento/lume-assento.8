@@ -1,0 +1,71 @@
+.\"
+.\" SPDX-License-Identifier: BSD-2-Clause
+.\"
+.Dd November 29, 2026
+.Dt LUME-ASSENTO 8
+.Os
+.Sh NAME
+.Nm lume-assento
+.Nd entrega a placa de vídeo, o teclado e o mouse à sessão gráfica
+.Sh SYNOPSIS
+.Nm vigia
+.Cm pedir
+.Li assento
+.Sh DESCRIPTION
+O compositor
+.Xr lume-moldura 1
+desenha direto na placa de vídeo e lê o teclado e o mouse pelo
+.Pa /dev/input ,
+que são do root.
+Em vez de rodar como root, ele pede o serviço
+.Dq assento
+ao
+.Xr vigia 8 ,
+que confere a lista de acesso
+.Pq Pa /etc/vigia/servicos/assento.conf : os grupos Dq video No e Dq wheel ,
+sobe o
+.Nm
+se ele não está rodando e entrega a conexão.
+.Pp
+Ninguém conecta ao
+.Nm
+direto: o socket é do root, e a primeira linha de cada conexão, que vem
+do vigia, diz quem é o cliente.
+Os pedidos, uma linha cada:
+.Bl -tag -width "abrir CAMINHO"
+.It Cm abrir Ar CAMINHO
+Abre uma placa de vídeo
+.Pq Pa /dev/dri/cardN
+ou um dispositivo de entrada
+.Pq Pa /dev/input/eventN
+e manda o descritor
+.Pq SCM_RIGHTS .
+A placa vem como
+.Dq master
+do DRM, se ninguém tiver.
+.It Cm soltar , Cm pegar
+Soltam e pegam de volta o
+.Dq master
+das placas: a troca de terminal (Ctrl+Alt+F1 a F12).
+.El
+.Pp
+Quando a sessão sai, os teclados e mouses que ela abriu são revogados
+.Pq EVIOCREVOKE :
+um programa que tenha ficado com uma cópia não lê mais nada.
+.Sh FILES
+.Bl -tag -width "/etc/vigia/servicos/assento.conf" -compact
+.It Pa /etc/vigia/servicos/assento.conf
+o serviço e quem pode pedi-lo
+.It Pa /var/run/lume-assento.sock
+o socket (só o vigia conecta)
+.El
+.Sh SEE ALSO
+.Xr lume-moldura 1 ,
+.Xr vigia 8 ,
+.Xr vigia.conf 5
+.Sh HISTORY
+Apareceu no LumeBSD 2.8.
+A ideia vem do gerente de serviços do sistema do Nintendo 3DS, descrito
+em documentação pública: os programas pedem um serviço pelo nome e só
+recebem os que a lista deles permite.
+Nenhum código, formato ou nome de lá foi usado.

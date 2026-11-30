@@ -25,6 +25,7 @@
 #include <sys/rctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/ucred.h>
 #include <sys/sysctl.h>
 #include <sys/time.h>
 #include <sys/un.h>
@@ -90,6 +91,7 @@ struct servico {
 };
 
 static struct servico *servicos;
+static void acesso_texto(const struct servico *, char *, size_t);
 static int desligando;
 static time_t desligar_ate;
 static int kq = -1;
@@ -1256,7 +1258,14 @@ cmd_info(int fd, const struct servico *s)
 	}
 
 	dprintf(fd, "no boot\t%s\n", s->habilitado ? "sobe sozinho" :
-	    "desativado");
+	    (s->m.sob_pedido ? "sobe no primeiro pedido" : "desativado"));
+	if (s->m.registro[0] != '\0') {
+		char acesso[256];
+		acesso_texto(s, acesso, sizeof(acesso));
+		dprintf(fd, "registro\t%s (vigia pedir %s)\n", s->m.registro,
+		    s->m.nome);
+		dprintf(fd, "acesso\t%s\n", acesso);
+	}
 	dprintf(fd, "comando\t%s\n", s->m.comando);
 	dprintf(fd, "usuário\t%s\n", s->m.usuario[0] ? s->m.usuario : "root");
 	if (s->m.diretorio[0] != '\0')
@@ -1409,6 +1418,250 @@ comando(int fd, uid_t uid, char *linha)
 		    "reiniciando" : "parando", lista);
 }
 
+/* --- registro de serviços: "pedir NOME" ------------------------------------
+ * Um programa pede um serviço pelo nome. O vigia confere a lista de acesso
+ * do serviço ("acesso" no arquivo) contra quem pediu (o usuário e os grupos
+ * do processo, pelo LOCAL_PEERCRED), sobe o serviço se ele é "sob_pedido" e
+ * espera ele atender no socket do registro. Então conecta, conta ao
+ * serviço quem é o cliente (a linha "cliente UID GID PID": o serviço confia
+ * nela porque vem do root) e entrega o socket ligado ao cliente
+ * (SCM_RIGHTS). Se o serviço não sobe no prazo, a resposta é um erro. */
+
+#define	MAX_PEDIDOS	32
+
+struct pedido {
+	int	 fd;
+	struct xucred cred;
+	pid_t	 pid;
+	char	 nome[NOME_MAX];
+	time_t	 ate;
+};
+
+static struct pedido pedidos[MAX_PEDIDOS];
+static int npedidos;
+
+static int
+permitido(const struct servico *s, const struct xucred *cr)
+{
+	struct passwd *pw;
+	struct group *gr;
+	const char *a;
+	int i, k;
+
+	if (cr->cr_uid == 0)
+		return (1);
+	for (i = 0; i < s->m.nacesso; i++) {
+		a = s->m.acesso[i];
+		if (strcmp(a, "todos") == 0)
+			return (1);
+		if (strncmp(a, "usuario:", 8) == 0 &&
+		    (pw = getpwnam(a + 8)) != NULL && pw->pw_uid == cr->cr_uid)
+			return (1);
+		if (strncmp(a, "grupo:", 6) == 0 &&
+		    (gr = getgrnam(a + 6)) != NULL)
+			for (k = 0; k < cr->cr_ngroups; k++)
+				if (cr->cr_groups[k] == gr->gr_gid)
+					return (1);
+	}
+	return (0);
+}
+
+static void
+acesso_texto(const struct servico *s, char *buf, size_t len)
+{
+	int i;
+
+	buf[0] = '\0';
+	for (i = 0; i < s->m.nacesso; i++) {
+		if (i > 0)
+			strlcat(buf, " ", len);
+		strlcat(buf, s->m.acesso[i], len);
+	}
+	if (buf[0] == '\0')
+		strlcpy(buf, "só o root", len);
+}
+
+/* Manda "ok" com o descritor. */
+static int
+mandar_fd(int c, int fd)
+{
+	struct msghdr msg;
+	struct iovec iov;
+	union {
+		struct cmsghdr h;
+		char espaco[CMSG_SPACE(sizeof(int))];
+	} u;
+	struct cmsghdr *cm;
+	char ok[] = "ok\n";
+
+	memset(&msg, 0, sizeof(msg));
+	memset(&u, 0, sizeof(u));
+	iov.iov_base = ok;
+	iov.iov_len = sizeof(ok) - 1;
+	msg.msg_iov = &iov;
+	msg.msg_iovlen = 1;
+	msg.msg_control = u.espaco;
+	msg.msg_controllen = sizeof(u.espaco);
+	cm = CMSG_FIRSTHDR(&msg);
+	cm->cmsg_level = SOL_SOCKET;
+	cm->cmsg_type = SCM_RIGHTS;
+	cm->cmsg_len = CMSG_LEN(sizeof(int));
+	memcpy(CMSG_DATA(cm), &fd, sizeof(int));
+	return (sendmsg(c, &msg, MSG_NOSIGNAL) == -1 ? -1 : 0);
+}
+
+/* Tenta entregar: 1 entregue (ou o cliente sumiu), 0 o serviço ainda não
+ * atende. */
+static int
+entregar(struct pedido *p, struct servico *s)
+{
+	struct sockaddr_un sun;
+	int fd;
+
+	if (!tem_processos(s))
+		return (0);
+	if ((fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0)) == -1)
+		return (0);
+	memset(&sun, 0, sizeof(sun));
+	sun.sun_family = AF_UNIX;
+	strlcpy(sun.sun_path, s->m.registro, sizeof(sun.sun_path));
+	if (connect(fd, (struct sockaddr *)&sun, SUN_LEN(&sun)) == -1) {
+		close(fd);
+		return (0);
+	}
+	dprintf(fd, "cliente %u %u %d\n", (unsigned)p->cred.cr_uid,
+	    (unsigned)(p->cred.cr_ngroups > 0 ? p->cred.cr_groups[0] : 0),
+	    (int)p->pid);
+	if (mandar_fd(p->fd, fd) == 0)
+		syslog(LOG_INFO, "%s: entregue ao uid %u (pid %d)", s->m.nome,
+		    (unsigned)p->cred.cr_uid, (int)p->pid);
+	close(fd);
+	return (1);
+}
+
+static void
+pedido_fim(int i)
+{
+	close(pedidos[i].fd);
+	pedidos[i] = pedidos[--npedidos];
+}
+
+static void
+processar_pedidos(void)
+{
+	struct servico *s;
+	int i;
+
+	for (i = 0; i < npedidos; ) {
+		s = achar(pedidos[i].nome);
+		if (s == NULL || s->removido || !s->valido) {
+			dprintf(pedidos[i].fd, "erro: o serviço '%s' saiu\n",
+			    pedidos[i].nome);
+			pedido_fim(i);
+		} else if (entregar(&pedidos[i], s)) {
+			pedido_fim(i);
+		} else if (agora() >= pedidos[i].ate || s->est == E_MANUTENCAO ||
+		    (!s->quer_rodar && !tem_processos(s))) {
+			dprintf(pedidos[i].fd, "erro: o serviço '%s' não "
+			    "atendeu (%s%s%s)\n", s->m.nome, estado_texto(s->est),
+			    s->motivo[0] ? ": " : "", s->motivo);
+			pedido_fim(i);
+		} else {
+			i++;
+		}
+	}
+}
+
+/* Devolve 1 se a conexão fica aberta esperando o serviço. */
+static int
+cmd_pedir(int c, const struct xucred *cr, pid_t pid, const char *nome,
+    const char *espera_txt)
+{
+	struct servico *s;
+	struct pedido p;
+	char acesso[256];
+	int espera = ESPERA_PEDIDO;
+
+	if (nome == NULL || (s = achar(nome)) == NULL || s->removido) {
+		dprintf(c, "erro: serviço '%s' não existe\n", nome ? nome : "");
+		return (0);
+	}
+	if (s->m.registro[0] == '\0') {
+		dprintf(c, "erro: o serviço '%s' não atende pedidos por nome "
+		    "(falta 'registro' no arquivo)\n", nome);
+		return (0);
+	}
+	if (!s->valido) {
+		dprintf(c, "erro: %s/%s.conf é inválido: %s\n", VIGIA_SERVICOS,
+		    s->m.nome, s->m.erro);
+		return (0);
+	}
+	if (!permitido(s, cr)) {
+		acesso_texto(s, acesso, sizeof(acesso));
+		dprintf(c, "erro: o serviço '%s' não é liberado para você "
+		    "(acesso: %s)\n", nome, acesso);
+		syslog(LOG_NOTICE, "%s: pedido do uid %u negado", nome,
+		    (unsigned)cr->cr_uid);
+		return (0);
+	}
+	if (espera_txt != NULL)
+		espera = atoi(espera_txt);
+	if (espera < 0)
+		espera = 0;
+	if (espera > 60)
+		espera = 60;
+	memset(&p, 0, sizeof(p));
+	p.fd = c;
+	p.cred = *cr;
+	p.pid = pid;
+	strlcpy(p.nome, nome, sizeof(p.nome));
+	p.ate = agora() + espera;
+	if (entregar(&p, s))
+		return (0);
+	if (!s->quer_rodar) {
+		if (!s->m.sob_pedido && !s->habilitado) {
+			dprintf(c, "erro: o serviço '%s' está desativado\n", nome);
+			return (0);
+		}
+		if (desligando) {
+			dprintf(c, "erro: o sistema está desligando\n");
+			return (0);
+		}
+		if (s->est == E_MANUTENCAO) {
+			s->falhas = 0;
+			mudar(s, E_PARADO, "saindo da manutenção");
+		}
+		s->quer_rodar = 1;
+		registrar(s, "subindo para um pedido do uid %u",
+		    (unsigned)cr->cr_uid);
+	}
+	if (espera == 0 || npedidos == MAX_PEDIDOS) {
+		dprintf(c, "erro: o serviço '%s' ainda não atende\n", nome);
+		return (0);
+	}
+	pedidos[npedidos++] = p;
+	reconciliar_todos();
+	return (1);
+}
+
+static void
+cmd_registro(int fd)
+{
+	struct servico *s;
+	char acesso[256];
+
+	dprintf(fd, "ok\n");
+	for (s = servicos; s != NULL; s = s->prox) {
+		if (s->m.registro[0] == '\0')
+			continue;
+		acesso_texto(s, acesso, sizeof(acesso));
+		dprintf(fd, "%s\t%s\t%s\t%s\t%s\n", s->m.nome,
+		    estado_texto(s->est), s->m.sob_pedido ? "sob pedido" :
+		    (s->habilitado ? "no boot" : "desativado"), acesso,
+		    s->m.registro);
+	}
+}
+
 static void
 atender(int lfd)
 {
@@ -1416,6 +1669,8 @@ atender(int lfd)
 	char buf[512];
 	size_t n = 0;
 	ssize_t r;
+	struct xucred cr;
+	socklen_t crlen;
 	uid_t uid;
 	gid_t gid;
 	int c;
@@ -1426,6 +1681,15 @@ atender(int lfd)
 	setsockopt(c, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 	if (getpeereid(c, &uid, &gid) == -1)
 		uid = (uid_t)-1;
+	memset(&cr, 0, sizeof(cr));
+	crlen = sizeof(cr);
+	if (getsockopt(c, SOL_LOCAL, LOCAL_PEERCRED, &cr, &crlen) == -1 ||
+	    cr.cr_version != XUCRED_VERSION) {
+		memset(&cr, 0, sizeof(cr));
+		cr.cr_uid = uid;
+		cr.cr_ngroups = 1;
+		cr.cr_groups[0] = gid;
+	}
 	while (n < sizeof(buf) - 1) {
 		r = read(c, buf + n, sizeof(buf) - 1 - n);
 		if (r <= 0)
@@ -1435,6 +1699,21 @@ atender(int lfd)
 			break;
 	}
 	buf[n] = '\0';
+	if (strncmp(buf, "pedir ", 6) == 0) {
+		char *ctx, *nome, *espera;
+		strtok_r(buf, " \t\r\n", &ctx);
+		nome = strtok_r(NULL, " \t\r\n", &ctx);
+		espera = nome ? strtok_r(NULL, " \t\r\n", &ctx) : NULL;
+		if (cmd_pedir(c, &cr, cr.cr_pid, nome, espera))
+			return;	/* fica aberta até o serviço atender */
+		close(c);
+		return;
+	}
+	if (strncmp(buf, "registro", 8) == 0) {
+		cmd_registro(c);
+		close(c);
+		return;
+	}
 	comando(c, uid, buf);
 	close(c);
 }
@@ -1557,6 +1836,7 @@ servidor_main(int argc, char **argv)
 		}
 		colher();
 		reconciliar_todos();
+		processar_pedidos();
 		limpar_removidos();
 		if (desligando && (rodando() == 0 || agora() > desligar_ate))
 			break;

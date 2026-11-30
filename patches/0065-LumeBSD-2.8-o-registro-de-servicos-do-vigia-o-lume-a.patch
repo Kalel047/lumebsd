@@ -1,0 +1,1748 @@
+From c714cd9e7cb3d90b65235bf625dacfd63a661f12 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 29 Nov 2026 22:35:04 -0300
+Subject: [PATCH] LumeBSD 2.8: o registro de servicos do vigia, o lume-assento
+ e o modo de recuperacao
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CMniwHHqnsVXVYi22gBRrS
+---
+ libexec/Makefile                              |   1 +
+ libexec/lume-assento/Makefile                 |   5 +
+ libexec/lume-assento/lume-assento.8           |  71 +++++
+ libexec/lume-assento/lume-assento.c           | 295 ++++++++++++++++++
+ libexec/rc/rc.d/Makefile                      |   1 +
+ libexec/rc/rc.d/lume_recuperacao              |  33 ++
+ stand/lua/menu.lua                            |  14 +
+ sys/amd64/conf/LUME                           |   2 +-
+ sys/conf/newvers.sh                           |   2 +-
+ sys/sys/copyright.h                           |   2 +-
+ usr.bin/login/motd.template                   |   2 +-
+ usr.bin/lume/lume.1                           |  10 +
+ usr.bin/lume/lume.c                           |   5 +-
+ usr.sbin/forja/forja.8                        |   2 +-
+ usr.sbin/forja/forja.sh                       |   2 +-
+ usr.sbin/lume-configurar/Makefile             |   3 +-
+ usr.sbin/lume-configurar/ajuda/problemas.html |   5 +-
+ usr.sbin/lume-configurar/ajuda/tela.html      |   9 +
+ usr.sbin/lume-configurar/lume-configurar.sh   |   2 +-
+ usr.sbin/lume-configurar/lume-instalar.sh     |   6 +-
+ usr.sbin/lume-configurar/lume-recuperar.sh    | 181 +++++++++++
+ usr.sbin/lume-configurar/lume-tema.sh         |   6 +
+ .../lume-configurar/tema/metadata-noite.json  |   2 +-
+ usr.sbin/lume-configurar/tema/metadata.json   |   2 +-
+ usr.sbin/vigia/Makefile                       |   2 +-
+ usr.sbin/vigia/assento.conf                   |  11 +
+ usr.sbin/vigia/cliente.c                      | 128 +++++++-
+ usr.sbin/vigia/manifesto.c                    |  45 +++
+ usr.sbin/vigia/servidor.c                     | 282 ++++++++++++++++-
+ usr.sbin/vigia/vigia.8                        |  49 ++-
+ usr.sbin/vigia/vigia.conf.5                   |  33 ++
+ usr.sbin/vigia/vigia.h                        |   7 +
+ 32 files changed, 1200 insertions(+), 20 deletions(-)
+ create mode 100644 libexec/lume-assento/Makefile
+ create mode 100644 libexec/lume-assento/lume-assento.8
+ create mode 100644 libexec/lume-assento/lume-assento.c
+ create mode 100644 libexec/rc/rc.d/lume_recuperacao
+ create mode 100644 usr.sbin/lume-configurar/lume-recuperar.sh
+ create mode 100644 usr.sbin/vigia/assento.conf
+
+diff --git a/libexec/Makefile b/libexec/Makefile
+index 180dd10b5..c4b1c77aa 100644
+--- a/libexec/Makefile
++++ b/libexec/Makefile
+@@ -10,6 +10,7 @@ SUBDIR=	${_atf} \
+ 	flua \
+ 	getty \
+ 	${_hyperv} \
++	lume-assento \
+ 	${_mail.local} \
+ 	${_makewhatis.local} \
+ 	${_mknetid} \
+diff --git a/libexec/lume-assento/Makefile b/libexec/lume-assento/Makefile
+new file mode 100644
+index 000000000..0de156a6f
+--- /dev/null
++++ b/libexec/lume-assento/Makefile
+@@ -0,0 +1,5 @@
++PROG=	lume-assento
++MAN=	lume-assento.8
++BINDIR=	/usr/libexec
++
++.include <bsd.prog.mk>
+diff --git a/libexec/lume-assento/lume-assento.8 b/libexec/lume-assento/lume-assento.8
+new file mode 100644
+index 000000000..08d189737
+--- /dev/null
++++ b/libexec/lume-assento/lume-assento.8
+@@ -0,0 +1,71 @@
++.\"
++.\" SPDX-License-Identifier: BSD-2-Clause
++.\"
++.Dd November 29, 2026
++.Dt LUME-ASSENTO 8
++.Os
++.Sh NAME
++.Nm lume-assento
++.Nd entrega a placa de vídeo, o teclado e o mouse à sessão gráfica
++.Sh SYNOPSIS
++.Nm vigia
++.Cm pedir
++.Li assento
++.Sh DESCRIPTION
++O compositor
++.Xr lume-moldura 1
++desenha direto na placa de vídeo e lê o teclado e o mouse pelo
++.Pa /dev/input ,
++que são do root.
++Em vez de rodar como root, ele pede o serviço
++.Dq assento
++ao
++.Xr vigia 8 ,
++que confere a lista de acesso
++.Pq Pa /etc/vigia/servicos/assento.conf : os grupos Dq video No e Dq wheel ,
++sobe o
++.Nm
++se ele não está rodando e entrega a conexão.
++.Pp
++Ninguém conecta ao
++.Nm
++direto: o socket é do root, e a primeira linha de cada conexão, que vem
++do vigia, diz quem é o cliente.
++Os pedidos, uma linha cada:
++.Bl -tag -width "abrir CAMINHO"
++.It Cm abrir Ar CAMINHO
++Abre uma placa de vídeo
++.Pq Pa /dev/dri/cardN
++ou um dispositivo de entrada
++.Pq Pa /dev/input/eventN
++e manda o descritor
++.Pq SCM_RIGHTS .
++A placa vem como
++.Dq master
++do DRM, se ninguém tiver.
++.It Cm soltar , Cm pegar
++Soltam e pegam de volta o
++.Dq master
++das placas: a troca de terminal (Ctrl+Alt+F1 a F12).
++.El
++.Pp
++Quando a sessão sai, os teclados e mouses que ela abriu são revogados
++.Pq EVIOCREVOKE :
++um programa que tenha ficado com uma cópia não lê mais nada.
++.Sh FILES
++.Bl -tag -width "/etc/vigia/servicos/assento.conf" -compact
++.It Pa /etc/vigia/servicos/assento.conf
++o serviço e quem pode pedi-lo
++.It Pa /var/run/lume-assento.sock
++o socket (só o vigia conecta)
++.El
++.Sh SEE ALSO
++.Xr lume-moldura 1 ,
++.Xr vigia 8 ,
++.Xr vigia.conf 5
++.Sh HISTORY
++Apareceu no LumeBSD 2.8.
++A ideia vem do gerente de serviços do sistema do Nintendo 3DS, descrito
++em documentação pública: os programas pedem um serviço pelo nome e só
++recebem os que a lista deles permite.
++Nenhum código, formato ou nome de lá foi usado.
+diff --git a/libexec/lume-assento/lume-assento.c b/libexec/lume-assento/lume-assento.c
+new file mode 100644
+index 000000000..949e1e694
+--- /dev/null
++++ b/libexec/lume-assento/lume-assento.c
+@@ -0,0 +1,295 @@
++/*-
++ * SPDX-License-Identifier: BSD-2-Clause
++ *
++ * lume-assento: entrega a placa de vídeo, o teclado e o mouse à sessão
++ * gráfica de quem não é root (o lume-moldura).
++ *
++ * É um serviço do vigia com "registro": ninguém fala com ele direto. A
++ * sessão pede "vigia pedir assento"; o vigia confere a lista de acesso do
++ * serviço (/etc/vigia/servicos/assento.conf: o grupo video), conecta aqui e
++ * diz quem é o cliente na primeira linha ("cliente UID GID PID"). O socket
++ * é do root (0600): só o vigia chega.
++ *
++ * Os pedidos, uma linha cada:
++ *   abrir /dev/dri/cardN | /dev/input/eventN
++ *	"ok" com o descritor (SCM_RIGHTS), ou "erro: ...". A placa já vem
++ *	como "master" do DRM, se ninguém tiver.
++ *   soltar	solta o "master" das placas (a troca de terminal)
++ *   pegar	pega de volta
++ *
++ * Quando a sessão sai, os teclados e mouses que ela abriu são revogados
++ * (EVIOCREVOKE): um programa que tenha ficado com uma cópia não lê mais.
++ */
++
++#include <sys/types.h>
++#include <sys/ioctl.h>
++#include <sys/socket.h>
++#include <sys/stat.h>
++#include <sys/uio.h>
++#include <sys/un.h>
++
++#include <dev/evdev/input.h>
++
++#include <errno.h>
++#include <fcntl.h>
++#include <limits.h>
++#include <poll.h>
++#include <regex.h>
++#include <signal.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <syslog.h>
++#include <unistd.h>
++
++#define	SOCKET		"/var/run/lume-assento.sock"
++#define	MAX_CLIENTES	8
++#define	MAX_DISP	64
++
++/* drm.h (no driver da placa, fora da base). */
++#define	DRM_IOCTL_SET_MASTER	_IO('d', 0x1e)
++#define	DRM_IOCTL_DROP_MASTER	_IO('d', 0x1f)
++
++struct disp {
++	int	 fd;
++	int	 drm;
++	char	 caminho[64];
++};
++
++struct cliente {
++	int	 fd;
++	int	 conhecido;	/* já mandou a linha do vigia */
++	uid_t	 uid;
++	pid_t	 pid;
++	struct disp disp[MAX_DISP];
++	int	 ndisp;
++	char	 buf[512];
++	size_t	 n;
++};
++
++static struct cliente clientes[MAX_CLIENTES];
++static int nclientes;
++
++static int
++mandar_fd(int c, int fd)
++{
++	struct msghdr msg;
++	struct iovec iov;
++	union {
++		struct cmsghdr h;
++		char espaco[CMSG_SPACE(sizeof(int))];
++	} u;
++	struct cmsghdr *cm;
++	char ok[] = "ok\n";
++
++	memset(&msg, 0, sizeof(msg));
++	memset(&u, 0, sizeof(u));
++	iov.iov_base = ok;
++	iov.iov_len = sizeof(ok) - 1;
++	msg.msg_iov = &iov;
++	msg.msg_iovlen = 1;
++	msg.msg_control = u.espaco;
++	msg.msg_controllen = sizeof(u.espaco);
++	cm = CMSG_FIRSTHDR(&msg);
++	cm->cmsg_level = SOL_SOCKET;
++	cm->cmsg_type = SCM_RIGHTS;
++	cm->cmsg_len = CMSG_LEN(sizeof(int));
++	memcpy(CMSG_DATA(cm), &fd, sizeof(int));
++	return (sendmsg(c, &msg, MSG_NOSIGNAL) == -1 ? -1 : 0);
++}
++
++/* Só a placa de vídeo e os dispositivos de entrada, pelo caminho real. */
++static int
++permitido(const char *pedido, char *real, int *drm)
++{
++	regex_t r;
++	int ok;
++
++	if (realpath(pedido, real) == NULL)
++		return (0);
++	*drm = 0;
++	if (regcomp(&r, "^/dev/(dri/card[0-9]+|input/event[0-9]+|drm/[0-9]+)$",
++	    REG_EXTENDED | REG_NOSUB) != 0)
++		return (0);
++	ok = regexec(&r, real, 0, NULL, 0) == 0;
++	regfree(&r);
++	*drm = strncmp(real, "/dev/dri/", 9) == 0 || strncmp(real, "/dev/drm/", 9) == 0;
++	return (ok);
++}
++
++static void
++abrir(struct cliente *c, const char *pedido)
++{
++	char real[PATH_MAX];
++	int drm, fd;
++
++	if (!permitido(pedido, real, &drm)) {
++		dprintf(c->fd, "erro: %s não é uma placa de vídeo nem um "
++		    "dispositivo de entrada\n", pedido);
++		return;
++	}
++	if (c->ndisp == MAX_DISP) {
++		dprintf(c->fd, "erro: dispositivos demais\n");
++		return;
++	}
++	if ((fd = open(real, O_RDWR | O_NONBLOCK | O_CLOEXEC)) == -1) {
++		dprintf(c->fd, "erro: %s: %s\n", real, strerror(errno));
++		return;
++	}
++	if (drm)
++		(void)ioctl(fd, DRM_IOCTL_SET_MASTER, 0);
++	if (mandar_fd(c->fd, fd) == -1) {
++		close(fd);
++		return;
++	}
++	c->disp[c->ndisp].fd = fd;
++	c->disp[c->ndisp].drm = drm;
++	strlcpy(c->disp[c->ndisp].caminho, real, sizeof(c->disp[0].caminho));
++	c->ndisp++;
++	syslog(LOG_INFO, "uid %u (pid %d): %s", (unsigned)c->uid, (int)c->pid,
++	    real);
++}
++
++static void
++master(struct cliente *c, int pegar)
++{
++	int i, falhou = 0;
++
++	for (i = 0; i < c->ndisp; i++)
++		if (c->disp[i].drm && ioctl(c->disp[i].fd, pegar ?
++		    DRM_IOCTL_SET_MASTER : DRM_IOCTL_DROP_MASTER, 0) == -1)
++			falhou = errno;
++	if (falhou)
++		dprintf(c->fd, "erro: %s\n", strerror(falhou));
++	else
++		dprintf(c->fd, "ok\n");
++}
++
++static void
++tirar(int i)
++{
++	struct cliente *c = &clientes[i];
++	int k, v = 0;
++
++	for (k = 0; k < c->ndisp; k++) {
++		if (c->disp[k].drm)
++			(void)ioctl(c->disp[k].fd, DRM_IOCTL_DROP_MASTER, 0);
++		else
++			(void)ioctl(c->disp[k].fd, EVIOCREVOKE, v);
++		close(c->disp[k].fd);
++	}
++	if (c->conhecido)
++		syslog(LOG_INFO, "uid %u (pid %d) saiu", (unsigned)c->uid,
++		    (int)c->pid);
++	close(c->fd);
++	clientes[i] = clientes[--nclientes];
++}
++
++static void
++linha(struct cliente *c, char *l)
++{
++	unsigned u, g;
++	int p;
++
++	l[strcspn(l, "\r\n")] = '\0';
++	if (!c->conhecido) {
++		if (sscanf(l, "cliente %u %u %d", &u, &g, &p) != 3) {
++			dprintf(c->fd, "erro: peça pelo vigia (vigia pedir "
++			    "assento)\n");
++			return;
++		}
++		c->uid = (uid_t)u;
++		c->pid = (pid_t)p;
++		c->conhecido = 1;
++		return;
++	}
++	if (strncmp(l, "abrir ", 6) == 0)
++		abrir(c, l + 6);
++	else if (strcmp(l, "soltar") == 0)
++		master(c, 0);
++	else if (strcmp(l, "pegar") == 0)
++		master(c, 1);
++	else
++		dprintf(c->fd, "erro: pedido desconhecido\n");
++}
++
++/* Devolve 0 se o cliente saiu. */
++static int
++ler(struct cliente *c)
++{
++	ssize_t r;
++	char *nl;
++
++	r = read(c->fd, c->buf + c->n, sizeof(c->buf) - 1 - c->n);
++	if (r <= 0)
++		return (0);
++	c->n += (size_t)r;
++	c->buf[c->n] = '\0';
++	while ((nl = strchr(c->buf, '\n')) != NULL) {
++		*nl = '\0';
++		linha(c, c->buf);
++		c->n -= (size_t)(nl + 1 - c->buf);
++		memmove(c->buf, nl + 1, c->n + 1);
++	}
++	if (c->n == sizeof(c->buf) - 1)
++		return (0);
++	return (1);
++}
++
++int
++main(void)
++{
++	struct sockaddr_un sun;
++	struct pollfd pf[MAX_CLIENTES + 1];
++	uid_t uid;
++	gid_t gid;
++	int l, c, i, n;
++
++	openlog("lume-assento", LOG_PID, LOG_DAEMON);
++	signal(SIGPIPE, SIG_IGN);
++	if ((l = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0)) == -1) {
++		syslog(LOG_ERR, "socket: %m");
++		return (1);
++	}
++	memset(&sun, 0, sizeof(sun));
++	sun.sun_family = AF_UNIX;
++	strlcpy(sun.sun_path, SOCKET, sizeof(sun.sun_path));
++	unlink(SOCKET);
++	umask(077);
++	if (bind(l, (struct sockaddr *)&sun, SUN_LEN(&sun)) == -1 ||
++	    listen(l, 8) == -1) {
++		syslog(LOG_ERR, "%s: %m", SOCKET);
++		return (1);
++	}
++	for (;;) {
++		pf[0].fd = l;
++		pf[0].events = POLLIN;
++		for (i = 0; i < nclientes; i++) {
++			pf[i + 1].fd = clientes[i].fd;
++			pf[i + 1].events = POLLIN;
++		}
++		n = poll(pf, (nfds_t)nclientes + 1, -1);
++		if (n == -1) {
++			if (errno == EINTR)
++				continue;
++			syslog(LOG_ERR, "poll: %m");
++			return (1);
++		}
++		for (i = nclientes - 1; i >= 0; i--)
++			if (pf[i + 1].revents & (POLLIN | POLLHUP | POLLERR))
++				if (!ler(&clientes[i]))
++					tirar(i);
++		if (pf[0].revents & POLLIN) {
++			if ((c = accept4(l, NULL, NULL, SOCK_CLOEXEC)) == -1)
++				continue;
++			/* Só o vigia (root) conecta. */
++			if (getpeereid(c, &uid, &gid) == -1 || uid != 0 ||
++			    nclientes == MAX_CLIENTES) {
++				close(c);
++				continue;
++			}
++			memset(&clientes[nclientes], 0, sizeof(clientes[0]));
++			clientes[nclientes++].fd = c;
++		}
++	}
++}
+diff --git a/libexec/rc/rc.d/Makefile b/libexec/rc/rc.d/Makefile
+index 89d571b49..8c6bab991 100644
+--- a/libexec/rc/rc.d/Makefile
++++ b/libexec/rc/rc.d/Makefile
+@@ -40,6 +40,7 @@ CONFS=	DAEMON \
+ 	lume_farol \
+ 	lume_notebook \
+ 	lume_pacotes \
++	lume_recuperacao \
+ 	lume_saude \
+ 	lume_video \
+ 	lume_wifi \
+diff --git a/libexec/rc/rc.d/lume_recuperacao b/libexec/rc/rc.d/lume_recuperacao
+new file mode 100644
+index 000000000..07a4c20a0
+--- /dev/null
++++ b/libexec/rc/rc.d/lume_recuperacao
+@@ -0,0 +1,33 @@
++#!/bin/sh
++#
++# SPDX-License-Identifier: BSD-2-Clause
++#
++# LumeBSD: o modo de recuperação. Escolhido no menu do boot ("Recuperar o
++# sistema"), o carregador marca lume.recuperacao=1 e, antes do resto do
++# sistema subir, o menu do lume-recuperar aparece no console. "Continuar"
++# segue o boot normal.
++#
++
++# PROVIDE: lume_recuperacao
++# REQUIRE: FILESYSTEMS ldconfig
++# BEFORE: netif vigia LOGIN
++# KEYWORD: nojail
++
++. /etc/rc.subr
++
++name="lume_recuperacao"
++desc="Modo de recuperação do LumeBSD (pelo menu do boot)"
++start_cmd="lume_recuperacao_start"
++stop_cmd=":"
++
++lume_recuperacao_start()
++{
++	[ "$(kenv -q lume.recuperacao)" = 1 ] || return 0
++	[ -x /usr/sbin/lume-recuperar ] || return 0
++	/usr/sbin/lume-recuperar < /dev/console > /dev/console 2>&1
++	# Só uma vez: se o boot seguir, o próximo é normal.
++	kenv -u lume.recuperacao > /dev/null 2>&1
++}
++
++load_rc_config $name
++run_rc_command "$1"
+diff --git a/stand/lua/menu.lua b/stand/lua/menu.lua
+index fb0645eb4..53560fe2e 100644
+--- a/stand/lua/menu.lua
++++ b/stand/lua/menu.lua
+@@ -247,6 +247,7 @@ menu.welcome = {
+ 		return {
+ 			boot_entry_1,
+ 			boot_entry_2,
++			menu_entries.recuperacao,
+ 			menu_entries.prompt,
+ 			menu_entries.reboot,
+ 			menu_entries.console,
+@@ -307,6 +308,19 @@ menu.welcome = {
+ 			end,
+ 			alias = {"s", "S"},
+ 		},
++		-- LumeBSD: o modo de recuperação (rc.d/lume_recuperacao): um menu
++		-- que só conserta, antes do resto do sistema subir.
++		recuperacao = {
++			entry_type = core.MENU_ENTRY,
++			name = "Recuperar o sistema " ..
++			    color.highlight("[L]"),
++			func = function()
++				loader.setenv("lume.recuperacao", "1")
++				core.setSingleUser(false)
++				core.boot()
++			end,
++			alias = {"l", "L"},
++		},
+ 		console = {
+ 			entry_type = core.MENU_ENTRY,
+ 			name = function()
+diff --git a/sys/amd64/conf/LUME b/sys/amd64/conf/LUME
+index a88db27a1..d57b07eb4 100644
+--- a/sys/amd64/conf/LUME
++++ b/sys/amd64/conf/LUME
+@@ -1,5 +1,5 @@
+ #
+-# LUME -- kernel do LumeBSD 2.7 "Farol" para amd64.
++# LUME -- kernel do LumeBSD 2.8 "Farol" para amd64.
+ # Parte do GENERIC: todos os drivers e módulos, DTrace e ZFS.
+ # Os símbolos de depuração são gerados (o DTrace precisa deles para o CTF),
+ # mas não são instalados (WITHOUT_DEBUG_FILES no src.conf).
+diff --git a/sys/conf/newvers.sh b/sys/conf/newvers.sh
+index 5a82ff693..3a6473803 100644
+--- a/sys/conf/newvers.sh
++++ b/sys/conf/newvers.sh
+@@ -50,7 +50,7 @@
+ #
+ 
+ TYPE="LumeBSD"
+-REVISION="2.7"
++REVISION="2.8"
+ BRANCH="FAROL"
+ # Versão do FreeBSD por baixo: o compilador mira nela (x86_64-unknown-freebsd15.1).
+ FREEBSD_REVISION="15.1"
+diff --git a/sys/sys/copyright.h b/sys/sys/copyright.h
+index 4db10117c..561e45b62 100644
+--- a/sys/sys/copyright.h
++++ b/sys/sys/copyright.h
+@@ -30,7 +30,7 @@
+ /* Add a FreeBSD vendor copyright here - or via CFLAGS */
+ #ifndef COPYRIGHT_Vendor
+ #define	COPYRIGHT_Vendor \
+-	"LumeBSD 2.7 \"Farol\" - an independent BSD distribution built on FreeBSD.\n"
++	"LumeBSD 2.8 \"Farol\" - an independent BSD distribution built on FreeBSD.\n"
+ #endif
+ 
+ /* FreeBSD */
+diff --git a/usr.bin/login/motd.template b/usr.bin/login/motd.template
+index 657a1b177..297902ab7 100644
+--- a/usr.bin/login/motd.template
++++ b/usr.bin/login/motd.template
+@@ -1,5 +1,5 @@
+ 
+-   LumeBSD 2.7 "Farol"  -  luz firme sobre fundação BSD
++   LumeBSD 2.8 "Farol"  -  luz firme sobre fundação BSD
+ 
+    Este é o LumeBSD, uma distribuição BSD independente construída
+    a partir do código-fonte do FreeBSD.
+diff --git a/usr.bin/lume/lume.1 b/usr.bin/lume/lume.1
+index 82016770b..648263864 100644
+--- a/usr.bin/lume/lume.1
++++ b/usr.bin/lume/lume.1
+@@ -25,6 +25,8 @@
+ .Cm tempo
+ .Op Cm linha | versoes | recuperar | foto | mudou | voltar | apagar | ligar | desligar
+ .Nm
++.Cm recuperar
++.Nm
+ .Cm atributo
+ .Ar arquivo ...
+ .Op Ar nome Ns Op = Ns Ar valor ...
+@@ -199,6 +201,14 @@ No Dolphin, botão direito
+ .Sy Versões anteriores .
+ Veja
+ .Xr lume-tempo 8 .
++.It Cm recuperar
++O modo de recuperação, o mesmo que o menu do boot abre com
++.Sy L
++.Pq Dq Recuperar o sistema ,
++antes do resto do sistema subir: voltar para a versão anterior, voltar o
++sistema para uma foto da máquina do tempo, conferir o disco, atualizar e
++um terminal de root.
++As pastas pessoais não mudam.
+ .It Cm instalar
+ Instala o LumeBSD num disco inteiro, a partir do pendrive: ZFS com
+ ambientes de boot, criptografia GELI pedindo senha no boot, swap
+diff --git a/usr.bin/lume/lume.c b/usr.bin/lume/lume.c
+index e42bb3d86..d0a346f01 100644
+--- a/usr.bin/lume/lume.c
++++ b/usr.bin/lume/lume.c
+@@ -35,7 +35,7 @@
+ #include <unistd.h>
+ 
+ #define	LUME_NAME	"LumeBSD"
+-#define	LUME_VERSION	"2.7"
++#define	LUME_VERSION	"2.8"
+ #define	LUME_CODENAME	"Farol"
+ #define	LUME_MARCA	"/var/db/lume/configurado"
+ #define	LUME_ASSISTENTE	"/usr/sbin/lume-configurar"
+@@ -49,7 +49,7 @@
+ /* Subcomandos que são scripts em /usr/sbin/lume-<nome>. */
+ static const char *scripts[] = {
+ 	"configurar", "hardware", "video", "wifi", "desktop", "instalar",
+-	"tema", "atualizar", "tempo", "loja", "compat", "ajuda",
++	"tema", "atualizar", "tempo", "loja", "compat", "ajuda", "recuperar",
+ };
+ #define	VIGIA_SOCKET	"/var/run/vigia.sock"
+ 
+@@ -404,6 +404,7 @@ usage(void)
+ 	    "     lume video [testar | auto | nvidia | intel | amd | scfb]\n"
+ 	    "     lume atualizar [verificar | aplicar | estado | voltar]\n"
+ 	    "     lume tempo [linha | versoes | recuperar | foto | mudou | voltar]\n"
++	    "     lume recuperar\n"
+ 	    "     lume loja [lista | procurar | info | instalar | remover | kit]\n"
+ 	    "     lume compat [linux ligar | windows | abrir ARQUIVO]\n"
+ 	    "     lume ajuda [programas | trocando | windows | wifi | problemas]\n"
+diff --git a/usr.sbin/forja/forja.8 b/usr.sbin/forja/forja.8
+index c71283b43..3d8689d01 100644
+--- a/usr.sbin/forja/forja.8
++++ b/usr.sbin/forja/forja.8
+@@ -80,7 +80,7 @@ segue com a que já existe.
+ A árvore de ports confere a versão do sistema; como o
+ .Xr uname 1
+ do LumeBSD diz
+-.Dq 2.7-FAROL ,
++.Dq 2.8-FAROL ,
+ a forja passa a ela a versão do FreeBSD por baixo
+ .Pq Va _OSRELEASE ,
+ tirada de
+diff --git a/usr.sbin/forja/forja.sh b/usr.sbin/forja/forja.sh
+index e84ffeb13..5af82c631 100644
+--- a/usr.sbin/forja/forja.sh
++++ b/usr.sbin/forja/forja.sh
+@@ -25,7 +25,7 @@ LOGS=/var/log/forja
+ PORTS=${PORTSDIR:-/usr/ports}
+ 
+ # Para a árvore de ports e os programas que ela compila, o sistema é o
+-# FreeBSD por baixo do LumeBSD: o uname diz "LumeBSD 2.7-FAROL", que o
++# FreeBSD por baixo do LumeBSD: o uname diz "LumeBSD 2.8-FAROL", que o
+ # configure dos programas não conhece. A versão vem do kern.osreldate
+ # (1501000 -> 15.1-RELEASE); o uname(1) respeita UNAME_s e UNAME_r, e os
+ # ports repassam essas variáveis para cada compilação.
+diff --git a/usr.sbin/lume-configurar/Makefile b/usr.sbin/lume-configurar/Makefile
+index b357ae206..c9226a461 100644
+--- a/usr.sbin/lume-configurar/Makefile
++++ b/usr.sbin/lume-configurar/Makefile
+@@ -1,6 +1,7 @@
+ SCRIPTS=	lume-configurar.sh lume-hardware.sh lume-video.sh lume-wifi.sh \
+ 	lume-desktop.sh lume-instalar.sh lume-tema.sh lume-atualizar.sh \
+-	lume-tempo.sh lume-loja.sh lume-compat.sh lume-ajuda.sh
++	lume-tempo.sh lume-loja.sh lume-compat.sh lume-ajuda.sh \
++	lume-recuperar.sh
+ MAN=	lume-configurar.8 lume-tempo.8 lume-loja.8 lume-compat.8
+ 
+ FILESGROUPS=	FILES TEMA MARCA CRON LOJA ATALHOS AJUDA
+diff --git a/usr.sbin/lume-configurar/ajuda/problemas.html b/usr.sbin/lume-configurar/ajuda/problemas.html
+index 23b32a334..5e4d4b6f0 100644
+--- a/usr.sbin/lume-configurar/ajuda/problemas.html
++++ b/usr.sbin/lume-configurar/ajuda/problemas.html
+@@ -32,7 +32,10 @@ lume tempo voltar 3    # como root: volta para a foto 3</code></pre>
+ <p>Desligue segurando o botão e ligue de novo. Se o driver de vídeo foi o culpado, o LumeBSD percebe e volta para o modo sem aceleração. Depois, <code>lume hardware</code> mostra o que aconteceu.</p>
+ <p>Se o problema começou numa atualização, ela também volta sozinha para a versão anterior no boot seguinte.</p>
+ 
+-<h2>6. Nada disso resolveu</h2>
++<h2>6. O modo de recuperação</h2>
++<p>No menu do boot (aparece por alguns segundos ao ligar), aperte <kbd>L</kbd>: <b>Recuperar o sistema</b>. Antes de tudo subir, um menu só com o que conserta: voltar para a versão anterior do sistema, voltar o sistema para uma foto da máquina do tempo, conferir o disco, atualizar e um terminal de root. <b>Continuar o boot</b> segue normal. Nada ali apaga as suas pastas pessoais. Com o sistema de pé, <code>lume recuperar</code> (como root) abre o mesmo menu.</p>
++
++<h2>7. Nada disso resolveu</h2>
+ <p>No menu de boot do LumeBSD (logo depois de ligar), a opção de ambientes de boot permite iniciar qualquer versão guardada do sistema. E para pedir ajuda, abra um relato em <a href="https://github.com/Kalel047/lumebsd/issues">github.com/Kalel047/lumebsd/issues</a> com a saída de:</p>
+ <pre><code>lume
+ lume hardware
+diff --git a/usr.sbin/lume-configurar/ajuda/tela.html b/usr.sbin/lume-configurar/ajuda/tela.html
+index f4fab3539..d7f671c45 100644
+--- a/usr.sbin/lume-configurar/ajuda/tela.html
++++ b/usr.sbin/lume-configurar/ajuda/tela.html
+@@ -94,6 +94,15 @@
+ </ul>
+ <pre><code>lume tema animacao esmaecer   # ou refresh, ou nenhuma</code></pre>
+ 
++<h2>A sessão experimental: o compositor do LumeBSD</h2>
++<p>Na tela de login, a sessão <b>LumeBSD (experimental)</b> abre o <b>lume-moldura</b>, o compositor feito para o LumeBSD: ele desenha direto na placa de vídeo, com o papel e a tinta em cada janela e o quadro assentando como no e-ink; as molduras, as abas, o painel e o menu de programas são desenhados com as letras em curvas, nítidas em qualquer tamanho. O Plasma continua a sessão de todo dia.</p>
++<ul>
++<li><kbd>Super</kbd>+<kbd>Espaço</kbd> (ou o botão <b>Programas</b>) abre o menu: digite para procurar.</li>
++<li><kbd>Ctrl</kbd>+<kbd>Super</kbd>+<kbd>E</kbd> empilha a janela sobre a anterior, como nas abas do Plasma; ou arraste a barra com <kbd>Ctrl</kbd> e solte sobre a barra da outra.</li>
++<li><kbd>Super</kbd>+<kbd>T</kbd> liga e desliga a tinta; <kbd>Print</kbd> guarda uma foto da tela em Imagens.</li>
++</ul>
++<p>É a primeira fase: os programas que só falam X11 ainda não abrem nela (os do Qt, do GTK e o Firefox abrem). Para sair, <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Backspace</kbd> ou <b>Sair da sessão</b> no menu. Se a sessão não abrir pela tela de login, entre num console (<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F2</kbd>) e rode <code>lume-moldura --sessao</code>. Mais em <code>man lume-moldura</code>.</p>
++
+ <h2>Se a tela ficar lenta</h2>
+ <p>O filtro e as animações usam a placa de vídeo. Num computador sem aceleração de vídeo (por exemplo, depois que o LumeBSD voltou ao modo seguro por causa de um driver), tudo é feito pelo processador: o KDE desliga sozinho as animações das janelas, e o filtro pode ficar lento; desligue o filtro com <kbd>Ctrl</kbd>+<kbd>Meta</kbd>+<kbd>T</kbd> e veja <a href="internet.html">a parte de tela e vídeo</a>.</p>
+ 
+diff --git a/usr.sbin/lume-configurar/lume-configurar.sh b/usr.sbin/lume-configurar/lume-configurar.sh
+index 2f6d908cb..103fa957c 100644
+--- a/usr.sbin/lume-configurar/lume-configurar.sh
++++ b/usr.sbin/lume-configurar/lume-configurar.sh
+@@ -37,7 +37,7 @@ cabecalho()
+ {
+ 	echo
+ 	echo "  ============================================================"
+-	echo "     LumeBSD 2.7 \"Farol\"  -  assistente de configuração"
++	echo "     LumeBSD 2.8 \"Farol\"  -  assistente de configuração"
+ 	echo "  ============================================================"
+ 	echo
+ }
+diff --git a/usr.sbin/lume-configurar/lume-instalar.sh b/usr.sbin/lume-configurar/lume-instalar.sh
+index b2658529a..e6e7d0a53 100644
+--- a/usr.sbin/lume-configurar/lume-instalar.sh
++++ b/usr.sbin/lume-configurar/lume-instalar.sh
+@@ -63,7 +63,7 @@ roda()
+     morrer "lume instalar roda a partir do pendrive do LumeBSD"
+ : > "$LOG"
+ 
+-printf "\n  ${NEGRITO}LumeBSD 2.7 \"Farol\" - instalação${FIM}\n\n"
++printf "\n  ${NEGRITO}LumeBSD 2.8 \"Farol\" - instalação${FIM}\n\n"
+ 
+ # --- 1. escolher o disco ------------------------------------------------
+ 
+@@ -275,7 +275,7 @@ case "$(sysctl -n hw.model 2>/dev/null)" in
+ *)	ucode=intel-ucode.bin; sensor=coretemp ;;
+ esac
+ cat > "$ALVO/boot/loader.conf" <<EOF
+-# LumeBSD 2.7 - notebook
++# LumeBSD 2.8 - notebook
+ zfs_load="YES"
+ aesni_load="YES"
+ geom_eli_load="YES"
+@@ -307,7 +307,7 @@ echo 'kern.corefile=/var/crash/%N.%P.core' >> "$ALVO/etc/sysctl.conf"
+ # Ports usados direto (sem a forja): a versão do FreeBSD por baixo.
+ cat >> "$ALVO/etc/make.conf" <<'EOF'
+ # LumeBSD: para a árvore de ports, o sistema é o FreeBSD por baixo. O uname
+-# diz "LumeBSD 2.7-FAROL", que o configure dos programas não conhece; a
++# diz "LumeBSD 2.8-FAROL", que o configure dos programas não conhece; a
+ # versão vem do kern.osreldate (1501000 -> 15.1-RELEASE).
+ .if !defined(_OSRELEASE)
+ _LUME_OSREL!=	/sbin/sysctl -n kern.osreldate
+diff --git a/usr.sbin/lume-configurar/lume-recuperar.sh b/usr.sbin/lume-configurar/lume-recuperar.sh
+new file mode 100644
+index 000000000..be48a8aeb
+--- /dev/null
++++ b/usr.sbin/lume-configurar/lume-recuperar.sh
+@@ -0,0 +1,181 @@
++#!/bin/sh
++#
++# SPDX-License-Identifier: BSD-2-Clause
++#
++# lume-recuperar - o modo de recuperação do LumeBSD.
++#
++# Entra pelo menu do boot ("Recuperar o sistema"): antes do resto do
++# sistema subir (rc.d/lume_recuperacao), um menu só com o que conserta:
++# voltar para a versão anterior, voltar o sistema para uma foto da máquina
++# do tempo, conferir o disco, atualizar, um terminal de root. Continuar sai
++# do menu e o boot segue normal.
++#
++#   lume recuperar          o mesmo menu, de dentro do sistema (root)
++#
++# A ideia vem do modo de segurança do sistema do Nintendo 3DS (documentação
++# pública): um caminho de boot separado que só atualiza e conserta.
++#
++
++PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin
++export PATH
++NO_COLOR=1
++export NO_COLOR
++VERSAO=$(cat /usr/share/lume/versao 2>/dev/null)
++TITULO="LumeBSD $VERSAO - Recuperação"
++
++caixa()
++{
++	# caixa TIPO ARGS...: a escolha vai para a saída
++	exec 3>&1
++	r=$(bsddialog --backtitle "$TITULO" "$@" 2>&1 1>&3)
++	s=$?
++	exec 3>&-
++	printf '%s' "$r"
++	return $s
++}
++
++aviso()
++{
++	bsddialog --backtitle "$TITULO" --title "$1" --msgbox "$2" 0 0
++}
++
++pausa()
++{
++	printf '\n  Enter para voltar ao menu. '
++	read -r _
++}
++
++com_zfs()
++{
++	command -v bectl >/dev/null && bectl list >/dev/null 2>&1
++}
++
++versao_anterior()
++{
++	if ! com_zfs; then
++		aviso "Versão anterior" "O sistema não está em ambientes de boot (ZFS): não há versão anterior guardada."
++		return
++	fi
++	agora=$(bectl list -H | awk '$2 ~ /N/ { print $1 }')
++	itens=
++	n=0
++	# nome, ativo, ponto de montagem, espaço, criado
++	while IFS="$(printf '\t')" read -r nome ativo _ _ criado; do
++		[ "$nome" = "$agora" ] && continue
++		itens="$itens \"$nome\" \"$criado\""
++		n=$((n + 1))
++	done <<-EOF
++	$(bectl list -H -c creation | sort -r -t "$(printf '\t')" -k5)
++	EOF
++	if [ "$n" -eq 0 ]; then
++		aviso "Versão anterior" "Só existe o sistema de agora ($agora)."
++		return
++	fi
++	esc=$(eval caixa --title \"Voltar para a versão anterior\" --menu \
++	    \"O sistema de agora: $agora. Escolha o que usar a partir do próximo boot \(as pastas pessoais não mudam\):\" \
++	    0 0 0 $itens) || return
++	if bectl activate "$esc" >/dev/null 2>&1; then
++		echo "$(date '+%F %T') recuperação: $esc ativado (era $agora)" >> /var/log/lume-atualizar.log
++		bsddialog --backtitle "$TITULO" --title "Pronto" --yes-label "Reiniciar" \
++		    --no-label "Menu" --yesno "O próximo boot usa $esc. Para desfazer, volte aqui e escolha $agora." 0 0 &&
++		    reboot
++	else
++		aviso "Não deu" "O bectl não ativou $esc."
++	fi
++}
++
++foto()
++{
++	if ! com_zfs; then
++		aviso "Máquina do tempo" "O sistema não está no ZFS: não há fotos do sistema."
++		return
++	fi
++	linha=$(lume-tempo linha 15 2>&1 | sed 's/\x1b\[[0-9;]*m//g')
++	n=$(caixa --title "Voltar o sistema para uma foto" --inputbox \
++	    "$linha
++
++Qual foto (o número da esquerda, ou uma data como 2026-11-03 14:00)? O sistema volta a ser como estava; as pastas pessoais não mudam." \
++	    0 0 "") || return
++	[ -n "$n" ] || return
++	clear
++	LUME_SIM=1 lume-tempo voltar "$n"
++	pausa
++}
++
++disco()
++{
++	if command -v zpool >/dev/null && [ -n "$(zpool list -H -o name 2>/dev/null)" ]; then
++		estado=$(zpool status 2>&1)
++		if bsddialog --backtitle "$TITULO" --title "O disco" --yes-label "Conferir tudo" \
++		    --no-label "Menu" --yesno "$estado
++
++\"Conferir tudo\" lê o disco inteiro e conserta o que der (zpool scrub); continua sozinho com o sistema ligado." 0 0; then
++			for p in $(zpool list -H -o name); do
++				zpool scrub "$p" 2>/dev/null
++			done
++			aviso "O disco" "A conferência começou. Acompanhe com: zpool status"
++		fi
++	else
++		clear
++		echo "Conferindo os sistemas de arquivos (fsck)..."
++		fsck -p
++		pausa
++	fi
++}
++
++atualizar()
++{
++	clear
++	echo "Ligando a rede..."
++	service netif onestart >/dev/null 2>&1
++	service routing onestart >/dev/null 2>&1
++	service wpa_supplicant onestart >/dev/null 2>&1
++	sleep 3
++	lume-atualizar
++	pausa
++}
++
++terminal()
++{
++	clear
++	echo "Terminal de root. Para voltar ao menu: exit"
++	echo
++	/bin/sh -i
++}
++
++menu()
++{
++	while :; do
++		esc=$(caixa --title "Recuperação" --cancel-label "Continuar" --menu \
++		    "O que fazer? Nada aqui apaga as suas pastas pessoais." 0 0 0 \
++		    1 "Voltar para a versão anterior do sistema" \
++		    2 "Voltar o sistema para uma foto (máquina do tempo)" \
++		    3 "Conferir o disco" \
++		    4 "Atualizar o sistema" \
++		    5 "Terminal (root)" \
++		    6 "Continuar o boot" \
++		    7 "Reiniciar" \
++		    8 "Desligar") || return 0
++		case "$esc" in
++		1)	versao_anterior ;;
++		2)	foto ;;
++		3)	disco ;;
++		4)	atualizar ;;
++		5)	terminal ;;
++		6)	return 0 ;;
++		7)	reboot ;;
++		8)	shutdown -p now ;;
++		esac
++	done
++}
++
++if [ "$(id -u)" -ne 0 ]; then
++	echo "lume recuperar: precisa ser root (su -)" >&2
++	exit 1
++fi
++if ! command -v bsddialog >/dev/null; then
++	echo "lume recuperar: falta o bsddialog" >&2
++	exit 1
++fi
++menu
++clear
+diff --git a/usr.sbin/lume-configurar/lume-tema.sh b/usr.sbin/lume-configurar/lume-tema.sh
+index 621ef7c8c..5ffcb7ea9 100644
+--- a/usr.sbin/lume-configurar/lume-tema.sh
++++ b/usr.sbin/lume-configurar/lume-tema.sh
+@@ -347,6 +347,12 @@ integrar()
+ 	if [ -x /usr/bin/lume-som ]; then
+ 		instalar $A/lume-som.desktop $P/share/applications/lume-som.desktop 0644
+ 	fi
++	# O compositor do LumeBSD (lume-moldura): uma sessão a mais na tela de
++	# login, "LumeBSD (experimental)"; o Plasma continua o padrão.
++	if [ -x /usr/bin/lume-moldura ]; then
++		instalar /usr/share/lume/moldura/lume-moldura.desktop \
++		    $P/share/wayland-sessions/lume-moldura.desktop 0644
++	fi
+ 	# A mesa dos replicantes (pedaços vivos dos apps na área de trabalho,
+ 	# como no BeOS): entra com a sessão e traz de volta os que estavam lá.
+ 	if [ -x /usr/bin/lume-mesa ]; then
+diff --git a/usr.sbin/lume-configurar/tema/metadata-noite.json b/usr.sbin/lume-configurar/tema/metadata-noite.json
+index 244526f17..41138d0dd 100644
+--- a/usr.sbin/lume-configurar/tema/metadata-noite.json
++++ b/usr.sbin/lume-configurar/tema/metadata-noite.json
+@@ -5,7 +5,7 @@
+         "Id": "org.lumebsd.papel-noite",
+         "License": "BSD-2-Clause",
+         "Name": "Papel noite (LumeBSD)",
+-        "Version": "2.7"
++        "Version": "2.8"
+     },
+     "KPackageStructure": "Plasma/LookAndFeel",
+     "X-Plasma-APIVersion": "2"
+diff --git a/usr.sbin/lume-configurar/tema/metadata.json b/usr.sbin/lume-configurar/tema/metadata.json
+index 94b8a7e71..6e6d6bf9c 100644
+--- a/usr.sbin/lume-configurar/tema/metadata.json
++++ b/usr.sbin/lume-configurar/tema/metadata.json
+@@ -5,7 +5,7 @@
+         "Id": "org.lumebsd.papel",
+         "License": "BSD-2-Clause",
+         "Name": "Papel (LumeBSD)",
+-        "Version": "2.7"
++        "Version": "2.8"
+     },
+     "KPackageStructure": "Plasma/LookAndFeel",
+     "X-Plasma-APIVersion": "2"
+diff --git a/usr.sbin/vigia/Makefile b/usr.sbin/vigia/Makefile
+index eccba36c1..1d7ea335b 100644
+--- a/usr.sbin/vigia/Makefile
++++ b/usr.sbin/vigia/Makefile
+@@ -7,7 +7,7 @@ MLINKS=	vigia.8 vigiad.8
+ FILESGROUPS=	EXEMPLOS SERVICOS
+ EXEMPLOS=	relogio.conf web.conf instavel.conf pesado.conf
+ EXEMPLOSDIR=	${SHAREDIR}/examples/vigia
+-SERVICOS=	ntpd.conf
++SERVICOS=	ntpd.conf assento.conf
+ SERVICOSDIR=	/etc/vigia/servicos
+ SERVICOSMODE=	0644
+ 
+diff --git a/usr.sbin/vigia/assento.conf b/usr.sbin/vigia/assento.conf
+new file mode 100644
+index 000000000..0ae655e8f
+--- /dev/null
++++ b/usr.sbin/vigia/assento.conf
+@@ -0,0 +1,11 @@
++# O assento da sessão gráfica: a placa de vídeo, o teclado e o mouse para
++# quem não é root (o compositor lume-moldura). Ninguém fala com ele direto:
++# a sessão pede ao vigia ("vigia pedir assento"), que confere o acesso e
++# entrega a conexão. Sobe no primeiro pedido.
++descricao = Placa de vídeo, teclado e mouse para a sessão gráfica (lume-moldura)
++comando = /usr/libexec/lume-assento
++registro = /var/run/lume-assento.sock
++acesso = grupo:video grupo:wheel
++sob_pedido = sim
++ativo = nao
++reiniciar = sempre
+diff --git a/usr.sbin/vigia/cliente.c b/usr.sbin/vigia/cliente.c
+index 28cad6a84..e3795ac83 100644
+--- a/usr.sbin/vigia/cliente.c
++++ b/usr.sbin/vigia/cliente.c
+@@ -6,10 +6,12 @@
+ 
+ #include <sys/types.h>
+ #include <sys/socket.h>
++#include <sys/uio.h>
+ #include <sys/un.h>
+ 
+ #include <err.h>
+ #include <errno.h>
++#include <poll.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -37,7 +39,9 @@ uso(void)
+ 	    "     vigia ativar | desativar <serviço>\n"
+ 	    "     vigia info <serviço>\n"
+ 	    "     vigia log <serviço> [-n linhas] [-f]\n"
+-	    "     vigia recarregar\n");
++	    "     vigia recarregar\n"
++	    "     vigia registro\n"
++	    "     vigia pedir <serviço> [segundos]\n");
+ 	exit(2);
+ }
+ 
+@@ -343,6 +347,121 @@ cmd_log(int argc, char **argv)
+ 	err(1, "tail");
+ }
+ 
++/* Os serviços que atendem pedidos por nome. */
++static int
++cmd_registro(void)
++{
++	char *corpo = pedir("registro"), *linha, *ctx, *f[5];
++
++	if (*corpo == '\0') {
++		printf("Nenhum serviço atende pedidos por nome "
++		    "(a chave 'registro').\n");
++		return (0);
++	}
++	printf("%s", NEGRITO);
++	coluna("SERVIÇO", 14);
++	coluna("ESTADO", 13);
++	coluna("SOBE", 12);
++	printf("ACESSO%s\n", FIM);
++	for (linha = strtok_r(corpo, "\n", &ctx); linha != NULL;
++	    linha = strtok_r(NULL, "\n", &ctx)) {
++		if (campos(linha, f, 5) < 5)
++			continue;
++		coluna(f[0], 14);
++		printf("%s", cor_estado(f[1]));
++		coluna(f[1], 13);
++		printf("%s", FIM);
++		coluna(f[2], 12);
++		printf("%s  %s%s%s\n", f[3], FRACO, f[4], FIM);
++	}
++	return (0);
++}
++
++/*
++ * Pede um serviço pelo nome: o vigiad confere o acesso, sobe o serviço se
++ * preciso e entrega o socket ligado a ele. Daqui em diante, a entrada vai
++ * para o serviço e a resposta dele para a saída (para testar e para
++ * scripts).
++ */
++static int
++cmd_pedir(const char *nome, const char *segundos)
++{
++	struct sockaddr_un sun;
++	struct msghdr msg;
++	struct iovec iov;
++	union {
++		struct cmsghdr h;
++		char espaco[CMSG_SPACE(sizeof(int))];
++	} u;
++	struct cmsghdr *cm;
++	struct pollfd pf[2];
++	char buf[4096];
++	ssize_t r;
++	int fd, s = -1, abertos = 2;
++
++	if ((fd = socket(AF_UNIX, SOCK_STREAM, 0)) == -1)
++		err(1, "socket");
++	memset(&sun, 0, sizeof(sun));
++	sun.sun_family = AF_UNIX;
++	strlcpy(sun.sun_path, VIGIA_SOCKET, sizeof(sun.sun_path));
++	if (connect(fd, (struct sockaddr *)&sun, SUN_LEN(&sun)) == -1)
++		errx(1, "o vigiad não está rodando (inicie com: "
++		    "service vigia start)");
++	dprintf(fd, "pedir %s %s\n", nome, segundos ? segundos : "10");
++	memset(&msg, 0, sizeof(msg));
++	iov.iov_base = buf;
++	iov.iov_len = sizeof(buf) - 1;
++	msg.msg_iov = &iov;
++	msg.msg_iovlen = 1;
++	msg.msg_control = u.espaco;
++	msg.msg_controllen = sizeof(u.espaco);
++	if ((r = recvmsg(fd, &msg, 0)) <= 0)
++		errx(1, "o vigiad não respondeu");
++	buf[r] = '\0';
++	if (strncmp(buf, "erro: ", 6) == 0) {
++		buf[strcspn(buf, "\n")] = '\0';
++		errx(1, "%s", buf + 6);
++	}
++	cm = CMSG_FIRSTHDR(&msg);
++	if (strncmp(buf, "ok", 2) != 0 || cm == NULL ||
++	    cm->cmsg_type != SCM_RIGHTS)
++		errx(1, "resposta inesperada do vigiad");
++	memcpy(&s, CMSG_DATA(cm), sizeof(int));
++	close(fd);
++	if (isatty(STDERR_FILENO))
++		fprintf(stderr, "%s(ligado ao serviço %s)%s\n", FRACO, nome, FIM);
++
++	pf[0].fd = STDIN_FILENO;
++	pf[1].fd = s;
++	pf[0].events = pf[1].events = POLLIN;
++	while (abertos > 0 && pf[1].fd != -1) {
++		if (poll(pf, 2, -1) == -1) {
++			if (errno == EINTR)
++				continue;
++			break;
++		}
++		if (pf[0].revents & (POLLIN | POLLHUP)) {
++			r = read(STDIN_FILENO, buf, sizeof(buf));
++			if (r <= 0) {
++				shutdown(s, SHUT_WR);
++				pf[0].fd = -1;
++				abertos--;
++			} else if (write(s, buf, (size_t)r) != r) {
++				break;
++			}
++		}
++		if (pf[1].revents & (POLLIN | POLLHUP)) {
++			r = read(s, buf, sizeof(buf));
++			if (r <= 0)
++				break;
++			fwrite(buf, 1, (size_t)r, stdout);
++			fflush(stdout);
++		}
++	}
++	close(s);
++	return (0);
++}
++
+ int
+ cliente_main(int argc, char **argv)
+ {
+@@ -363,6 +482,13 @@ cliente_main(int argc, char **argv)
+ 	}
+ 	if (strcmp(argv[1], "log") == 0)
+ 		return (cmd_log(argc - 1, argv + 1));
++	if (strcmp(argv[1], "registro") == 0)
++		return (cmd_registro());
++	if (strcmp(argv[1], "pedir") == 0 && (argc == 3 || argc == 4)) {
++		if (!nome_valido(argv[2]))
++			errx(1, "nome de serviço inválido: %s", argv[2]);
++		return (cmd_pedir(argv[2], argc == 4 ? argv[3] : NULL));
++	}
+ 	if (argc != 3)
+ 		uso();
+ 	if (!nome_valido(argv[2]))
+diff --git a/usr.sbin/vigia/manifesto.c b/usr.sbin/vigia/manifesto.c
+index cd1494942..c583835fc 100644
+--- a/usr.sbin/vigia/manifesto.c
++++ b/usr.sbin/vigia/manifesto.c
+@@ -320,12 +320,57 @@ manifesto_ler(const char *caminho, const char *nome, struct manifesto *m)
+ 			    &m->max_conexoes) == -1 || strchr(valor, '%'))
+ 				erro(m, n, "max_conexoes deve ir de 1 a 256, não",
+ 				    valor);
++		} else if (strcmp(chave, "registro") == 0) {
++			if (valor[0] != '/')
++				erro(m, n, "registro precisa ser o caminho "
++				    "absoluto de um socket:", valor);
++			else if (!copiar(m->registro, sizeof(m->registro),
++			    valor))
++				erro(m, n, "caminho do registro longo demais",
++				    NULL);
++		} else if (strcmp(chave, "acesso") == 0) {
++			for (tok = strtok_r(valor, " \t,", &ctx); tok != NULL;
++			    tok = strtok_r(NULL, " \t,", &ctx)) {
++				if (strcmp(tok, "todos") != 0 &&
++				    !(strncmp(tok, "grupo:", 6) == 0 &&
++				    tok[6] != '\0') &&
++				    !(strncmp(tok, "usuario:", 8) == 0 &&
++				    tok[8] != '\0')) {
++					erro(m, n, "acesso deve ser todos, "
++					    "grupo:NOME ou usuario:NOME, não", tok);
++					break;
++				}
++				if (m->nacesso == MAX_ACESSO) {
++					erro(m, n, "entradas de acesso demais",
++					    NULL);
++					break;
++				}
++				if (!copiar(m->acesso[m->nacesso++],
++				    sizeof(m->acesso[0]), tok)) {
++					erro(m, n, "nome longo demais:", tok);
++					break;
++				}
++			}
++		} else if (strcmp(chave, "sob_pedido") == 0) {
++			if (strcmp(valor, "sim") == 0)
++				m->sob_pedido = 1;
++			else if (strcmp(valor, "nao") == 0 ||
++			    strcmp(valor, "não") == 0)
++				m->sob_pedido = 0;
++			else
++				erro(m, n, "sob_pedido deve ser sim ou nao, não",
++				    valor);
+ 		} else {
+ 			erro(m, n, "chave desconhecida:", chave);
+ 		}
+ 	}
+ 	fclose(f);
+ 
++	if ((m->nacesso > 0 || m->sob_pedido) && m->registro[0] == '\0')
++		erro(m, 0, "acesso e sob_pedido só valem com 'registro'", NULL);
++	if (m->registro[0] != '\0' && m->escuta != ESCUTA_NENHUMA)
++		erro(m, 0, "um serviço com 'registro' não usa 'escutar'", NULL);
++
+ 	if (m->comando[0] == '\0')
+ 		erro(m, 0, "falta a chave 'comando'", NULL);
+ 	if ((m->limite_memoria || m->limite_cpu || m->limite_processos) &&
+diff --git a/usr.sbin/vigia/servidor.c b/usr.sbin/vigia/servidor.c
+index eadf3b803..bf7502cea 100644
+--- a/usr.sbin/vigia/servidor.c
++++ b/usr.sbin/vigia/servidor.c
+@@ -25,6 +25,7 @@
+ #include <sys/rctl.h>
+ #include <sys/socket.h>
+ #include <sys/stat.h>
++#include <sys/ucred.h>
+ #include <sys/sysctl.h>
+ #include <sys/time.h>
+ #include <sys/un.h>
+@@ -90,6 +91,7 @@ struct servico {
+ };
+ 
+ static struct servico *servicos;
++static void acesso_texto(const struct servico *, char *, size_t);
+ static int desligando;
+ static time_t desligar_ate;
+ static int kq = -1;
+@@ -1256,7 +1258,14 @@ cmd_info(int fd, const struct servico *s)
+ 	}
+ 
+ 	dprintf(fd, "no boot\t%s\n", s->habilitado ? "sobe sozinho" :
+-	    "desativado");
++	    (s->m.sob_pedido ? "sobe no primeiro pedido" : "desativado"));
++	if (s->m.registro[0] != '\0') {
++		char acesso[256];
++		acesso_texto(s, acesso, sizeof(acesso));
++		dprintf(fd, "registro\t%s (vigia pedir %s)\n", s->m.registro,
++		    s->m.nome);
++		dprintf(fd, "acesso\t%s\n", acesso);
++	}
+ 	dprintf(fd, "comando\t%s\n", s->m.comando);
+ 	dprintf(fd, "usuário\t%s\n", s->m.usuario[0] ? s->m.usuario : "root");
+ 	if (s->m.diretorio[0] != '\0')
+@@ -1409,6 +1418,250 @@ comando(int fd, uid_t uid, char *linha)
+ 		    "reiniciando" : "parando", lista);
+ }
+ 
++/* --- registro de serviços: "pedir NOME" ------------------------------------
++ * Um programa pede um serviço pelo nome. O vigia confere a lista de acesso
++ * do serviço ("acesso" no arquivo) contra quem pediu (o usuário e os grupos
++ * do processo, pelo LOCAL_PEERCRED), sobe o serviço se ele é "sob_pedido" e
++ * espera ele atender no socket do registro. Então conecta, conta ao
++ * serviço quem é o cliente (a linha "cliente UID GID PID": o serviço confia
++ * nela porque vem do root) e entrega o socket ligado ao cliente
++ * (SCM_RIGHTS). Se o serviço não sobe no prazo, a resposta é um erro. */
++
++#define	MAX_PEDIDOS	32
++
++struct pedido {
++	int	 fd;
++	struct xucred cred;
++	pid_t	 pid;
++	char	 nome[NOME_MAX];
++	time_t	 ate;
++};
++
++static struct pedido pedidos[MAX_PEDIDOS];
++static int npedidos;
++
++static int
++permitido(const struct servico *s, const struct xucred *cr)
++{
++	struct passwd *pw;
++	struct group *gr;
++	const char *a;
++	int i, k;
++
++	if (cr->cr_uid == 0)
++		return (1);
++	for (i = 0; i < s->m.nacesso; i++) {
++		a = s->m.acesso[i];
++		if (strcmp(a, "todos") == 0)
++			return (1);
++		if (strncmp(a, "usuario:", 8) == 0 &&
++		    (pw = getpwnam(a + 8)) != NULL && pw->pw_uid == cr->cr_uid)
++			return (1);
++		if (strncmp(a, "grupo:", 6) == 0 &&
++		    (gr = getgrnam(a + 6)) != NULL)
++			for (k = 0; k < cr->cr_ngroups; k++)
++				if (cr->cr_groups[k] == gr->gr_gid)
++					return (1);
++	}
++	return (0);
++}
++
++static void
++acesso_texto(const struct servico *s, char *buf, size_t len)
++{
++	int i;
++
++	buf[0] = '\0';
++	for (i = 0; i < s->m.nacesso; i++) {
++		if (i > 0)
++			strlcat(buf, " ", len);
++		strlcat(buf, s->m.acesso[i], len);
++	}
++	if (buf[0] == '\0')
++		strlcpy(buf, "só o root", len);
++}
++
++/* Manda "ok" com o descritor. */
++static int
++mandar_fd(int c, int fd)
++{
++	struct msghdr msg;
++	struct iovec iov;
++	union {
++		struct cmsghdr h;
++		char espaco[CMSG_SPACE(sizeof(int))];
++	} u;
++	struct cmsghdr *cm;
++	char ok[] = "ok\n";
++
++	memset(&msg, 0, sizeof(msg));
++	memset(&u, 0, sizeof(u));
++	iov.iov_base = ok;
++	iov.iov_len = sizeof(ok) - 1;
++	msg.msg_iov = &iov;
++	msg.msg_iovlen = 1;
++	msg.msg_control = u.espaco;
++	msg.msg_controllen = sizeof(u.espaco);
++	cm = CMSG_FIRSTHDR(&msg);
++	cm->cmsg_level = SOL_SOCKET;
++	cm->cmsg_type = SCM_RIGHTS;
++	cm->cmsg_len = CMSG_LEN(sizeof(int));
++	memcpy(CMSG_DATA(cm), &fd, sizeof(int));
++	return (sendmsg(c, &msg, MSG_NOSIGNAL) == -1 ? -1 : 0);
++}
++
++/* Tenta entregar: 1 entregue (ou o cliente sumiu), 0 o serviço ainda não
++ * atende. */
++static int
++entregar(struct pedido *p, struct servico *s)
++{
++	struct sockaddr_un sun;
++	int fd;
++
++	if (!tem_processos(s))
++		return (0);
++	if ((fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0)) == -1)
++		return (0);
++	memset(&sun, 0, sizeof(sun));
++	sun.sun_family = AF_UNIX;
++	strlcpy(sun.sun_path, s->m.registro, sizeof(sun.sun_path));
++	if (connect(fd, (struct sockaddr *)&sun, SUN_LEN(&sun)) == -1) {
++		close(fd);
++		return (0);
++	}
++	dprintf(fd, "cliente %u %u %d\n", (unsigned)p->cred.cr_uid,
++	    (unsigned)(p->cred.cr_ngroups > 0 ? p->cred.cr_groups[0] : 0),
++	    (int)p->pid);
++	if (mandar_fd(p->fd, fd) == 0)
++		syslog(LOG_INFO, "%s: entregue ao uid %u (pid %d)", s->m.nome,
++		    (unsigned)p->cred.cr_uid, (int)p->pid);
++	close(fd);
++	return (1);
++}
++
++static void
++pedido_fim(int i)
++{
++	close(pedidos[i].fd);
++	pedidos[i] = pedidos[--npedidos];
++}
++
++static void
++processar_pedidos(void)
++{
++	struct servico *s;
++	int i;
++
++	for (i = 0; i < npedidos; ) {
++		s = achar(pedidos[i].nome);
++		if (s == NULL || s->removido || !s->valido) {
++			dprintf(pedidos[i].fd, "erro: o serviço '%s' saiu\n",
++			    pedidos[i].nome);
++			pedido_fim(i);
++		} else if (entregar(&pedidos[i], s)) {
++			pedido_fim(i);
++		} else if (agora() >= pedidos[i].ate || s->est == E_MANUTENCAO ||
++		    (!s->quer_rodar && !tem_processos(s))) {
++			dprintf(pedidos[i].fd, "erro: o serviço '%s' não "
++			    "atendeu (%s%s%s)\n", s->m.nome, estado_texto(s->est),
++			    s->motivo[0] ? ": " : "", s->motivo);
++			pedido_fim(i);
++		} else {
++			i++;
++		}
++	}
++}
++
++/* Devolve 1 se a conexão fica aberta esperando o serviço. */
++static int
++cmd_pedir(int c, const struct xucred *cr, pid_t pid, const char *nome,
++    const char *espera_txt)
++{
++	struct servico *s;
++	struct pedido p;
++	char acesso[256];
++	int espera = ESPERA_PEDIDO;
++
++	if (nome == NULL || (s = achar(nome)) == NULL || s->removido) {
++		dprintf(c, "erro: serviço '%s' não existe\n", nome ? nome : "");
++		return (0);
++	}
++	if (s->m.registro[0] == '\0') {
++		dprintf(c, "erro: o serviço '%s' não atende pedidos por nome "
++		    "(falta 'registro' no arquivo)\n", nome);
++		return (0);
++	}
++	if (!s->valido) {
++		dprintf(c, "erro: %s/%s.conf é inválido: %s\n", VIGIA_SERVICOS,
++		    s->m.nome, s->m.erro);
++		return (0);
++	}
++	if (!permitido(s, cr)) {
++		acesso_texto(s, acesso, sizeof(acesso));
++		dprintf(c, "erro: o serviço '%s' não é liberado para você "
++		    "(acesso: %s)\n", nome, acesso);
++		syslog(LOG_NOTICE, "%s: pedido do uid %u negado", nome,
++		    (unsigned)cr->cr_uid);
++		return (0);
++	}
++	if (espera_txt != NULL)
++		espera = atoi(espera_txt);
++	if (espera < 0)
++		espera = 0;
++	if (espera > 60)
++		espera = 60;
++	memset(&p, 0, sizeof(p));
++	p.fd = c;
++	p.cred = *cr;
++	p.pid = pid;
++	strlcpy(p.nome, nome, sizeof(p.nome));
++	p.ate = agora() + espera;
++	if (entregar(&p, s))
++		return (0);
++	if (!s->quer_rodar) {
++		if (!s->m.sob_pedido && !s->habilitado) {
++			dprintf(c, "erro: o serviço '%s' está desativado\n", nome);
++			return (0);
++		}
++		if (desligando) {
++			dprintf(c, "erro: o sistema está desligando\n");
++			return (0);
++		}
++		if (s->est == E_MANUTENCAO) {
++			s->falhas = 0;
++			mudar(s, E_PARADO, "saindo da manutenção");
++		}
++		s->quer_rodar = 1;
++		registrar(s, "subindo para um pedido do uid %u",
++		    (unsigned)cr->cr_uid);
++	}
++	if (espera == 0 || npedidos == MAX_PEDIDOS) {
++		dprintf(c, "erro: o serviço '%s' ainda não atende\n", nome);
++		return (0);
++	}
++	pedidos[npedidos++] = p;
++	reconciliar_todos();
++	return (1);
++}
++
++static void
++cmd_registro(int fd)
++{
++	struct servico *s;
++	char acesso[256];
++
++	dprintf(fd, "ok\n");
++	for (s = servicos; s != NULL; s = s->prox) {
++		if (s->m.registro[0] == '\0')
++			continue;
++		acesso_texto(s, acesso, sizeof(acesso));
++		dprintf(fd, "%s\t%s\t%s\t%s\t%s\n", s->m.nome,
++		    estado_texto(s->est), s->m.sob_pedido ? "sob pedido" :
++		    (s->habilitado ? "no boot" : "desativado"), acesso,
++		    s->m.registro);
++	}
++}
++
+ static void
+ atender(int lfd)
+ {
+@@ -1416,6 +1669,8 @@ atender(int lfd)
+ 	char buf[512];
+ 	size_t n = 0;
+ 	ssize_t r;
++	struct xucred cr;
++	socklen_t crlen;
+ 	uid_t uid;
+ 	gid_t gid;
+ 	int c;
+@@ -1426,6 +1681,15 @@ atender(int lfd)
+ 	setsockopt(c, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+ 	if (getpeereid(c, &uid, &gid) == -1)
+ 		uid = (uid_t)-1;
++	memset(&cr, 0, sizeof(cr));
++	crlen = sizeof(cr);
++	if (getsockopt(c, SOL_LOCAL, LOCAL_PEERCRED, &cr, &crlen) == -1 ||
++	    cr.cr_version != XUCRED_VERSION) {
++		memset(&cr, 0, sizeof(cr));
++		cr.cr_uid = uid;
++		cr.cr_ngroups = 1;
++		cr.cr_groups[0] = gid;
++	}
+ 	while (n < sizeof(buf) - 1) {
+ 		r = read(c, buf + n, sizeof(buf) - 1 - n);
+ 		if (r <= 0)
+@@ -1435,6 +1699,21 @@ atender(int lfd)
+ 			break;
+ 	}
+ 	buf[n] = '\0';
++	if (strncmp(buf, "pedir ", 6) == 0) {
++		char *ctx, *nome, *espera;
++		strtok_r(buf, " \t\r\n", &ctx);
++		nome = strtok_r(NULL, " \t\r\n", &ctx);
++		espera = nome ? strtok_r(NULL, " \t\r\n", &ctx) : NULL;
++		if (cmd_pedir(c, &cr, cr.cr_pid, nome, espera))
++			return;	/* fica aberta até o serviço atender */
++		close(c);
++		return;
++	}
++	if (strncmp(buf, "registro", 8) == 0) {
++		cmd_registro(c);
++		close(c);
++		return;
++	}
+ 	comando(c, uid, buf);
+ 	close(c);
+ }
+@@ -1557,6 +1836,7 @@ servidor_main(int argc, char **argv)
+ 		}
+ 		colher();
+ 		reconciliar_todos();
++		processar_pedidos();
+ 		limpar_removidos();
+ 		if (desligando && (rodando() == 0 || agora() > desligar_ate))
+ 			break;
+diff --git a/usr.sbin/vigia/vigia.8 b/usr.sbin/vigia/vigia.8
+index 891a1ec97..972c23978 100644
+--- a/usr.sbin/vigia/vigia.8
++++ b/usr.sbin/vigia/vigia.8
+@@ -1,7 +1,7 @@
+ .\"
+ .\" SPDX-License-Identifier: BSD-2-Clause
+ .\"
+-.Dd November 2, 2026
++.Dd November 29, 2026
+ .Dt VIGIA 8
+ .Os
+ .Sh NAME
+@@ -27,6 +27,12 @@
+ .Op Fl f
+ .Nm
+ .Cm recarregar
++.Nm
++.Cm registro
++.Nm
++.Cm pedir
++.Ar serviço
++.Op Ar segundos
+ .Nm vigiad
+ .Op Fl f
+ .Sh DESCRIPTION
+@@ -125,7 +131,47 @@ Relê
+ .Pa /etc/vigia/servicos :
+ serviços novos sobem, os apagados param.
+ Mudanças num serviço valem a partir do próximo início.
++.It Cm registro
++Os serviços que atendem pedidos por nome (os que têm
++.Cm registro
++no arquivo), com quem pode pedir cada um.
++.It Cm pedir
++Pede um serviço pelo nome, como um programa faria (o registro de
++serviços, abaixo).
++Daí em diante, a entrada vai para o serviço e a resposta dele para a
++saída.
+ .El
++.Ss Registro de serviços
++Um serviço com
++.Cm registro
++.Pq Xr vigia.conf 5
++atende pedidos por nome.
++Um programa conecta ao
++.Pa /var/run/vigia.sock
++e manda
++.Dq Li pedir NOME SEGUNDOS ;
++o
++.Nm vigiad
++confere a lista de acesso do serviço contra o usuário e os grupos do
++processo que pediu, sobe o serviço se ele é
++.Cm sob_pedido ,
++espera até
++.Ar SEGUNDOS
++(padrão 10, no máximo 60) que ele atenda no socket do registro, conecta e
++entrega o socket ligado ao programa, junto com a linha
++.Dq Li ok
++.Pq SCM_RIGHTS .
++Ao serviço, a primeira linha diz quem pediu:
++.Dq Li cliente UID GID PID .
++Como só o
++.Nm vigiad
++.Pq root
++conecta ao socket do registro, o serviço pode confiar nela.
++Assim acaba a corrida da ordem do boot: quem pede espera o serviço subir.
++O primeiro serviço do registro é o
++.Xr lume-assento 8 ,
++que entrega a placa de vídeo, o teclado e o mouse ao compositor
++.Xr lume-moldura 1 .
+ .Pp
+ Qualquer usuário pode consultar; só o root pode mudar o estado dos
+ serviços.
+@@ -163,6 +209,7 @@ vigia
+ vigia log relogio -f
+ .Ed
+ .Sh SEE ALSO
++.Xr lume-assento 8 ,
+ .Xr vigia.conf 5 ,
+ .Xr lume 1 ,
+ .Xr kqueue 2 ,
+diff --git a/usr.sbin/vigia/vigia.conf.5 b/usr.sbin/vigia/vigia.conf.5
+index 0cd0a6b92..ce6eb63f4 100644
+--- a/usr.sbin/vigia/vigia.conf.5
++++ b/usr.sbin/vigia/vigia.conf.5
+@@ -110,6 +110,27 @@ não se aplica a este modo.
+ Conexões atendidas ao mesmo tempo (padrão 16, máximo 256); as demais
+ esperam na fila do kernel.
+ .El
++.Ss Registro de serviços
++Um serviço que atende pedidos por nome
++.Pq Nm vigia Cm pedir , Xr vigia 8 .
++O próprio serviço escuta no socket do registro; não usa
++.Cm escutar .
++.Bl -tag -width "sob_pedido"
++.It Cm registro
++O caminho absoluto do socket Unix onde o serviço atende.
++.It Cm acesso
++Quem pode pedir, separados por espaço:
++.Li todos ,
++.Li grupo:NOME
++ou
++.Li usuario:NOME .
++Sem esta chave, só o root.
++.It Cm sob_pedido
++.Li sim
++para subir o serviço no primeiro pedido (com
++.Cm ativo = nao ,
++ele não sobe no boot).
++.El
+ .Sh EXAMPLES
+ Um serviço comum, com limites:
+ .Bd -literal -offset indent
+@@ -128,7 +149,19 @@ escutar = tcp:7777
+ comando = date
+ usuario = nobody
+ .Ed
++.Pp
++Um serviço do registro, que sobe no primeiro pedido de alguém do grupo
++.Dq video :
++.Bd -literal -offset indent
++descricao = Placa de vídeo, teclado e mouse para a sessão gráfica
++comando = /usr/libexec/lume-assento
++registro = /var/run/lume-assento.sock
++acesso = grupo:video grupo:wheel
++sob_pedido = sim
++ativo = nao
++.Ed
+ .Sh SEE ALSO
+ .Xr inetd 8 ,
++.Xr lume-assento 8 ,
+ .Xr rctl 8 ,
+ .Xr vigia 8
+diff --git a/usr.sbin/vigia/vigia.h b/usr.sbin/vigia/vigia.h
+index 05a758241..46fa1c9f2 100644
+--- a/usr.sbin/vigia/vigia.h
++++ b/usr.sbin/vigia/vigia.h
+@@ -23,6 +23,8 @@
+ #define	MAX_AMBIENTE	16
+ #define	MAX_CONEXOES	256	/* teto de max_conexoes */
+ #define	CLASSE_NOME_MAX	30	/* nome cabe na classe de login "v-<nome>" */
++#define	MAX_ACESSO	16	/* entradas de "acesso" */
++#define	ESPERA_PEDIDO	10	/* segundos que um "pedir" espera, por padrão */
+ 
+ enum escuta {
+ 	ESCUTA_NENHUMA,
+@@ -70,6 +72,11 @@ struct manifesto {
+ 	int	escuta_porta;
+ 	char	escuta_caminho[104];
+ 	int	max_conexoes;
++	/* Registro de serviços: atende pedidos por nome (vigia pedir). */
++	char	registro[104];		/* o socket onde o serviço atende */
++	char	acesso[MAX_ACESSO][NOME_MAX + 8]; /* todos, grupo:X, usuario:X */
++	int	nacesso;
++	int	sob_pedido;		/* sobe no primeiro pedido */
+ 	char	erro[256];		/* vazio se o arquivo é válido */
+ };
+ 
+-- 
+2.43.0
+

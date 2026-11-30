@@ -6,10 +6,12 @@
 
 #include <sys/types.h>
 #include <sys/socket.h>
+#include <sys/uio.h>
 #include <sys/un.h>
 
 #include <err.h>
 #include <errno.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,7 +39,9 @@ uso(void)
 	    "     vigia ativar | desativar <serviço>\n"
 	    "     vigia info <serviço>\n"
 	    "     vigia log <serviço> [-n linhas] [-f]\n"
-	    "     vigia recarregar\n");
+	    "     vigia recarregar\n"
+	    "     vigia registro\n"
+	    "     vigia pedir <serviço> [segundos]\n");
 	exit(2);
 }
 
@@ -343,6 +347,121 @@ cmd_log(int argc, char **argv)
 	err(1, "tail");
 }
 
+/* Os serviços que atendem pedidos por nome. */
+static int
+cmd_registro(void)
+{
+	char *corpo = pedir("registro"), *linha, *ctx, *f[5];
+
+	if (*corpo == '\0') {
+		printf("Nenhum serviço atende pedidos por nome "
+		    "(a chave 'registro').\n");
+		return (0);
+	}
+	printf("%s", NEGRITO);
+	coluna("SERVIÇO", 14);
+	coluna("ESTADO", 13);
+	coluna("SOBE", 12);
+	printf("ACESSO%s\n", FIM);
+	for (linha = strtok_r(corpo, "\n", &ctx); linha != NULL;
+	    linha = strtok_r(NULL, "\n", &ctx)) {
+		if (campos(linha, f, 5) < 5)
+			continue;
+		coluna(f[0], 14);
+		printf("%s", cor_estado(f[1]));
+		coluna(f[1], 13);
+		printf("%s", FIM);
+		coluna(f[2], 12);
+		printf("%s  %s%s%s\n", f[3], FRACO, f[4], FIM);
+	}
+	return (0);
+}
+
+/*
+ * Pede um serviço pelo nome: o vigiad confere o acesso, sobe o serviço se
+ * preciso e entrega o socket ligado a ele. Daqui em diante, a entrada vai
+ * para o serviço e a resposta dele para a saída (para testar e para
+ * scripts).
+ */
+static int
+cmd_pedir(const char *nome, const char *segundos)
+{
+	struct sockaddr_un sun;
+	struct msghdr msg;
+	struct iovec iov;
+	union {
+		struct cmsghdr h;
+		char espaco[CMSG_SPACE(sizeof(int))];
+	} u;
+	struct cmsghdr *cm;
+	struct pollfd pf[2];
+	char buf[4096];
+	ssize_t r;
+	int fd, s = -1, abertos = 2;
+
+	if ((fd = socket(AF_UNIX, SOCK_STREAM, 0)) == -1)
+		err(1, "socket");
+	memset(&sun, 0, sizeof(sun));
+	sun.sun_family = AF_UNIX;
+	strlcpy(sun.sun_path, VIGIA_SOCKET, sizeof(sun.sun_path));
+	if (connect(fd, (struct sockaddr *)&sun, SUN_LEN(&sun)) == -1)
+		errx(1, "o vigiad não está rodando (inicie com: "
+		    "service vigia start)");
+	dprintf(fd, "pedir %s %s\n", nome, segundos ? segundos : "10");
+	memset(&msg, 0, sizeof(msg));
+	iov.iov_base = buf;
+	iov.iov_len = sizeof(buf) - 1;
+	msg.msg_iov = &iov;
+	msg.msg_iovlen = 1;
+	msg.msg_control = u.espaco;
+	msg.msg_controllen = sizeof(u.espaco);
+	if ((r = recvmsg(fd, &msg, 0)) <= 0)
+		errx(1, "o vigiad não respondeu");
+	buf[r] = '\0';
+	if (strncmp(buf, "erro: ", 6) == 0) {
+		buf[strcspn(buf, "\n")] = '\0';
+		errx(1, "%s", buf + 6);
+	}
+	cm = CMSG_FIRSTHDR(&msg);
+	if (strncmp(buf, "ok", 2) != 0 || cm == NULL ||
+	    cm->cmsg_type != SCM_RIGHTS)
+		errx(1, "resposta inesperada do vigiad");
+	memcpy(&s, CMSG_DATA(cm), sizeof(int));
+	close(fd);
+	if (isatty(STDERR_FILENO))
+		fprintf(stderr, "%s(ligado ao serviço %s)%s\n", FRACO, nome, FIM);
+
+	pf[0].fd = STDIN_FILENO;
+	pf[1].fd = s;
+	pf[0].events = pf[1].events = POLLIN;
+	while (abertos > 0 && pf[1].fd != -1) {
+		if (poll(pf, 2, -1) == -1) {
+			if (errno == EINTR)
+				continue;
+			break;
+		}
+		if (pf[0].revents & (POLLIN | POLLHUP)) {
+			r = read(STDIN_FILENO, buf, sizeof(buf));
+			if (r <= 0) {
+				shutdown(s, SHUT_WR);
+				pf[0].fd = -1;
+				abertos--;
+			} else if (write(s, buf, (size_t)r) != r) {
+				break;
+			}
+		}
+		if (pf[1].revents & (POLLIN | POLLHUP)) {
+			r = read(s, buf, sizeof(buf));
+			if (r <= 0)
+				break;
+			fwrite(buf, 1, (size_t)r, stdout);
+			fflush(stdout);
+		}
+	}
+	close(s);
+	return (0);
+}
+
 int
 cliente_main(int argc, char **argv)
 {
@@ -363,6 +482,13 @@ cliente_main(int argc, char **argv)
 	}
 	if (strcmp(argv[1], "log") == 0)
 		return (cmd_log(argc - 1, argv + 1));
+	if (strcmp(argv[1], "registro") == 0)
+		return (cmd_registro());
+	if (strcmp(argv[1], "pedir") == 0 && (argc == 3 || argc == 4)) {
+		if (!nome_valido(argv[2]))
+			errx(1, "nome de serviço inválido: %s", argv[2]);
+		return (cmd_pedir(argv[2], argc == 4 ? argv[3] : NULL));
+	}
 	if (argc != 3)
 		uso();
 	if (!nome_valido(argv[2]))

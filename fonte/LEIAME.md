@@ -10,6 +10,7 @@ Estes só aparecem nos patches (são mudanças pequenas em arquivos do FreeBSD):
 - `bin/cp/cp.1`
 - `bin/cp/utils.c`
 - `bin/mv/mv.c`
+- `libexec/Makefile`
 - `libexec/rc/rc.d/Makefile`
 - `libexec/rc/rc.d/os-release`
 - `share/mk/src.sys.env.mk`
@@ -17,6 +18,7 @@ Estes só aparecem nos patches (são mudanças pequenas em arquivos do FreeBSD):
 - `stand/lua/Makefile`
 - `stand/lua/core.lua`
 - `stand/lua/drawer.lua`
+- `stand/lua/menu.lua`
 - `sys/conf/newvers.sh`
 - `sys/sys/copyright.h`
 - `usr.bin/Makefile`
