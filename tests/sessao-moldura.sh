@@ -7,7 +7,7 @@
 #     como kalel, lendo o teclado e o mouse pela libinput, que pede os
 #     dispositivos ao assento; dois apps Qt pelo Wayland; Ctrl+Super+E do
 #     teclado USB (o monitor do QEMU aperta) empilha as duas janelas; o
-#     mouse USB (tablet) clica na aba da outra;
+#     mouse USB (tablet) vai ao canto e clica: abre o menu de programas;
 #   - o modo de recuperação (lume-recuperar), entrando e saindo pelo serial.
 # As fotos do compositor saem pela rede: tests/receber-fotos.py, no host,
 # escuta a porta 8002 (o nome na primeira linha, depois o arquivo).
@@ -26,14 +26,13 @@ su -m kalel -c "$M --abrir lume-paginas"; sleep 70; su -m kalel -c "$M --abrir l
 MONITOR sendkey ctrl-meta_l-e
 sleep 8; su -m kalel -c "$M --janelas"; su -m kalel -c "$M --foto /tmp/moldura-1.png"; ls -l /tmp/moldura-1.png
 MONITOR mouse_move -4000 -4000
-MONITOR mouse_move 134 60
 sleep 3; su -m kalel -c "$M --estado"
 MONITOR mouse_button 1
 MONITOR mouse_button 0
-sleep 8; su -m kalel -c "$M --janelas"; su -m kalel -c "$M --foto /tmp/moldura-2.png"
+sleep 8; su -m kalel -c "$M --estado"; su -m kalel -c "$M --foto /tmp/moldura-2.png"
 for f in moldura-1 moldura-2; do (echo $f.png; cat /tmp/$f.png) | nc -N 10.0.2.2 8002 && echo enviada=$f; done
 su -m kalel -c "$M --sair"; sleep 3; pgrep -u kalel lume-moldura || echo moldura-saiu; tail -3 /tmp/moldura.log; grep -h lume-assento /var/log/messages | tail -3
 ENVIAR lume-recuperar\r
 ESPERAR Continuar o boot
 ENVIAR 6\r
-echo recuperar=$?; kenv lume.recuperacao=1; service lume_recuperacao start </dev/null >/dev/null 2>&1 & sleep 20; pgrep -f lume-recuperar && echo rc-abriu; pkill -f lume-recuperar; pkill bsddialog; kenv -q lume.recuperacao || echo sem-kenv
+echo recuperar=$?; kenv lume.recuperacao=1; service lume_recuperacao start </dev/null >/dev/null 2>&1 & sleep 20; pgrep -f lume-recuperar && echo rc-abriu; pkill -f lume-recuperar; pkill bsddialog; kenv -u lume.recuperacao

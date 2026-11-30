@@ -23,20 +23,19 @@ export NO_COLOR
 VERSAO=$(cat /usr/share/lume/versao 2>/dev/null)
 TITULO="LumeBSD $VERSAO - Recuperação"
 
+# A tela é a saída de quando o script começou (o console, no boot): o fd 4.
+# Dentro de $(...) a saída é o pipe, e o bsddialog desenharia nele.
+exec 4>&1
+
 caixa()
 {
-	# caixa TIPO ARGS...: a escolha vai para a saída
-	exec 3>&1
-	r=$(bsddialog --backtitle "$TITULO" "$@" 2>&1 1>&3)
-	s=$?
-	exec 3>&-
-	printf '%s' "$r"
-	return $s
+	# caixa ARGS...: desenha no fd 4; a escolha vai para a saída
+	bsddialog --backtitle "$TITULO" "$@" 2>&1 1>&4
 }
 
 aviso()
 {
-	bsddialog --backtitle "$TITULO" --title "$1" --msgbox "$2" 0 0
+	bsddialog --backtitle "$TITULO" --title "$1" --msgbox "$2" 0 0 1>&4
 }
 
 pausa()
