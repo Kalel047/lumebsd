@@ -94,7 +94,7 @@ jobs:
       - name: Apps e efeitos (compilam)
         if: matrix.base == 'fixado'
         run: |
-          sudo apt-get install -y -q clang-19 lld-19 llvm-19 libarchive-tools libxml2-utils
+          sudo apt-get install -y -q clang-19 lld-19 llvm-19 libarchive-tools libxml2-utils libwayland-bin
           mkdir -p freebsd qt
           curl -sSfL https://download.freebsd.org/releases/amd64/15.1-RELEASE/base.txz |
               bsdtar -xf - -C freebsd ./lib ./usr/lib ./usr/include
