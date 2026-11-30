@@ -1,3 +1,34 @@
+# LumeBSD 2.8 "Farol"
+
+O compositor do LumeBSD, uma sessão nova na tela de login, e duas ideias do sistema do Nintendo 3DS: pedir serviços pelo nome e um modo de recuperação.
+
+## O compositor (`lume-moldura`), a sessão "LumeBSD (experimental)"
+
+- **Um servidor Wayland feito para o LumeBSD**, sem biblioteca de compositor por baixo: desenha direto na placa de vídeo, pelo motor de renderização do LumeBSD.
+- **Papel e tinta em cada janela:** a tinta do e-ink e o quadro assentando sobre o anterior, sem piscar. As fotos e os vídeos ficam com cor. **Super+T** liga e desliga.
+- **As molduras, as abas, o painel e o menu de programas** são desenhados pelo motor, com as letras em curvas, nítidas em qualquer tamanho.
+- **Abas, como no BeOS:** **Ctrl+Super+E** empilha a janela sobre a anterior, ou arraste a barra com Ctrl e solte sobre a barra de outra. Clique numa aba para trazê-la; o botão do meio a tira da pilha.
+- **O painel:** o botão **Programas** (ou **Super+Espaço**: digite para procurar), uma tarefa por janela (um clique traz ou minimiza) e o relógio.
+- **Atalhos:** Alt+Tab, Alt+F4, Super+Cima e Super+Baixo (maximizar e minimizar), Super+Enter (o terminal), Super+arrastar (mover por qualquer ponto), Print (uma foto da tela em Imagens), Ctrl+Alt+F1 a F12 (trocar de terminal) e Ctrl+Alt+Backspace (sair).
+- **O Plasma continua a sessão padrão.** Esta é a primeira fase: os programas que só falam X11 ainda não abrem nela (os do Qt, do GTK e o Firefox abrem), e o 3D dos programas roda pelo processador.
+- **Não precisa de root:** a placa de vídeo, o teclado e o mouse chegam pelo serviço **assento** do vigia, liberado para os grupos `video` e `wheel`.
+
+## Pedir um serviço pelo nome (o vigia)
+
+- **Um programa pede um serviço pelo nome** ao vigia, que confere quem pode pedi-lo, sobe o serviço se preciso e entrega a conexão pronta. Se o serviço ainda não subiu, o pedido espera: acaba a corrida da ordem do boot.
+- No arquivo do serviço: `registro` (onde ele atende), `acesso` (`todos`, `grupo:video`, `usuario:kalel`) e `sob_pedido = sim` (sobe no primeiro pedido).
+- No terminal: `vigia registro` mostra esses serviços, e `vigia pedir assento` faz um pedido.
+
+## O modo de recuperação
+
+- **No menu do boot, aperte L: Recuperar o sistema.** Antes de tudo subir, um menu só com o que conserta:
+  - voltar para a versão anterior;
+  - voltar o sistema para uma foto da máquina do tempo;
+  - conferir o disco;
+  - atualizar;
+  - um terminal de root.
+- **Continuar o boot** segue normal, e nada ali apaga as suas pastas pessoais. Com o sistema de pé, `lume recuperar` (como root) abre o mesmo menu.
+
 # LumeBSD 2.7 "Farol"
 
 O MediaKit, como o do BeOS: um servidor de mídia próprio, de baixa latência, e a mesa de som.

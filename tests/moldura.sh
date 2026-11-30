@@ -1,0 +1,165 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# O compositor (lume-moldura) sem tela, com apps Qt de verdade pelo
+# Wayland, conferido pelo socket de controle (a lista das janelas, o estado
+# e fotos):
+#   - a janela abre com a moldura do servidor (xdg-decoration) e a tinta;
+#   - Ctrl+Super+E empilha duas janelas (abas); um clique na aba troca;
+#   - o teclado chega ao app (o título muda: documento modificado);
+#   - um menu do app (xdg_popup) abre, e um clique fora o fecha;
+#   - o menu de programas abre, procura e fecha;
+#   - minimizar e trazer de volta pelo painel; Alt+F4 fecha;
+#   - Super+T desliga a tinta (a foto muda);
+#   - --sair encerra.
+#
+#   sh tests/moldura.sh LUME-MOLDURA PASTA LUME-PAGINAS LUME-SOM
+set -eu
+
+MOLDURA=$(realpath "$1"); PASTA=$2; PAGINAS=$(realpath "$3"); SOM=$(realpath "$4")
+mkdir -p "$PASTA"
+PASTA=$(realpath "$PASTA")
+export XDG_RUNTIME_DIR="$PASTA/rt"
+rm -rf "$XDG_RUNTIME_DIR"
+mkdir -m 700 "$XDG_RUNTIME_DIR"
+export WAYLAND_DISPLAY=lume-teste
+export LIBGL_ALWAYS_SOFTWARE=1
+falhas=0
+
+ok()    { echo "  ok    $*"; }
+falhou() { echo "  FALHOU $*"; falhas=$((falhas + 1)); }
+m()     { "$MOLDURA" "$@"; }
+janelas() { m --janelas; }
+estado() { m --estado; }
+# espera ATÉ SEGUNDOS COMANDO...: até o comando dar certo
+espera() {
+	t=$1; shift
+	i=0
+	while [ $i -lt $((t * 4)) ]; do
+		if "$@" >/dev/null 2>&1; then return 0; fi
+		sleep 0.25; i=$((i + 1))
+	done
+	return 1
+}
+tem_janela() { janelas | grep -q "$1"; }
+campo_estado() { estado | tr ' ' '\n' | sed -n "s/^$1=//p"; }
+
+"$MOLDURA" --sem-tela 1280x800 --socket lume-teste > "$PASTA/moldura.log" 2>&1 &
+PID=$!
+trap 'kill $PID 2>/dev/null || true' EXIT
+espera 20 test -S "$XDG_RUNTIME_DIR/lume-teste.lume" || { cat "$PASTA/moldura.log"; exit 1; }
+echo "moldura: $(estado)"
+
+# 1. Uma janela, com a moldura nossa.
+m --abrir "$PAGINAS"
+if espera 30 tem_janela "Páginas"; then ok "o Páginas abriu"; else falhou "o Páginas não abriu"; fi
+sleep 2
+janelas
+m --foto "$PASTA/moldura-1-paginas.png"
+python3 - "$PASTA/moldura-1-paginas.png" <<'E' && ok "a barra de título (texto escuro sobre o papel)" || falhou "sem a barra de título"
+import sys, zlib, struct
+d = open(sys.argv[1], "rb").read()
+w, h = struct.unpack(">II", d[16:24])
+# PNG RGBA de 8 bits: junta os IDAT e desfaz os filtros.
+idat = b"".join(d[i + 8:i + 8 + struct.unpack(">I", d[i:i + 4])[0]]
+                for i in range(8, len(d)) if d[i + 4:i + 8] == b"IDAT")
+raw = zlib.decompress(idat)
+bpp, stride = 4, w * 4
+linhas, ant = [], bytearray(stride)
+for y in range(h):
+    f = raw[y * (stride + 1)]
+    ln = bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+    for x in range(stride):
+        a = ln[x - bpp] if x >= bpp else 0
+        b = ant[x]
+        c = ant[x - bpp] if x >= bpp else 0
+        if f == 1: ln[x] = (ln[x] + a) & 255
+        elif f == 2: ln[x] = (ln[x] + b) & 255
+        elif f == 3: ln[x] = (ln[x] + (a + b) // 2) & 255
+        elif f == 4:
+            p = a + b - c; pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+            ln[x] = (ln[x] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+    linhas.append(ln); ant = ln
+# A barra da janela maximizada: de y=30 a 60. Texto escuro à esquerda (o
+# título) e os botões à direita.
+escuros = sum(1 for y in range(32, 58) for x in range(4, 300) if linhas[y][4 * x] < 90)
+botoes = sum(1 for y in range(32, 58) for x in range(w - 90, w - 4) if linhas[y][4 * x] < 90)
+print(f"    pixels escuros: título {escuros}, botões {botoes}")
+sys.exit(0 if escuros > 40 and botoes > 30 else 1)
+E
+
+# 2. A segunda janela e a pilha de abas.
+m --abrir "$SOM"
+if espera 30 tem_janela "Som"; then ok "o Som abriu"; else falhou "o Som não abriu"; fi
+sleep 2
+m --tecla ctrl+super+e
+sleep 1
+janelas
+if [ "$(janelas | grep -c 'pilha=2')" = 2 ]; then ok "Ctrl+Super+E empilhou as duas"; else falhou "não empilhou"; fi
+m --foto "$PASTA/moldura-2-abas.png"
+# A aba do Páginas: a primeira, na barra (y = 45).
+m --mover 100 45; m --clicar
+sleep 1
+if janelas | grep "Páginas" | grep -q "ativa,.*visivel"; then ok "o clique na aba trouxe o Páginas"; else falhou "a aba não trocou"; janelas; fi
+
+# 3. O teclado: um documento em branco e um texto.
+m --mover 140 300; m --clicar
+sleep 3
+m --texto "Ola do Wayland"
+sleep 1
+if espera 10 tem_janela "Sem título\*"; then ok "o texto chegou (documento modificado)"; else falhou "o teclado não chegou"; janelas; fi
+m --foto "$PASTA/moldura-3-texto.png"
+
+# 4. Um menu do app (xdg_popup): Inserir.
+m --mover 133 77; m --clicar
+sleep 1
+if [ "$(campo_estado menus)" = 1 ]; then ok "o menu Inserir abriu"; else falhou "o menu não abriu ($(estado))"; fi
+m --mover 160 135
+sleep 0.5
+m --foto "$PASTA/moldura-4-menu.png"
+m --mover 700 650; m --clicar
+sleep 1
+if [ "$(campo_estado menus)" = 0 ]; then ok "um clique fora fechou o menu"; else falhou "o menu não fechou"; fi
+
+# 5. O menu de programas.
+m --tecla super+espaco
+if [ "$(campo_estado menu)" = aberto ]; then ok "Super+Espaço abriu o menu de programas"; else falhou "o menu de programas não abriu"; fi
+m --texto pa
+m --foto "$PASTA/moldura-5-programas.png"
+m --tecla esc
+if [ "$(campo_estado menu)" = fechado ]; then ok "Esc fechou o menu"; else falhou "Esc não fechou o menu"; fi
+
+# 6. Minimizar e trazer de volta pelo painel.
+m --tecla ctrl+super+shift+e
+sleep 1
+m --tecla super+baixo
+sleep 1
+if janelas | grep "Páginas" | grep -q "minimizada"; then ok "Super+Baixo minimizou"; else falhou "não minimizou"; janelas; fi
+# A tarefa do Páginas é a primeira do painel.
+m --mover 200 15; m --clicar
+sleep 1
+if janelas | grep "Páginas" | grep -q "ativa,.*visivel"; then ok "o painel trouxe de volta"; else falhou "o painel não trouxe"; janelas; fi
+
+# 7. Super+T: sem a tinta, a foto muda.
+m --foto "$PASTA/moldura-6-tinta.png"
+m --tecla super+t
+sleep 0.5
+m --foto "$PASTA/moldura-7-sem-tinta.png"
+if [ "$(campo_estado tinta)" = nao ] && ! cmp -s "$PASTA/moldura-6-tinta.png" "$PASTA/moldura-7-sem-tinta.png"; then
+	ok "Super+T desligou a tinta"
+else
+	falhou "Super+T não mudou a tinta"
+fi
+m --tecla super+t
+
+# 8. Alt+F4 fecha o Som.
+m --ativar "$(janelas | awk -F'\t' '$2 == "lume-som" { print $1 }')"
+m --tecla alt+f4
+if espera 10 sh -c "! \"$MOLDURA\" --janelas | grep -q lume-som"; then ok "Alt+F4 fechou o Som"; else falhou "Alt+F4 não fechou"; fi
+
+# 9. Sair.
+m --sair
+if espera 10 sh -c "! kill -0 $PID 2>/dev/null"; then ok "--sair encerrou"; else falhou "não saiu"; fi
+trap - EXIT
+echo
+if [ $falhas -eq 0 ]; then echo "moldura: tudo certo"; else echo "moldura: $falhas falha(s)"; cat "$PASTA/moldura.log"; exit 1; fi

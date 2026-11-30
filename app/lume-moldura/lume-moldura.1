@@ -1,0 +1,174 @@
+.\"
+.\" SPDX-License-Identifier: BSD-2-Clause
+.\"
+.Dd November 29, 2026
+.Dt LUME-MOLDURA 1
+.Os
+.Sh NAME
+.Nm lume-moldura
+.Nd o compositor Wayland do LumeBSD
+.Sh SYNOPSIS
+.Nm
+.Op Fl -sessao
+.Op Fl -dispositivo Pa /dev/dri/cardN
+.Op Fl -socket Ar NOME
+.Op Fl -executar Ar COMANDO ...
+.Nm
+.Fl -sem-tela Ar LxA
+.Op Fl -entrada
+.Op Fl -socket Ar NOME
+.Op Fl -executar Ar COMANDO ...
+.Nm
+.Fl -foto Ar ARQ.png | Fl -janelas | Fl -estado | Fl -tecla Ar COMBO | ...
+.Sh DESCRIPTION
+O
+.Nm
+é um servidor Wayland feito para o LumeBSD, sem biblioteca de compositor
+por baixo: desenha direto na placa de vídeo
+.Pq DRM/KMS ,
+pelo
+.Xr lume-motor 1 .
+Cada janela passa pela tinta do e-ink
+.Pq as fotos e os vídeos ficam com cor ,
+e o quadro inteiro assenta sobre o anterior, sem piscar.
+As molduras, as abas, o painel e o menu de programas são desenhados pelo
+motor, com as letras em curvas.
+.Pp
+Na tela de login, é a sessão
+.Dq LumeBSD (experimental) ;
+o Plasma continua a sessão padrão.
+Também abre num console de texto: Ctrl+Alt+F2, entre, e
+.Dl lume-moldura --sessao
+.Pp
+Quem não é root recebe a placa de vídeo, o teclado e o mouse do serviço
+.Dq assento
+do
+.Xr vigia 8
+.Pq Xr lume-assento 8 ,
+liberado para os grupos
+.Dq video
+e
+.Dq wheel .
+.Ss Opções
+.Bl -tag -width "--dispositivo"
+.It Fl -sessao
+Abre o servidor de mídia
+.Pq Xr lume-midia 1
+e roda
+.Pa ~/.config/lume/moldura-inicio ,
+se existir.
+.It Fl -dispositivo
+A placa de vídeo (sem esta opção, a primeira de
+.Pa /dev/dri ) .
+.It Fl -sem-tela Ar LxA
+Sem tela: num contexto EGL sem janela, para testes e fotos.
+Com
+.Fl -entrada ,
+lê também o teclado e o mouse.
+.It Fl -socket
+O nome do socket do Wayland (sem esta opção, o primeiro livre:
+wayland-0, wayland-1...).
+.It Fl -executar
+Abre um programa na sessão (pode repetir).
+.El
+.Ss Teclado e mouse
+.Bl -tag -width "Ctrl+Super+PgDown/PgUp" -compact
+.It Super+Espaço, Alt+F1
+o menu de programas (digite para procurar)
+.It Super+Enter
+o terminal
+.It Alt+Tab
+a próxima janela
+.It Alt+F4
+fecha a janela
+.It Super+Cima, Super+Baixo
+maximiza (ou volta), minimiza
+.It Super+T
+liga e desliga a tinta do e-ink
+.It Ctrl+Super+E
+empilha a janela ativa sobre a anterior: as duas viram abas num lugar só
+.It Ctrl+Super+Shift+E
+tira a janela ativa da pilha
+.It Ctrl+Super+PgDown/PgUp
+a próxima aba, a anterior
+.It Super+arrastar
+move a janela por qualquer ponto
+.It Ctrl+arrastar a barra
+soltando sobre a barra de outra janela, empilha
+.It Print
+uma foto da tela em
+.Pa ~/Imagens
+.It Ctrl+Alt+F1 a F12
+troca de terminal
+.It Ctrl+Alt+Backspace
+sai da sessão
+.El
+.Pp
+Na barra: clique numa aba para trazê-la; o botão do meio numa aba a tira
+da pilha; dois cliques maximizam; o botão do meio no resto da barra manda
+a janela para trás.
+No painel: um clique numa tarefa traz a janela, ou a minimiza se ela já
+está na frente.
+.Ss Controle
+Com a sessão aberta, a mesma linha de comando conversa com ela (pelo
+socket
+.Pa $XDG_RUNTIME_DIR/<socket>.lume ) :
+.Bl -tag -width "--clicar [esq|dir|meio]"
+.It Fl -foto Ar ARQ.png
+uma foto da tela
+.It Fl -janelas
+as janelas: id, app, título, lugar, tamanho e estado
+.It Fl -estado
+a tela, a saída, as janelas e o teclado
+.It Fl -mover Ar X Y , Fl -clicar Op esq|dir|meio , Fl -apertar , Fl -soltar , Fl -rolar Ar N
+o ponteiro
+.It Fl -tecla Ar COMBO , Fl -texto Ar TEXTO
+teclas (ex.:
+.Li ctrl+super+e ,
+.Li alt+tab )
+.It Fl -abrir Ar COMANDO , Fl -ativar Ar ID
+abre um programa, traz uma janela
+.It Fl -tinta Cm sim|nao , Fl -menu Cm sim|nao , Fl -sair
+.El
+.Sh FILES
+.Bl -tag -width "~/.config/lume/moldura" -compact
+.It Pa ~/.config/lume/moldura
+a configuração, linhas
+.Dq chave = valor :
+.Cm teclado
+e
+.Cm variante
+(sem elas, o teclado do
+.Dq lume configurar ) ,
+.Cm terminal ,
+.Cm tinta
+(0 a 1),
+.Cm grao ,
+.Cm viscosidade
+(ms; 0 desliga),
+.Cm tema
+.Pq dia ou noite
+e
+.Cm cores
+(um app que fica com cor, pelo app_id; pode repetir)
+.It Pa /etc/lume/moldura
+o mesmo, para todos
+.El
+.Sh SEE ALSO
+.Xr lume-assento 8 ,
+.Xr lume-motor 1 ,
+.Xr vigia 8
+.Sh HISTORY
+Apareceu no LumeBSD 2.8, a fase 2 das janelas do roteiro: o compositor
+próprio sobre o motor.
+.Sh BUGS
+É a primeira fase.
+Os programas que só falam X11 não abrem (ainda não há Xwayland); os do
+Qt, do GTK e o Firefox falam Wayland.
+Os programas desenham na memória
+.Pq wl_shm ;
+os buffers da GPU
+.Pq dmabuf
+ficam para depois, e o 3D dos programas roda pela CPU.
+Arrastar e soltar entre programas e mais de um monitor também ficam para
+depois.

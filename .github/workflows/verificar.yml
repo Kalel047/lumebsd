@@ -94,7 +94,7 @@ jobs:
       - name: Apps e efeitos (compilam)
         if: matrix.base == 'fixado'
         run: |
-          sudo apt-get install -y -q clang-19 lld-19 llvm-19 libarchive-tools libxml2-utils
+          sudo apt-get install -y -q clang-19 lld-19 llvm-19 libarchive-tools libxml2-utils libwayland-bin
           mkdir -p freebsd qt
           curl -sSfL https://download.freebsd.org/releases/amd64/15.1-RELEASE/base.txz |
               bsdtar -xf - -C freebsd ./lib ./usr/lib ./usr/include
@@ -113,6 +113,10 @@ jobs:
           ferramentas/montar pacotes --sem-dependencias qt mesa-libs freetype2 png
           ferramentas/montar motor --so-compilar freebsd qt motor-bin
           file motor-bin/*
+          # O lume-moldura (o compositor Wayland) para o FreeBSD
+          ferramentas/montar pacotes --sem-dependencias qt wayland libinput libxkbcommon libudev-devd
+          ferramentas/montar moldura --so-compilar freebsd qt moldura-bin
+          file moldura-bin/lume-moldura
           # O lume-macho e o programa de teste do macOS (Mach-O)
           ferramentas/montar mac --so-compilar freebsd mac-bin
           file mac-bin/*
@@ -234,6 +238,42 @@ jobs:
               $(pkg-config --cflags freetype2 libdrm) -o lume-motor demo.c -L. -llume-motor -lGLESv2 -lm
           LIBGL_ALWAYS_SOFTWARE=1 LD_LIBRARY_PATH=. timeout 600 ./lume-motor --png quadros --tamanho 640x360 --hz 30 --segundos 6.2
           ls quadros/*.png
+
+      # O compositor (lume-moldura) sem tela, com o Páginas e o Som de
+      # verdade pelo Wayland: a moldura, as abas, o teclado, os menus, o
+      # painel, a tinta e Alt+F4 (tests/moldura.sh). As fotos vão como
+      # artefato.
+      - name: Compositor (lume-moldura)
+        if: matrix.base == 'fixado'
+        run: |
+          sudo apt-get install -y -q libwayland-dev libwayland-bin libinput-dev \
+              libxkbcommon-dev qt6-wayland
+          G=moldura-gerado; mkdir -p $G
+          for x in xdg-shell xdg-decoration-unstable-v1; do
+            wayland-scanner server-header app/lume-moldura/protocolos/$x.xml $G/$x-protocol.h
+            wayland-scanner private-code app/lume-moldura/protocolos/$x.xml $G/$x-protocol.c
+          done
+          cp app/lume-motor/papel_glsl.inc $G/
+          # -Wno-format-truncation: os snprintf cortam de propósito.
+          cc -std=c11 -D_GNU_SOURCE -O2 -Wall -Wextra -Wno-unused-parameter -Werror \
+              -Wno-format-truncation -I$G -Iapp/lume-motor \
+              $(pkg-config --cflags libdrm wayland-server libinput xkbcommon) \
+              -o lume-moldura app/lume-moldura/*.c $G/*-protocol.c \
+              -Lapp/lume-motor -llume-motor -Wl,-rpath,$PWD/app/lume-motor \
+              -lwayland-server -linput -lxkbcommon -ldrm -lEGL -lGLESv2 -lm
+          for a in lume-paginas lume-som; do
+            l=; [ $a = lume-paginas ] && l=-lz
+            g++ -std=c++17 -O1 -fPIC $(pkg-config --cflags Qt6Widgets) app/$a/main.cpp \
+                -o $a $(pkg-config --libs Qt6Widgets) $l
+          done
+          sh tests/moldura.sh ./lume-moldura moldura-teste ./lume-paginas ./lume-som
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.base == 'fixado'
+        with:
+          name: moldura-fotos
+          path: moldura-teste/*.png
+          retention-days: 14
 
       - uses: actions/upload-artifact@v4
         if: matrix.base == 'fixado'

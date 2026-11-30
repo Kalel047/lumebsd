@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=LumeBSD (experimental)
+Name[pt_BR]=LumeBSD (experimental)
+Comment=The LumeBSD compositor (lume-moldura): Wayland straight on the video card
+Comment[pt_BR]=O compositor do LumeBSD (lume-moldura): Wayland direto na placa de vídeo
+Exec=/usr/bin/lume-moldura --sessao
+TryExec=/usr/bin/lume-moldura
+DesktopNames=Lume

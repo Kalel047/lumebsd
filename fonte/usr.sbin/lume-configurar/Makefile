@@ -1,6 +1,7 @@
 SCRIPTS=	lume-configurar.sh lume-hardware.sh lume-video.sh lume-wifi.sh \
 	lume-desktop.sh lume-instalar.sh lume-tema.sh lume-atualizar.sh \
-	lume-tempo.sh lume-loja.sh lume-compat.sh lume-ajuda.sh
+	lume-tempo.sh lume-loja.sh lume-compat.sh lume-ajuda.sh \
+	lume-recuperar.sh
 MAN=	lume-configurar.8 lume-tempo.8 lume-loja.8 lume-compat.8
 
 FILESGROUPS=	FILES TEMA MARCA CRON LOJA ATALHOS AJUDA

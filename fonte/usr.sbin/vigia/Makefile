@@ -7,7 +7,7 @@ MLINKS=	vigia.8 vigiad.8
 FILESGROUPS=	EXEMPLOS SERVICOS
 EXEMPLOS=	relogio.conf web.conf instavel.conf pesado.conf
 EXEMPLOSDIR=	${SHAREDIR}/examples/vigia
-SERVICOS=	ntpd.conf
+SERVICOS=	ntpd.conf assento.conf
 SERVICOSDIR=	/etc/vigia/servicos
 SERVICOSMODE=	0644
 

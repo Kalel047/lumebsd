@@ -320,11 +320,56 @@ manifesto_ler(const char *caminho, const char *nome, struct manifesto *m)
 			    &m->max_conexoes) == -1 || strchr(valor, '%'))
 				erro(m, n, "max_conexoes deve ir de 1 a 256, não",
 				    valor);
+		} else if (strcmp(chave, "registro") == 0) {
+			if (valor[0] != '/')
+				erro(m, n, "registro precisa ser o caminho "
+				    "absoluto de um socket:", valor);
+			else if (!copiar(m->registro, sizeof(m->registro),
+			    valor))
+				erro(m, n, "caminho do registro longo demais",
+				    NULL);
+		} else if (strcmp(chave, "acesso") == 0) {
+			for (tok = strtok_r(valor, " \t,", &ctx); tok != NULL;
+			    tok = strtok_r(NULL, " \t,", &ctx)) {
+				if (strcmp(tok, "todos") != 0 &&
+				    !(strncmp(tok, "grupo:", 6) == 0 &&
+				    tok[6] != '\0') &&
+				    !(strncmp(tok, "usuario:", 8) == 0 &&
+				    tok[8] != '\0')) {
+					erro(m, n, "acesso deve ser todos, "
+					    "grupo:NOME ou usuario:NOME, não", tok);
+					break;
+				}
+				if (m->nacesso == MAX_ACESSO) {
+					erro(m, n, "entradas de acesso demais",
+					    NULL);
+					break;
+				}
+				if (!copiar(m->acesso[m->nacesso++],
+				    sizeof(m->acesso[0]), tok)) {
+					erro(m, n, "nome longo demais:", tok);
+					break;
+				}
+			}
+		} else if (strcmp(chave, "sob_pedido") == 0) {
+			if (strcmp(valor, "sim") == 0)
+				m->sob_pedido = 1;
+			else if (strcmp(valor, "nao") == 0 ||
+			    strcmp(valor, "não") == 0)
+				m->sob_pedido = 0;
+			else
+				erro(m, n, "sob_pedido deve ser sim ou nao, não",
+				    valor);
 		} else {
 			erro(m, n, "chave desconhecida:", chave);
 		}
 	}
 	fclose(f);
+
+	if ((m->nacesso > 0 || m->sob_pedido) && m->registro[0] == '\0')
+		erro(m, 0, "acesso e sob_pedido só valem com 'registro'", NULL);
+	if (m->registro[0] != '\0' && m->escuta != ESCUTA_NENHUMA)
+		erro(m, 0, "um serviço com 'registro' não usa 'escutar'", NULL);
 
 	if (m->comando[0] == '\0')
 		erro(m, 0, "falta a chave 'comando'", NULL);

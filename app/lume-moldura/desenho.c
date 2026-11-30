@@ -1,0 +1,809 @@
+/*
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * O desenho do lume-moldura, em OpenGL ES 3.
+ *
+ * Por quadro:
+ *   1. o fundo: o papel com as fibras;
+ *   2. o painel, e para cada janela de baixo para cima, a barra (as abas,
+ *      desenhadas pelo lume-motor: letras em curvas, sobre o papel), o fio
+ *      da moldura e o conteúdo do cliente, com a tinta do e-ink (as mesmas
+ *      contas do filtro do KWin, papel.glsl; as fotos e os vídeos ficam
+ *      com cor);
+ *   3. os menus dos programas e o menu de programas;
+ *   4. a viscosidade: o quadro novo assenta sobre o anterior;
+ *   5. o cursor por cima, já na tela (sem assentar: ele segue a mão).
+ */
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#include <wayland-server-core.h>
+
+#include "moldura.h"
+#include "papel.h"
+#include "papel_glsl.inc"
+
+#define GLSL "#version 300 es\nprecision highp float;\n"
+
+static const char VS[] = GLSL
+    "in vec2 pos;\n"
+    "in vec2 uv;\n"
+    "uniform vec2 tela;\n"
+    "out vec2 vUv;\n"
+    "void main() {\n"
+    "    vUv = uv;\n"
+    "    gl_Position = vec4(pos.x / tela.x * 2.0 - 1.0, 1.0 - pos.y / tela.y * 2.0, 0.0, 1.0);\n"
+    "}\n";
+
+/* O conteúdo de uma janela (o buffer do cliente: BGRA, com o alfa
+ * pré-multiplicado) e a tinta do e-ink por cima. */
+static const char FS_JANELA[] = GLSL
+    "uniform sampler2D tex;\n"
+    "uniform float opaca;\n"
+    "uniform float intensidade;\n"
+    "uniform float grao;\n"
+    "uniform vec3 papel;\n"
+    "uniform vec3 tinta;\n"
+    "in vec2 vUv;\n"
+    "out vec4 cor;\n"
+    LUME_PAPEL_GLSL
+    "void main() {\n"
+    "    vec4 t = texture(tex, vUv).bgra;\n"
+    "    if (opaca > 0.5) t.a = 1.0;\n"
+    "    vec3 c = t.a > 0.0 ? t.rgb / t.a : vec3(0.0);\n"
+    "    if (intensidade > 0.0) {\n"
+    "        float l = dot(c, vec3(0.2126, 0.7152, 0.0722));\n"
+    "        l = smoothstep(0.03, 0.97, l);\n"
+    "        l = mix(l, l * l * (3.0 - 2.0 * l), 0.35);\n"
+    "        float n = lume_fibras(gl_FragCoord.xy) - 0.5;\n"
+    "        l = lume_grao(l, n, grao);\n"
+    "        vec3 e = mix(tinta, lume_folha(papel, n, grao), l);\n"
+    "        c = mix(c, e, intensidade);\n"
+    "    }\n"
+    "    cor = vec4(c * t.a, t.a);\n"
+    "}\n";
+
+static const char FS_TEXTURA[] = GLSL
+    "uniform sampler2D tex;\n"
+    "uniform float bgra;\n"
+    "in vec2 vUv;\n"
+    "out vec4 cor;\n"
+    "void main() {\n"
+    "    vec4 t = texture(tex, vUv);\n"
+    "    cor = bgra > 0.5 ? t.bgra : t;\n"
+    "}\n";
+
+static const char FS_COR[] = GLSL
+    "uniform vec4 c;\n"
+    "out vec4 cor;\n"
+    "void main() { cor = c; }\n";
+
+static const char FS_FUNDO[] = GLSL
+    "uniform vec3 papel;\n"
+    "uniform float grao;\n"
+    "out vec4 cor;\n"
+    LUME_PAPEL_GLSL
+    "void main() {\n"
+    "    float n = lume_fibras(gl_FragCoord.xy) - 0.5;\n"
+    "    cor = vec4(lume_folha(papel, n, grao), 1.0);\n"
+    "}\n";
+
+static const char FS_MISTURA[] = GLSL
+    "uniform sampler2D novo;\n"
+    "uniform sampler2D antes;\n"
+    "uniform float f;\n"
+    "out vec4 cor;\n"
+    "void main() {\n"
+    "    ivec2 p = ivec2(gl_FragCoord.xy);\n"
+    "    cor = mix(texelFetch(antes, p, 0), texelFetch(novo, p, 0), f);\n"
+    "}\n";
+
+static GLuint
+compilar(GLenum tipo, const char *fonte)
+{
+	GLuint s = glCreateShader(tipo);
+	GLint ok;
+	glShaderSource(s, 1, &fonte, NULL);
+	glCompileShader(s);
+	glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
+	if (!ok) {
+		char log[2048];
+		glGetShaderInfoLog(s, sizeof(log), NULL, log);
+		fprintf(stderr, "lume-moldura: shader: %s\n", log);
+		return 0;
+	}
+	return s;
+}
+
+static GLuint
+programa(const char *fs)
+{
+	GLuint v = compilar(GL_VERTEX_SHADER, VS), f = compilar(GL_FRAGMENT_SHADER, fs);
+	GLint ok;
+	if (!v || !f)
+		return 0;
+	GLuint p = glCreateProgram();
+	glAttachShader(p, v);
+	glAttachShader(p, f);
+	glBindAttribLocation(p, 0, "pos");
+	glBindAttribLocation(p, 1, "uv");
+	glLinkProgram(p);
+	glGetProgramiv(p, GL_LINK_STATUS, &ok);
+	glDeleteShader(v);
+	glDeleteShader(f);
+	if (!ok) {
+		char log[2048];
+		glGetProgramInfoLog(p, sizeof(log), NULL, log);
+		fprintf(stderr, "lume-moldura: programa: %s\n", log);
+		return 0;
+	}
+	return p;
+}
+
+static void
+alvo(GLuint *fb, GLuint *tex, int w, int h)
+{
+	glGenTextures(1, tex);
+	glBindTexture(GL_TEXTURE_2D, *tex);
+	glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, w, h);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	glGenFramebuffers(1, fb);
+	glBindFramebuffer(GL_FRAMEBUFFER, *fb);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, *tex, 0);
+}
+
+/* O cursor da moldura: uma seta de tinta com borda de papel. */
+static bool
+na_seta(float x, float y)
+{
+	static const float pts[][2] = { { 1, 1 }, { 1, 21 }, { 6, 16.5f }, { 9.5f, 24 },
+	    { 12.5f, 22.8f }, { 9.2f, 15.5f }, { 15.5f, 15.5f } };
+	const int np = sizeof(pts) / sizeof(pts[0]);
+	bool in = false;
+	for (int i = 0, j = np - 1; i < np; j = i++) {
+		float xi = pts[i][0], yi = pts[i][1], xj = pts[j][0], yj = pts[j][1];
+		if (((yi > y) != (yj > y)) && x < (xj - xi) * (y - yi) / (yj - yi) + xi)
+			in = !in;
+	}
+	return in;
+}
+
+static void
+fazer_seta(struct moldura *m)
+{
+	enum { W = 20, H = 28 };
+	unsigned char px[W * H * 4];
+	for (int y = 0; y < H; y++)
+		for (int x = 0; x < W; x++) {
+			int dentro = 0, perto = 0;
+			for (int sy = 0; sy < 4; sy++)
+				for (int sx = 0; sx < 4; sx++) {
+					float X = x + (sx + 0.5f) / 4, Y = y + (sy + 0.5f) / 4;
+					if (na_seta(X, Y))
+						dentro++;
+					/* a borda: a seta engordada de 1,3 pixel */
+					bool b = false;
+					for (int k = 0; k < 8 && !b; k++) {
+						float ang = k * 0.785398f;
+						b = na_seta(X + 1.3f * cosf(ang), Y + 1.3f * sinf(ang));
+					}
+					if (b || na_seta(X, Y))
+						perto++;
+				}
+			float a = dentro / 16.0f, b = perto / 16.0f;
+			unsigned char *p = &px[(y * W + x) * 4];
+			/* tinta sobre o papel, com o alfa pré-multiplicado */
+			p[0] = (unsigned char)((m->papel[0] * (b - a) + m->cor_tinta[0] * a) * 255);
+			p[1] = (unsigned char)((m->papel[1] * (b - a) + m->cor_tinta[1] * a) * 255);
+			p[2] = (unsigned char)((m->papel[2] * (b - a) + m->cor_tinta[2] * a) * 255);
+			p[3] = (unsigned char)(b * 255);
+		}
+	glGenTextures(1, &m->tex_seta);
+	glBindTexture(GL_TEXTURE_2D, m->tex_seta);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, W, H, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+}
+
+static motor_fonte *
+abrir_fonte(void)
+{
+	static const char *fontes[] = {
+		"/usr/local/share/fonts/plex-ttf/IBMPlexSans-Regular.ttf",
+		"/usr/local/share/fonts/IBMPlex/IBMPlexSans-Regular.ttf",
+		"/usr/share/fonts/truetype/ibm-plex/IBMPlexSans-Regular.ttf",
+		"/usr/local/share/fonts/noto/NotoSans-Regular.ttf",
+		"/usr/local/share/fonts/dejavu/DejaVuSans.ttf",
+		"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+		"/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+		NULL
+	};
+	const char *e = getenv("LUME_MOLDURA_FONTE");
+	if (e != NULL) {
+		motor_fonte *f = motor_fonte_abrir(e);
+		if (f != NULL)
+			return f;
+	}
+	for (int i = 0; fontes[i]; i++) {
+		motor_fonte *f = motor_fonte_abrir(fontes[i]);
+		if (f != NULL)
+			return f;
+	}
+	return NULL;
+}
+
+static motor *
+criar_motor(struct moldura *m, int w, int h)
+{
+	motor_opcoes o = {
+		.papel = { m->papel[0], m->papel[1], m->papel[2] },
+		.grao = m->grao,
+		.viscosidade_ms = 0,
+		.colorido = false,
+	};
+	motor *r = motor_criar(w, h, &o);
+	if (r == NULL)
+		fprintf(stderr, "lume-moldura: motor: %s\n", motor_erro());
+	return r;
+}
+
+bool
+desenho_iniciar(struct moldura *m)
+{
+	if (!(m->p_janela = programa(FS_JANELA)) || !(m->p_textura = programa(FS_TEXTURA)) ||
+	    !(m->p_cor = programa(FS_COR)) || !(m->p_fundo = programa(FS_FUNDO)) ||
+	    !(m->p_mistura = programa(FS_MISTURA)))
+		return false;
+	glGenVertexArrays(1, &m->vao);
+	glGenBuffers(1, &m->vbo);
+	glBindVertexArray(m->vao);
+	glBindBuffer(GL_ARRAY_BUFFER, m->vbo);
+	glEnableVertexAttribArray(0);
+	glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void *)0);
+	glEnableVertexAttribArray(1);
+	glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void *)(2 * sizeof(float)));
+	glBindVertexArray(0);
+
+	alvo(&m->fb_quadro, &m->tex_quadro, m->w, m->h);
+	alvo(&m->fb_hist[0], &m->tex_hist[0], m->w, m->h);
+	alvo(&m->fb_hist[1], &m->tex_hist[1], m->w, m->h);
+	m->hist_limpo = true;
+	fazer_seta(m);
+
+	m->fonte = abrir_fonte();
+	if (m->fonte == NULL) {
+		fprintf(stderr, "lume-moldura: nenhuma fonte (LUME_MOLDURA_FONTE)\n");
+		return false;
+	}
+	m->mot_barra = criar_motor(m, m->w, BARRA);
+	m->mot_painel = criar_motor(m, m->w, PAINEL);
+	m->mot_menu = criar_motor(m, MENU_W, MENU_ITEM + 8 + (MENU_ITENS + 1) * MENU_ITEM + 8);
+	if (!m->mot_barra || !m->mot_painel || !m->mot_menu)
+		return false;
+	GLuint fb;
+	alvo(&fb, &m->painel_tex, m->w, PAINEL);
+	glDeleteFramebuffers(1, &fb);
+	alvo(&fb, &m->menu_tex, MENU_W, MENU_ITEM + 8 + (MENU_ITENS + 1) * MENU_ITEM + 8);
+	glDeleteFramebuffers(1, &fb);
+	m->painel_sujo = m->menu_sujo = true;
+	m->ultimo_quadro = motor_saida_agora_ms();
+	return true;
+}
+
+/* --- as peças desenhadas pelo motor ---------------------------------------- */
+
+/* O texto que cabe em "largura" (corta com reticências). */
+static void
+caber(motor_fonte *f, const char *texto, float tam, float largura, char *saida, size_t n)
+{
+	snprintf(saida, n, "%s", texto);
+	if (motor_fonte_largura(f, saida, tam) <= largura)
+		return;
+	size_t l = strlen(saida);
+	while (l > 0) {
+		/* volta um caractere UTF-8 */
+		do
+			l--;
+		while (l > 0 && ((unsigned char)saida[l] & 0xc0) == 0x80);
+		saida[l] = '\0';
+		char t[512];
+		snprintf(t, sizeof(t), "%s…", saida);
+		if (motor_fonte_largura(f, t, tam) <= largura) {
+			snprintf(saida, n, "%s", t);
+			return;
+		}
+	}
+}
+
+static void
+renderizar(motor *mot, const motor_cena *c, GLuint tex)
+{
+	GLuint fb;
+	glGenFramebuffers(1, &fb);
+	glBindFramebuffer(GL_FRAMEBUFFER, fb);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+	motor_cena_enviar(mot, c);
+	motor_reiniciar_historico(mot);
+	motor_quadro(mot, 1.0f, 0, 0, 16);
+	glBindFramebuffer(GL_FRAMEBUFFER, 0);
+	glDeleteFramebuffers(1, &fb);
+}
+
+static void
+cruz(motor_cena *c, float x, float y, float r, float d)
+{
+	motor_cena_traco(c, x - r, y - r, x + r, y + r, 1.4f);
+	motor_cena_pintar(c, 0, 0, 0, d);
+	motor_cena_traco(c, x - r, y + r, x + r, y - r, 1.4f);
+	motor_cena_pintar(c, 0, 0, 0, d);
+}
+
+static void
+contorno(motor_cena *c, float x, float y, float w, float h, float l, float d)
+{
+	motor_cena_retangulo(c, x, y, w, l);
+	motor_cena_pintar(c, 0, 0, 0, d);
+	motor_cena_retangulo(c, x, y + h - l, w, l);
+	motor_cena_pintar(c, 0, 0, 0, d);
+	motor_cena_retangulo(c, x, y, l, h);
+	motor_cena_pintar(c, 0, 0, 0, d);
+	motor_cena_retangulo(c, x + w - l, y, l, h);
+	motor_cena_pintar(c, 0, 0, 0, d);
+}
+
+static void
+desenhar_barra(struct moldura *m, struct janela *j)
+{
+	motor_cena c;
+	int w = janelas_largura(j);
+	bool ativa = m->ativa != NULL && (m->ativa == j ||
+	    (j->pilha != NULL && m->ativa->pilha == j->pilha));
+	float d = ativa ? 1.0f : 0.5f;
+
+	if (w > m->w)
+		w = m->w;
+	if (!j->barra_tex) {
+		GLuint fb;
+		alvo(&fb, &j->barra_tex, m->w, BARRA);
+		glDeleteFramebuffers(1, &fb);
+	}
+	motor_cena_iniciar(&c);
+	int la, n = janelas_abas(j, &la);
+	for (int i = 0; i < n; i++) {
+		struct janela *a = j->pilha ? j->pilha->j[i] : j;
+		bool atual = a == j;
+		float x = (float)(i * la);
+		if (j->pilha != NULL) {
+			/* A aba da janela que aparece é a "de cima"; as outras ficam
+			 * com o fio separando. */
+			if (atual) {
+				motor_cena_retangulo(&c, x, 0, (float)la, BARRA);
+				motor_cena_pintar(&c, 0, 0, 0, ativa ? 0.10f : 0.05f);
+			}
+			motor_cena_retangulo(&c, x + la - 1, 6, 1, BARRA - 12);
+			motor_cena_pintar(&c, 0, 0, 0, 0.35f);
+		}
+		char t[300];
+		caber(m->fonte, a->titulo[0] ? a->titulo : (a->app[0] ? a->app : "sem título"),
+		    14, (float)la - 20, t, sizeof(t));
+		motor_cena_texto(&c, m->fonte, t, x + 10, 20, 14, 0, 0, 0, 0, 0,
+		    atual ? d : d * 0.6f);
+	}
+	/* Os botões: minimizar, maximizar e fechar. */
+	float cy = BARRA / 2.0f;
+	float xf = w - BARRA / 2.0f, xm = w - 1.5f * BARRA, xn = w - 2.5f * BARRA;
+	cruz(&c, xf, cy, 4.5f, d);
+	contorno(&c, xm - 5, cy - 5, 10, 10, 1.4f, d);
+	if (j->max)
+		contorno(&c, xm - 2.5f, cy - 7.5f, 10, 10, 1.4f, d * 0.6f);
+	motor_cena_retangulo(&c, xn - 5, cy + 3, 10, 1.4f);
+	motor_cena_pintar(&c, 0, 0, 0, d);
+	/* O fio de baixo. */
+	motor_cena_retangulo(&c, 0, BARRA - 1, (float)w, 1);
+	motor_cena_pintar(&c, 0, 0, 0, 0.30f);
+	renderizar(m->mot_barra, &c, j->barra_tex);
+	motor_cena_liberar(&c);
+	j->barra_w = w;
+	j->barra_suja = false;
+}
+
+static void
+desenhar_painel(struct moldura *m)
+{
+	motor_cena c;
+	char t[128];
+	time_t agora = time(NULL);
+
+	motor_cena_iniciar(&c);
+	/* O farol: um círculo com a luz. */
+	motor_cena_elipse(&c, 18, PAINEL / 2.0f, 7, 7);
+	motor_cena_pintar(&c, 0, 0, 0, 1);
+	motor_cena_elipse(&c, 18, PAINEL / 2.0f, 3, 3);
+	motor_cena_pintar(&c, 0, 0, 0, 0);
+	motor_cena_texto(&c, m->fonte, "Programas", 32, 20, 14, 0, 0, 0, 0, 0,
+	    m->menu_aberto ? 1.0f : 0.85f);
+	if (m->menu_aberto) {
+		motor_cena_retangulo(&c, 6, PAINEL - 3, 126, 2);
+		motor_cena_pintar(&c, 0, 0, 0, 1);
+	}
+	struct item_painel itens[64];
+	int n = janelas_painel(m, itens, 64);
+	for (int i = 0; i < n; i++) {
+		struct janela *j = itens[i].j;
+		bool ativa = j == m->ativa;
+		if (ativa) {
+			motor_cena_retangulo(&c, (float)itens[i].x, 4, (float)itens[i].w, PAINEL - 8);
+			motor_cena_pintar(&c, 0, 0, 0, 0.10f);
+		}
+		motor_cena_retangulo(&c, (float)itens[i].x, PAINEL - 5, (float)itens[i].w, 1);
+		motor_cena_pintar(&c, 0, 0, 0, j->minimizada ? 0.15f : 0.40f);
+		caber(m->fonte, j->titulo[0] ? j->titulo : j->app, 13, (float)itens[i].w - 14, t, sizeof(t));
+		motor_cena_texto(&c, m->fonte, t, (float)itens[i].x + 7, 19.5f, 13, 0, 0, 0, 0, 0,
+		    j->minimizada ? 0.45f : (ativa ? 1.0f : 0.75f));
+	}
+	strftime(t, sizeof(t), "%a %d %b  %H:%M", localtime(&agora));
+	float lt = motor_fonte_largura(m->fonte, t, 14);
+	motor_cena_texto(&c, m->fonte, t, m->w - lt - 14, 20, 14, 0, 0, 0, 0, 0, 0.9f);
+	motor_cena_retangulo(&c, 0, PAINEL - 1, (float)m->w, 1);
+	motor_cena_pintar(&c, 0, 0, 0, 0.30f);
+	renderizar(m->mot_painel, &c, m->painel_tex);
+	motor_cena_liberar(&c);
+	m->painel_sujo = false;
+}
+
+static void
+desenhar_menu(struct moldura *m)
+{
+	motor_cena c;
+	char t[300];
+	int alt = janelas_menu_altura(m);
+
+	motor_cena_iniciar(&c);
+	snprintf(t, sizeof(t), "%s", m->filtro[0] ? m->filtro : "Procurar um programa…");
+	motor_cena_texto(&c, m->fonte, t, 16, 26, 15, 0, 0, 0, 0, 0, m->filtro[0] ? 1.0f : 0.45f);
+	if (m->filtro[0]) {
+		float lt = motor_fonte_largura(m->fonte, m->filtro, 15);
+		motor_cena_retangulo(&c, 17 + lt, 10, 1.2f, 20);
+		motor_cena_pintar(&c, 0, 0, 0, 0.9f);
+	}
+	motor_cena_retangulo(&c, 10, MENU_ITEM + 6, MENU_W - 20, 1);
+	motor_cena_pintar(&c, 0, 0, 0, 0.35f);
+	for (int i = 0; i <= m->nvistos; i++) {
+		float y = MENU_ITEM + 8 + (float)(i * MENU_ITEM);
+		if (i == m->sel && i < m->nvistos) {
+			motor_cena_retangulo(&c, 6, y + 1, MENU_W - 12, MENU_ITEM - 2);
+			motor_cena_pintar(&c, 0, 0, 0, 0.10f);
+		}
+		if (i < m->nvistos) {
+			caber(m->fonte, m->progs[m->vistos[i]].nome, 14, MENU_W - 40, t, sizeof(t));
+			motor_cena_texto(&c, m->fonte, t, 18, y + 19, 14, 0, 0, 0, 0, 0, 1.0f);
+		} else {
+			motor_cena_retangulo(&c, 10, y + 2, MENU_W - 20, 1);
+			motor_cena_pintar(&c, 0, 0, 0, 0.2f);
+			motor_cena_texto(&c, m->fonte, "Sair da sessão", 18, y + 20, 14, 0, 0, 0, 0, 0, 0.6f);
+		}
+	}
+	contorno(&c, 0, 0, MENU_W, (float)alt, 1.2f, 0.6f);
+	renderizar(m->mot_menu, &c, m->menu_tex);
+	motor_cena_liberar(&c);
+	m->menu_sujo = false;
+}
+
+/* --- o quadro ------------------------------------------------------------- */
+
+static void
+quad(struct moldura *m, float x, float y, float w, float h, float u0, float v0, float u1, float v1)
+{
+	float v[] = {
+		x, y, u0, v0, x + w, y, u1, v0, x + w, y + h, u1, v1,
+		x, y, u0, v0, x + w, y + h, u1, v1, x, y + h, u0, v1,
+	};
+	glBindBuffer(GL_ARRAY_BUFFER, m->vbo);
+	glBufferData(GL_ARRAY_BUFFER, sizeof(v), v, GL_STREAM_DRAW);
+	glDrawArrays(GL_TRIANGLES, 0, 6);
+}
+
+static void
+usar(struct moldura *m, GLuint p)
+{
+	glUseProgram(p);
+	glUniform2f(glGetUniformLocation(p, "tela"), (float)m->w, (float)m->h);
+	glBindVertexArray(m->vao);
+}
+
+static void
+textura(struct moldura *m, GLuint tex, float x, float y, float w, float h,
+    float u0, float v0, float u1, float v1, bool bgra)
+{
+	usar(m, m->p_textura);
+	glUniform1f(glGetUniformLocation(m->p_textura, "bgra"), bgra ? 1.0f : 0.0f);
+	glUniform1i(glGetUniformLocation(m->p_textura, "tex"), 0);
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, tex);
+	quad(m, x, y, w, h, u0, v0, u1, v1);
+}
+
+static void
+retangulo(struct moldura *m, float x, float y, float w, float h, float a)
+{
+	usar(m, m->p_cor);
+	/* a tinta pré-multiplicada */
+	glUniform4f(glGetUniformLocation(m->p_cor, "c"), m->cor_tinta[0] * a,
+	    m->cor_tinta[1] * a, m->cor_tinta[2] * a, a);
+	quad(m, x, y, w, h, 0, 0, 0, 0);
+}
+
+static void
+fio(struct moldura *m, float x, float y, float w, float h, float a)
+{
+	retangulo(m, x - 1, y - 1, w + 2, 1, a);
+	retangulo(m, x - 1, y + h, w + 2, 1, a);
+	retangulo(m, x - 1, y, 1, h, a);
+	retangulo(m, x + w, y, 1, h, a);
+}
+
+static void
+arvore(struct moldura *m, struct sup *s, float x, float y, float intensidade)
+{
+	if (s->tem_buffer && s->tex) {
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D, s->tex);
+		glUniform1f(glGetUniformLocation(m->p_janela, "opaca"), s->opaca ? 1.0f : 0.0f);
+		glUniform1f(glGetUniformLocation(m->p_janela, "intensidade"), intensidade);
+		quad(m, x, y, (float)s->w, (float)s->h, 0, 0, 1, 1);
+	}
+	struct sub *f;
+	wl_list_for_each(f, &s->subs, link)
+		if (f->s != NULL)
+			arvore(m, f->s, x + f->x, y + f->y, intensidade);
+}
+
+static void
+conteudo(struct moldura *m, struct sup *s, float x, float y, float intensidade)
+{
+	usar(m, m->p_janela);
+	glUniform1i(glGetUniformLocation(m->p_janela, "tex"), 0);
+	glUniform1f(glGetUniformLocation(m->p_janela, "grao"), m->grao);
+	glUniform3fv(glGetUniformLocation(m->p_janela, "papel"), 1, m->papel);
+	glUniform3fv(glGetUniformLocation(m->p_janela, "tinta"), 1, m->cor_tinta);
+	arvore(m, s, x, y, intensidade);
+}
+
+static float
+intensidade_de(struct moldura *m, const struct janela *j)
+{
+	return m->tinta_ligada && j != NULL ? m->tinta * j->tinta : 0.0f;
+}
+
+static struct janela *
+janela_do_popup(struct popup *p)
+{
+	struct xsup *x = p->pai;
+	for (int i = 0; x != NULL && i < 16; i++) {
+		if (x->j != NULL)
+			return x->j;
+		x = x->p ? x->p->pai : NULL;
+	}
+	return NULL;
+}
+
+void
+desenho_quadro(struct moldura *m)
+{
+	double agora = motor_saida_agora_ms();
+	double dt = agora - m->ultimo_quadro;
+	struct janela *j;
+	struct popup *p;
+
+	m->agendado = false;
+	if (!m->vt_ativa)
+		return;
+	m->ultimo_quadro = agora;
+	bool mudou = m->sujo;
+	m->sujo = false;
+
+	/* As peças do motor que mudaram. */
+	if (m->painel_sujo)
+		desenhar_painel(m);
+	if (m->menu_aberto && m->menu_sujo)
+		desenhar_menu(m);
+	wl_list_for_each(j, &m->janelas, link)
+		if (janelas_visivel(j) && j->ssd &&
+		    (j->barra_suja || j->barra_w != (janelas_largura(j) < m->w ? janelas_largura(j) : m->w)))
+			desenhar_barra(m, j);
+
+	glBindFramebuffer(GL_FRAMEBUFFER, m->fb_quadro);
+	glViewport(0, 0, m->w, m->h);
+	glDisable(GL_DEPTH_TEST);
+	glDisable(GL_BLEND);
+	usar(m, m->p_fundo);
+	glUniform3fv(glGetUniformLocation(m->p_fundo, "papel"), 1, m->papel);
+	glUniform1f(glGetUniformLocation(m->p_fundo, "grao"), m->grao);
+	quad(m, 0, 0, (float)m->w, (float)m->h, 0, 0, 0, 0);
+	glEnable(GL_BLEND);
+	glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+
+	struct janela *cheia = NULL;
+	wl_list_for_each_reverse(j, &m->janelas, link)
+		if (janelas_visivel(j)) {
+			if (j->cheia)
+				cheia = j;
+			break;
+		}
+	if (cheia == NULL)
+		textura(m, m->painel_tex, 0, 0, (float)m->w, PAINEL, 0, 1, 1, 0, false);
+
+	wl_list_for_each(j, &m->janelas, link) {
+		if (!janelas_visivel(j))
+			continue;
+		int w = janelas_largura(j), h = janelas_altura(j);
+		float sx = (float)(j->x - j->xs->gx), sy = (float)(j->y - j->xs->gy);
+		if (j->ssd && !j->cheia) {
+			float bw = (float)j->barra_w;
+			textura(m, j->barra_tex, (float)j->x, (float)(j->y - BARRA), bw, BARRA,
+			    0, 1, bw / m->w, 0, false);
+			fio(m, (float)j->x, (float)(j->y - BARRA), (float)w, (float)(h + BARRA),
+			    m->ativa == j ? 0.55f : 0.3f);
+		}
+		conteudo(m, j->xs->s, sx, sy, intensidade_de(m, j));
+	}
+	wl_list_for_each(p, &m->popups, link) {
+		if (!p->mapeado || p->xs == NULL || p->xs->s == NULL)
+			continue;
+		int gx, gy;
+		xsup_origem(p->xs, &gx, &gy);
+		conteudo(m, p->xs->s, (float)(gx - p->xs->gx), (float)(gy - p->xs->gy),
+		    intensidade_de(m, janela_do_popup(p)));
+	}
+	if (m->menu_aberto) {
+		int alt = janelas_menu_altura(m);
+		int total = MENU_ITEM + 8 + (MENU_ITENS + 1) * MENU_ITEM + 8;
+		textura(m, m->menu_tex, MENU_X, PAINEL, MENU_W, (float)alt, 0, 1, 1,
+		    1.0f - (float)alt / total, false);
+	}
+
+	/* A viscosidade. */
+	if (mudou)
+		m->desde_mudanca = 0;
+	else
+		m->desde_mudanca += dt;
+	float f = 1.0f;
+	if (!m->hist_limpo && m->viscosidade > 0 && m->desde_mudanca < 6 * m->viscosidade)
+		f = 1.0f - expf((float)(-fmax(dt, 0.5) / m->viscosidade));
+	int escrito = 1 - m->lido;
+	glDisable(GL_BLEND);
+	glBindFramebuffer(GL_FRAMEBUFFER, m->fb_hist[escrito]);
+	usar(m, m->p_mistura);
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, m->tex_quadro);
+	glActiveTexture(GL_TEXTURE1);
+	glBindTexture(GL_TEXTURE_2D, m->tex_hist[m->lido]);
+	glUniform1i(glGetUniformLocation(m->p_mistura, "novo"), 0);
+	glUniform1i(glGetUniformLocation(m->p_mistura, "antes"), 1);
+	glUniform1f(glGetUniformLocation(m->p_mistura, "f"), f);
+	quad(m, 0, 0, (float)m->w, (float)m->h, 0, 0, 0, 0);
+	glActiveTexture(GL_TEXTURE0);
+	m->lido = escrito;
+	m->hist_limpo = false;
+
+	/* Para a tela, e o cursor por cima. */
+	GLuint tela = m->drm ? 0 : m->tela.fb;
+	glBindFramebuffer(GL_READ_FRAMEBUFFER, m->fb_hist[m->lido]);
+	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, tela);
+	glBlitFramebuffer(0, 0, m->w, m->h, 0, 0, m->w, m->h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+	glBindFramebuffer(GL_FRAMEBUFFER, tela);
+	glEnable(GL_BLEND);
+	glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+	if (m->cursor != NULL && m->cursor->tem_buffer && m->cursor->tex && !m->cursor_nosso) {
+		struct sup *c = m->cursor;
+		textura(m, c->tex, (float)(m->px - c->cursor_hx), (float)(m->py - c->cursor_hy),
+		    (float)c->w, (float)c->h, 0, 0, 1, 1, true);
+	} else if (m->cursor_nosso || (!m->cursor_escondido && m->cursor == NULL)) {
+		textura(m, m->tex_seta, (float)m->px - 1, (float)m->py - 1, 20, 28, 0, 0, 1, 1, false);
+	}
+	glDisable(GL_BLEND);
+
+	if (m->foto[0]) {
+		if (!motor_saida_png(&m->tela, m->foto))
+			fprintf(stderr, "lume-moldura: não gravou %s\n", m->foto);
+		m->foto[0] = '\0';
+		controle_foto_pronta(m);
+	}
+	if (m->drm) {
+		int r = motor_saida_trocar(&m->tela);
+		if (r > 0)
+			m->esperando_flip = true;
+		else if (r < 0)
+			fprintf(stderr, "lume-moldura: %s\n", motor_saida_erro());
+	} else {
+		glFinish();
+	}
+	sup_quadros_feitos(m, moldura_agora_ms());
+
+	/* Ainda assentando: outro quadro logo. */
+	if (m->viscosidade > 0 && m->desde_mudanca < 6 * m->viscosidade)
+		desenho_agendar(m);
+}
+
+/* --- o buffer de um cliente vira textura ---------------------------------- */
+
+void
+desenho_enviar(struct sup *s, struct wl_resource *buf)
+{
+	struct wl_shm_buffer *shm = wl_shm_buffer_get(buf);
+	if (shm == NULL)
+		return;	/* só wl_shm por enquanto */
+	int w = wl_shm_buffer_get_width(shm), h = wl_shm_buffer_get_height(shm);
+	int passo = wl_shm_buffer_get_stride(shm);
+	uint32_t formato = wl_shm_buffer_get_format(shm);
+
+	if (!s->tex) {
+		glGenTextures(1, &s->tex);
+		glBindTexture(GL_TEXTURE_2D, s->tex);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	} else {
+		glBindTexture(GL_TEXTURE_2D, s->tex);
+	}
+	wl_shm_buffer_begin_access(shm);
+	glPixelStorei(GL_UNPACK_ROW_LENGTH, passo / 4);
+	if (w != s->tw || h != s->th)
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+		    wl_shm_buffer_get_data(shm));
+	else
+		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE,
+		    wl_shm_buffer_get_data(shm));
+	glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+	wl_shm_buffer_end_access(shm);
+	s->tw = w;
+	s->th = h;
+	s->opaca = formato == WL_SHM_FORMAT_XRGB8888;
+}
+
+/* --- quando desenhar ------------------------------------------------------ */
+
+static void
+quadro_ocioso(void *dados)
+{
+	desenho_quadro(dados);
+}
+
+void
+desenho_agendar(struct moldura *m)
+{
+	if (m->agendado || !m->vt_ativa)
+		return;
+	m->agendado = true;
+	if (m->drm) {
+		/* Com a tela, o ritmo é o do vblank: o quadro vai quando a troca
+		 * anterior terminar (main.c chama desenho_quadro). */
+		if (!m->esperando_flip)
+			wl_event_loop_add_idle(m->laco, quadro_ocioso, m);
+		return;
+	}
+	double falta = 1000.0 / (m->hz > 0 ? m->hz : 60) - (motor_saida_agora_ms() - m->ultimo_quadro);
+	wl_event_source_timer_update(m->t_quadro, falta < 1 ? 1 : (int)falta);
+}
+
+void
+desenho_mudou(struct moldura *m)
+{
+	m->sujo = true;
+	m->desde_mudanca = 0;
+	desenho_agendar(m);
+}
+
+void
+desenho_tela_mudou(struct moldura *m)
+{
+	m->hist_limpo = true;
+	desenho_mudou(m);
+}

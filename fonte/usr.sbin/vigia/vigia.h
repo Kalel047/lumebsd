@@ -23,6 +23,8 @@
 #define	MAX_AMBIENTE	16
 #define	MAX_CONEXOES	256	/* teto de max_conexoes */
 #define	CLASSE_NOME_MAX	30	/* nome cabe na classe de login "v-<nome>" */
+#define	MAX_ACESSO	16	/* entradas de "acesso" */
+#define	ESPERA_PEDIDO	10	/* segundos que um "pedir" espera, por padrão */
 
 enum escuta {
 	ESCUTA_NENHUMA,
@@ -70,6 +72,11 @@ struct manifesto {
 	int	escuta_porta;
 	char	escuta_caminho[104];
 	int	max_conexoes;
+	/* Registro de serviços: atende pedidos por nome (vigia pedir). */
+	char	registro[104];		/* o socket onde o serviço atende */
+	char	acesso[MAX_ACESSO][NOME_MAX + 8]; /* todos, grupo:X, usuario:X */
+	int	nacesso;
+	int	sob_pedido;		/* sobe no primeiro pedido */
 	char	erro[256];		/* vazio se o arquivo é válido */
 };
 

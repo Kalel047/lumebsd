@@ -1,0 +1,431 @@
+/*
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * lume-moldura: o compositor Wayland do LumeBSD (veja moldura.h).
+ *
+ *   lume-moldura [--sessao] [--dispositivo /dev/dri/cardN] [--socket NOME]
+ *                [--executar COMANDO]...
+ *   lume-moldura --sem-tela LxA [--entrada] [--socket NOME] [--executar ...]
+ *
+ * Com a tela: num console de texto (ou pela sessão "LumeBSD
+ * (experimental)" da tela de login), direto na placa de vídeo pelo
+ * DRM/KMS. Quem não é root pede ao vigia o serviço "assento", que entrega
+ * a placa, o teclado e o mouse. Sem tela (--sem-tela): o mesmo compositor
+ * num contexto EGL sem janela, para os testes e as fotos.
+ *
+ * O controle (fotos, a lista das janelas, teclas e cliques de mentira):
+ *   lume-moldura --foto ARQ.png | --janelas | --estado | --mover X Y |
+ *                --clicar [esq|dir|meio] | --apertar | --soltar |
+ *                --tecla ctrl+super+e | --texto TEXTO | --rolar N |
+ *                --abrir COMANDO | --ativar ID | --tinta sim|nao |
+ *                --menu sim|nao | --sair
+ */
+#include <sys/ioctl.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+
+#include <errno.h>
+#include <fcntl.h>
+#include <locale.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <termios.h>
+#include <time.h>
+#include <unistd.h>
+
+#if defined(__FreeBSD__)
+#include <sys/consio.h>
+#include <sys/kbio.h>
+#define LUME_VT 1
+#elif defined(__linux__)
+#include <linux/kd.h>
+#include <linux/vt.h>
+#define LUME_VT 1
+#endif
+
+#include <xf86drm.h>
+
+#include "moldura.h"
+
+static struct termios termios_antes;
+static bool vt_configurada;
+
+uint32_t
+moldura_agora_ms(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return (uint32_t)(t.tv_sec * 1000 + t.tv_nsec / 1000000);
+}
+
+void
+moldura_sair(struct moldura *m)
+{
+	m->sair = true;
+	wl_display_terminate(m->d);
+}
+
+/* --- o terminal (vt): o modo gráfico e a troca com Ctrl+Alt+Fn ------------- */
+
+#ifdef LUME_VT
+static void
+vt_soltar(struct moldura *m)
+{
+	m->vt_ativa = false;
+	entrada_suspender(m, true);
+	assento_drm(m, false);
+	ioctl(m->tty, VT_RELDISP, 1);
+}
+
+static void
+vt_pegar(struct moldura *m)
+{
+	ioctl(m->tty, VT_RELDISP, VT_ACKACQ);
+	assento_drm(m, true);
+	motor_saida_religar(&m->tela);
+	m->vt_ativa = true;
+	m->esperando_flip = false;
+	entrada_suspender(m, false);
+	desenho_tela_mudou(m);
+}
+
+static bool
+vt_configurar(struct moldura *m)
+{
+	struct vt_mode modo = { 0 };
+
+	m->tty = -1;
+	if (!isatty(0))
+		return false;
+	m->tty = 0;
+	if (ioctl(m->tty, KDSETMODE, KD_GRAPHICS) != 0) {
+		m->tty = -1;
+		return false;
+	}
+	tcgetattr(m->tty, &termios_antes);
+	struct termios cru = termios_antes;
+	cfmakeraw(&cru);
+	cru.c_lflag &= ~(unsigned)(ISIG | ECHO);
+	tcsetattr(m->tty, TCSANOW, &cru);
+#if defined(__FreeBSD__)
+	ioctl(m->tty, KDSKBMODE, K_RAW);
+	modo.frsig = SIGIO;
+#else
+	ioctl(m->tty, KDSKBMODE, K_OFF);
+#endif
+	modo.mode = VT_PROCESS;
+	modo.relsig = SIGUSR1;
+	modo.acqsig = SIGUSR2;
+	ioctl(m->tty, VT_SETMODE, &modo);
+	vt_configurada = true;
+	return true;
+}
+
+static void
+vt_restaurar(struct moldura *m)
+{
+	struct vt_mode modo = { .mode = VT_AUTO };
+	if (!vt_configurada)
+		return;
+	ioctl(m->tty, VT_SETMODE, &modo);
+#if defined(__FreeBSD__)
+	ioctl(m->tty, KDSKBMODE, K_XLATE);
+#else
+	ioctl(m->tty, KDSKBMODE, K_UNICODE);
+#endif
+	ioctl(m->tty, KDSETMODE, KD_TEXT);
+	tcsetattr(m->tty, TCSANOW, &termios_antes);
+}
+
+void
+moldura_vt(struct moldura *m, int n)
+{
+	if (m->tty >= 0 && vt_configurada)
+		ioctl(m->tty, VT_ACTIVATE, n);
+}
+
+static int
+sinal_vt(int sig, void *dados)
+{
+	struct moldura *m = dados;
+	if (sig == SIGUSR1)
+		vt_soltar(m);
+	else
+		vt_pegar(m);
+	return 0;
+}
+#else
+void
+moldura_vt(struct moldura *m, int n)
+{
+	(void)m;
+	(void)n;
+}
+#endif
+
+/* --- os sinais e os relógios ----------------------------------------------- */
+
+static int
+sinal_sair(int sig, void *dados)
+{
+	(void)sig;
+	moldura_sair(dados);
+	return 0;
+}
+
+static int
+sinal_filho(int sig, void *dados)
+{
+	(void)sig;
+	(void)dados;
+	while (waitpid(-1, NULL, WNOHANG) > 0)
+		;
+	return 0;
+}
+
+static int
+relogio(void *dados)
+{
+	struct moldura *m = dados;
+	time_t t = time(NULL);
+	m->painel_sujo = true;
+	desenho_mudou(m);
+	/* No próximo minuto cheio. */
+	wl_event_source_timer_update(m->t_relogio, (int)(60 - t % 60) * 1000 + 50);
+	return 0;
+}
+
+static int
+quadro_tempo(void *dados)
+{
+	desenho_quadro(dados);
+	return 0;
+}
+
+static int
+drm_pronto(int fd, uint32_t mascara, void *dados)
+{
+	struct moldura *m = dados;
+	(void)fd;
+	(void)mascara;
+	if (motor_saida_eventos(&m->tela) > 0) {
+		m->esperando_flip = false;
+		if (m->agendado)
+			desenho_quadro(m);
+	}
+	return 0;
+}
+
+/* --- a tela ---------------------------------------------------------------- */
+
+static bool
+abrir_tela(struct moldura *m, const char *dispositivo)
+{
+	char caminho[64];
+	for (int i = 0; i < 4; i++) {
+		const char *d = dispositivo;
+		if (d == NULL) {
+			snprintf(caminho, sizeof(caminho), "/dev/dri/card%d", i);
+			d = caminho;
+		}
+		int fd = assento_abrir(m, d, O_RDWR);
+		if (fd >= 0) {
+			if (motor_saida_drm_fd(&m->tela, fd))
+				return true;
+			fprintf(stderr, "lume-moldura: %s: %s\n", d, motor_saida_erro());
+			close(fd);
+		} else if (dispositivo != NULL || i == 0) {
+			fprintf(stderr, "lume-moldura: %s: %s\n", d, strerror(-fd));
+		}
+		if (dispositivo != NULL)
+			break;
+	}
+	return false;
+}
+
+static void
+pasta_runtime(void)
+{
+	if (getenv("XDG_RUNTIME_DIR") != NULL)
+		return;
+	char d[64];
+	snprintf(d, sizeof(d), "/tmp/lume-runtime-%u", (unsigned)getuid());
+	mkdir(d, 0700);
+	setenv("XDG_RUNTIME_DIR", d, 1);
+}
+
+/* A sessão: o servidor de mídia (o MediaKit) e o que a pessoa quiser em
+ * ~/.config/lume/moldura-inicio. */
+static void
+sessao(struct moldura *m)
+{
+	char c[PATH_MAX];
+	const char *casa = getenv("HOME");
+	if (access("/usr/bin/lume-midia", X_OK) == 0)
+		lancar(m, "/usr/bin/lume-midia");
+	if (casa != NULL) {
+		snprintf(c, sizeof(c), "%s/.config/lume/moldura-inicio", casa);
+		if (access(c, X_OK) == 0)
+			lancar(m, c);
+	}
+}
+
+static void
+uso(void)
+{
+	fprintf(stderr,
+	    "uso: lume-moldura [--sessao] [--dispositivo /dev/dri/cardN] [--socket NOME]\n"
+	    "                  [--executar COMANDO]...\n"
+	    "     lume-moldura --sem-tela LxA [--entrada] [--socket NOME] [--executar ...]\n"
+	    "     lume-moldura --foto ARQ | --janelas | --estado | --tecla COMBO | ...\n"
+	    "(man lume-moldura)\n");
+	exit(2);
+}
+
+int
+main(int argc, char **argv)
+{
+	static struct moldura mold;
+	struct moldura *m = &mold;
+	const char *dispositivo = NULL, *socket = NULL, *executar[16];
+	int nexecutar = 0, sw = 0, sh = 0;
+	bool com_sessao = false, entrada = false;
+
+	setlocale(LC_ALL, "");
+	if (argc > 1 && strncmp(argv[1], "--", 2) == 0 &&
+	    strcmp(argv[1], "--sem-tela") != 0 && strcmp(argv[1], "--sessao") != 0 &&
+	    strcmp(argv[1], "--dispositivo") != 0 && strcmp(argv[1], "--socket") != 0 &&
+	    strcmp(argv[1], "--executar") != 0 && strcmp(argv[1], "--entrada") != 0) {
+		if (strcmp(argv[1], "--ajuda") == 0 || strcmp(argv[1], "--help") == 0)
+			uso();
+		pasta_runtime();
+		return controle_cliente(argc, argv);
+	}
+	for (int i = 1; i < argc; i++) {
+		if (strcmp(argv[i], "--sem-tela") == 0 && i + 1 < argc) {
+			if (sscanf(argv[++i], "%dx%d", &sw, &sh) != 2 || sw < 320 || sh < 240)
+				uso();
+		} else if (strcmp(argv[i], "--dispositivo") == 0 && i + 1 < argc) {
+			dispositivo = argv[++i];
+		} else if (strcmp(argv[i], "--socket") == 0 && i + 1 < argc) {
+			socket = argv[++i];
+		} else if (strcmp(argv[i], "--executar") == 0 && i + 1 < argc && nexecutar < 16) {
+			executar[nexecutar++] = argv[++i];
+		} else if (strcmp(argv[i], "--sessao") == 0) {
+			com_sessao = true;
+		} else if (strcmp(argv[i], "--entrada") == 0) {
+			entrada = true;
+		} else {
+			uso();
+		}
+	}
+	signal(SIGPIPE, SIG_IGN);
+	pasta_runtime();
+
+	m->ctl = -1;
+	m->tty = -1;
+	m->assento = -1;
+	m->d = wl_display_create();
+	if (m->d == NULL) {
+		fprintf(stderr, "lume-moldura: não criou o display do Wayland\n");
+		return 1;
+	}
+	m->laco = wl_display_get_event_loop(m->d);
+	moldura_config(m);
+
+	/* A tela. */
+	if (sw > 0) {
+		if (!motor_saida_sem_tela(&m->tela, sw, sh)) {
+			fprintf(stderr, "lume-moldura: sem tela: %s\n", motor_saida_erro());
+			return 1;
+		}
+		m->hz = 60;
+	} else {
+		if (!abrir_tela(m, dispositivo)) {
+			fprintf(stderr, "lume-moldura: não abriu a placa de vídeo (lume video testar; "
+			    "rode num console de texto, ou --sem-tela LxA para testar)\n");
+			return 1;
+		}
+		m->drm = true;
+		m->hz = m->tela.hz;
+		entrada = true;
+	}
+	m->w = m->tela.w;
+	m->h = m->tela.h;
+	m->px = m->w / 2.0;
+	m->py = m->h / 2.0;
+	m->vt_ativa = true;
+
+	if (!protocolo_iniciar(m) || !assento_iniciar(m)) {
+		fprintf(stderr, "lume-moldura: não iniciou o protocolo (o mapa do teclado?)\n");
+		return 1;
+	}
+	if (!desenho_iniciar(m)) {
+		fprintf(stderr, "lume-moldura: não iniciou o desenho\n");
+		return 1;
+	}
+	if (entrada && !entrada_iniciar(m))
+		fprintf(stderr, "lume-moldura: sem a libinput: sem teclado e mouse\n");
+
+	if (socket != NULL) {
+		if (wl_display_add_socket(m->d, socket) != 0) {
+			fprintf(stderr, "lume-moldura: socket %s: %s\n", socket, strerror(errno));
+			return 1;
+		}
+		m->nome_socket = socket;
+	} else if ((m->nome_socket = wl_display_add_socket_auto(m->d)) == NULL) {
+		fprintf(stderr, "lume-moldura: sem socket do Wayland\n");
+		return 1;
+	}
+	if (!controle_iniciar(m))
+		fprintf(stderr, "lume-moldura: sem o socket de controle\n");
+
+	/* O ambiente dos programas que abrirem daqui. */
+	setenv("WAYLAND_DISPLAY", m->nome_socket, 1);
+	setenv("XDG_SESSION_TYPE", "wayland", 1);
+	setenv("XDG_CURRENT_DESKTOP", "Lume", 1);
+	setenv("QT_QPA_PLATFORM", "wayland", 1);
+	setenv("GDK_BACKEND", "wayland", 1);
+	setenv("MOZ_ENABLE_WAYLAND", "1", 1);
+	setenv("SDL_VIDEODRIVER", "wayland", 1);
+	unsetenv("DISPLAY");
+
+	wl_event_loop_add_signal(m->laco, SIGTERM, sinal_sair, m);
+	wl_event_loop_add_signal(m->laco, SIGINT, sinal_sair, m);
+	wl_event_loop_add_signal(m->laco, SIGCHLD, sinal_filho, m);
+	m->t_quadro = wl_event_loop_add_timer(m->laco, quadro_tempo, m);
+	m->t_relogio = wl_event_loop_add_timer(m->laco, relogio, m);
+	relogio(m);
+	if (m->drm) {
+		wl_event_loop_add_fd(m->laco, m->tela.fd, WL_EVENT_READABLE, drm_pronto, m);
+#ifdef LUME_VT
+		if (vt_configurar(m)) {
+			wl_event_loop_add_signal(m->laco, SIGUSR1, sinal_vt, m);
+			wl_event_loop_add_signal(m->laco, SIGUSR2, sinal_vt, m);
+		}
+#endif
+	}
+
+	printf("lume-moldura %s: %dx%d a %.0f Hz (%s), socket %s\n", VERSAO_MOLDURA, m->w,
+	    m->h, m->hz, m->drm ? "DRM/KMS" : "sem tela", m->nome_socket);
+	fflush(stdout);
+	if (com_sessao)
+		sessao(m);
+	for (int i = 0; i < nexecutar; i++)
+		lancar(m, executar[i]);
+	desenho_mudou(m);
+
+	wl_display_run(m->d);
+
+	wl_display_destroy_clients(m->d);
+	controle_fechar(m);
+#ifdef LUME_VT
+	vt_restaurar(m);
+#endif
+	motor_saida_fechar(&m->tela);
+	wl_display_destroy(m->d);
+	return 0;
+}

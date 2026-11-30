@@ -1,0 +1,1201 @@
+/*
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * O gerente de janelas do lume-moldura: onde cada janela aparece, o foco,
+ * mover, redimensionar, maximizar e minimizar pela moldura, as pilhas de
+ * abas (como no BeOS: várias janelas num lugar só, uma aba para cada na
+ * barra), os atalhos do teclado, o painel e o menu de programas.
+ *
+ * Atalhos:
+ *   Super+Espaço, Alt+F1   o menu de programas
+ *   Super+Enter            o terminal
+ *   Alt+Tab                a próxima janela
+ *   Alt+F4                 fecha a janela
+ *   Super+Cima / Baixo     maximiza (ou volta) / minimiza
+ *   Super+T                liga e desliga a tinta do e-ink
+ *   Ctrl+Super+E           empilha a janela ativa sobre a anterior
+ *   Ctrl+Super+Shift+E     tira a janela ativa da pilha
+ *   Ctrl+Super+PgDown/PgUp a próxima aba / a anterior
+ *   Super+arrastar         move a janela por qualquer ponto
+ *   Ctrl+arrastar a barra  solta sobre a barra de outra janela: empilha
+ *   Print                  uma foto da tela em Imagens
+ *   Ctrl+Alt+F1..F12       troca de terminal
+ *   Ctrl+Alt+Backspace     sai da sessão
+ */
+#include <sys/stat.h>
+
+#include <ctype.h>
+#include <dirent.h>
+#include <locale.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "moldura.h"
+
+/* --- medidas -------------------------------------------------------------- */
+
+int
+janelas_largura(const struct janela *j)
+{
+	if (j->xs == NULL)
+		return 0;
+	return j->xs->gw > 0 ? j->xs->gw : (j->xs->s ? j->xs->s->w : 0);
+}
+
+int
+janelas_altura(const struct janela *j)
+{
+	if (j->xs == NULL)
+		return 0;
+	return j->xs->gh > 0 ? j->xs->gh : (j->xs->s ? j->xs->s->h : 0);
+}
+
+static bool
+tem_barra(const struct janela *j)
+{
+	return j->ssd && !j->cheia;
+}
+
+bool
+janelas_visivel(const struct janela *j)
+{
+	if (!j->mapeada || j->minimizada || j->xs == NULL || j->xs->s == NULL)
+		return false;
+	return j->pilha == NULL || j->pilha->j[j->pilha->atual] == j;
+}
+
+/* As abas da barra: quantas e a largura de cada. */
+int
+janelas_abas(const struct janela *j, int *largura_aba)
+{
+	int n = j->pilha ? j->pilha->n : 1;
+	int util = janelas_largura(j) - 3 * BARRA;
+	if (util < 40)
+		util = 40;
+	int w = util / n;
+	if (w > 260)
+		w = 260;
+	*largura_aba = w;
+	return n;
+}
+
+struct janela *
+janelas_de_id(struct moldura *m, int id)
+{
+	struct janela *j;
+	wl_list_for_each(j, &m->janelas, link)
+		if (j->id == id)
+			return j;
+	return NULL;
+}
+
+/* O painel: o botão de programas, uma tarefa por janela (pela ordem em que
+ * abriram) e o relógio. */
+int
+janelas_painel(struct moldura *m, struct item_painel *itens, int max)
+{
+	struct janela *j, *lista[128];
+	int n = 0;
+
+	wl_list_for_each(j, &m->janelas, link)
+		if (j->mapeada && n < 128)
+			lista[n++] = j;
+	for (int a = 1; a < n; a++)	/* pelo id: a ordem de abertura */
+		for (int b = a; b > 0 && lista[b - 1]->id > lista[b]->id; b--) {
+			struct janela *t = lista[b];
+			lista[b] = lista[b - 1];
+			lista[b - 1] = t;
+		}
+	if (n > max)
+		n = max;
+	int x0 = 150, util = m->w - x0 - 190;
+	int w = n > 0 ? util / n : 0;
+	if (w > 220)
+		w = 220;
+	for (int i = 0; i < n; i++) {
+		itens[i].j = lista[i];
+		itens[i].x = x0 + i * w;
+		itens[i].w = w - 6;
+	}
+	return n;
+}
+
+/* --- foco ----------------------------------------------------------------- */
+
+static void
+subir(struct moldura *m, struct janela *j)
+{
+	wl_list_remove(&j->link);
+	wl_list_insert(m->janelas.prev, &j->link);
+}
+
+static void
+barras_sujas(struct janela *j)
+{
+	if (j == NULL)
+		return;
+	j->barra_suja = true;
+	if (j->pilha != NULL)
+		for (int i = 0; i < j->pilha->n; i++)
+			j->pilha->j[i]->barra_suja = true;
+}
+
+void
+janelas_ativar(struct moldura *m, struct janela *j)
+{
+	struct janela *antes = m->ativa;
+
+	if (j != NULL) {
+		j->minimizada = false;
+		if (j->pilha != NULL)
+			for (int i = 0; i < j->pilha->n; i++)
+				if (j->pilha->j[i] == j)
+					j->pilha->atual = i;
+		subir(m, j);
+	}
+	if (j != antes) {
+		if (antes != NULL)
+			m->anterior = antes;
+		m->ativa = j;
+		if (antes != NULL) {
+			janela_configurar(antes);
+			barras_sujas(antes);
+		}
+		if (j != NULL) {
+			janela_configurar(j);
+			barras_sujas(j);
+		}
+	}
+	m->painel_sujo = true;
+	assento_teclado_foco(m, NULL);
+	desenho_mudou(m);
+}
+
+/* A janela de cima que aparece, menos "fora". */
+static struct janela *
+de_cima(struct moldura *m, struct janela *fora)
+{
+	struct janela *j;
+	wl_list_for_each_reverse(j, &m->janelas, link)
+		if (j != fora && janelas_visivel(j))
+			return j;
+	return NULL;
+}
+
+/* --- abrir e fechar ------------------------------------------------------- */
+
+void
+janelas_tinta_de(struct moldura *m, struct janela *j)
+{
+	j->tinta = 1.0f;
+	for (int i = 0; i < m->nexcecoes; i++) {
+		size_t n = strlen(m->excecoes[i]);
+		for (const char *p = j->app; n > 0 && *p; p++)
+			if (strncasecmp(p, m->excecoes[i], n) == 0) {
+				j->tinta = 0.0f;
+				break;
+			}
+	}
+	desenho_mudou(m);
+}
+
+void
+janelas_mapeou(struct moldura *m, struct janela *j)
+{
+	if (!j->colocada) {
+		int w = janelas_largura(j), h = janelas_altura(j);
+		int topo = PAINEL + (tem_barra(j) ? BARRA : 0);
+		if (j->pai != NULL && j->pai->mapeada) {
+			j->x = j->pai->x + (janelas_largura(j->pai) - w) / 2;
+			j->y = j->pai->y + (janelas_altura(j->pai) - h) / 2;
+		} else {
+			/* No meio, em cascata. */
+			static int cascata;
+			j->x = (m->w - w) / 2 + (cascata % 6) * 28 - 70;
+			j->y = topo + (m->h - topo - h) / 2 + (cascata % 6) * 28 - 70;
+			cascata++;
+		}
+		if (j->x + w > m->w)
+			j->x = m->w - w;
+		if (j->x < 0)
+			j->x = 0;
+		if (j->y + h > m->h)
+			j->y = m->h - h;
+		if (j->y < topo)
+			j->y = topo;
+		j->colocada = true;
+	}
+	janelas_tinta_de(m, j);
+	janelas_ativar(m, j);
+}
+
+static void
+tirar_da_pilha(struct janela *j)
+{
+	struct pilha *p = j->pilha;
+	int i;
+
+	if (p == NULL)
+		return;
+	for (i = 0; i < p->n && p->j[i] != j; i++)
+		;
+	if (i < p->n) {
+		memmove(&p->j[i], &p->j[i + 1], sizeof(p->j[0]) * (size_t)(p->n - i - 1));
+		p->n--;
+		if (p->atual >= p->n)
+			p->atual = p->n - 1;
+		else if (p->atual > i)
+			p->atual--;
+	}
+	j->pilha = NULL;
+	if (p->n == 1) {
+		p->j[0]->pilha = NULL;
+		barras_sujas(p->j[0]);
+		free(p);
+	} else if (p->n == 0) {
+		free(p);
+	} else {
+		for (int k = 0; k < p->n; k++)
+			p->j[k]->barra_suja = true;
+	}
+}
+
+void
+janelas_saiu(struct moldura *m, struct janela *j)
+{
+	struct janela *outra = NULL;
+
+	/* Saindo de uma pilha, a aba vizinha aparece no lugar. */
+	if (j->pilha != NULL) {
+		struct pilha *p = j->pilha;
+		if (p->j[p->atual] == j)
+			for (int i = 0; i < p->n; i++)
+				if (p->j[i] != j) {
+					outra = p->j[i];
+					break;
+				}
+		tirar_da_pilha(j);
+	}
+	if (m->alvo == j) {
+		m->alvo = NULL;
+		m->inter = I_NADA;
+	}
+	if (m->anterior == j)
+		m->anterior = NULL;
+	if (m->ativa == j) {
+		m->ativa = NULL;
+		janelas_ativar(m, outra ? outra : de_cima(m, j));
+	} else if (outra != NULL) {
+		janelas_ativar(m, outra);
+	}
+	m->painel_sujo = true;
+	desenho_mudou(m);
+}
+
+/* --- a geometria ---------------------------------------------------------- */
+
+static void
+mesma_geometria(struct janela *j)
+{
+	/* As outras da pilha acompanham a que aparece. */
+	if (j->pilha == NULL)
+		return;
+	for (int i = 0; i < j->pilha->n; i++) {
+		struct janela *o = j->pilha->j[i];
+		if (o == j)
+			continue;
+		o->x = j->x;
+		o->y = j->y;
+	}
+}
+
+static void
+pedir_tamanho(struct janela *j, int w, int h)
+{
+	if (j->min_w > 0 && w < j->min_w) w = j->min_w;
+	if (j->min_h > 0 && h < j->min_h) h = j->min_h;
+	if (j->max_w > 0 && w > j->max_w) w = j->max_w;
+	if (j->max_h > 0 && h > j->max_h) h = j->max_h;
+	if (w < 1) w = 1;
+	if (h < 1) h = 1;
+	j->w = w;
+	j->h = h;
+	janela_configurar(j);
+	j->barra_suja = true;
+}
+
+static void
+pilha_tamanho(struct janela *j, int w, int h)
+{
+	pedir_tamanho(j, w, h);
+	if (j->pilha != NULL)
+		for (int i = 0; i < j->pilha->n; i++)
+			if (j->pilha->j[i] != j) {
+				j->pilha->j[i]->max = j->max;
+				pedir_tamanho(j->pilha->j[i], w, h);
+			}
+}
+
+void
+janelas_maximizar(struct moldura *m, struct janela *j, bool sim)
+{
+	if (sim == j->max || j->cheia)
+		return;
+	if (sim) {
+		j->antes_x = j->x;
+		j->antes_y = j->y;
+		j->antes_w = janelas_largura(j);
+		j->antes_h = janelas_altura(j);
+		j->max = true;
+		j->x = 0;
+		j->y = PAINEL + (tem_barra(j) ? BARRA : 0);
+		mesma_geometria(j);
+		pilha_tamanho(j, m->w, m->h - j->y);
+	} else {
+		j->max = false;
+		j->x = j->antes_x;
+		j->y = j->antes_y;
+		mesma_geometria(j);
+		pilha_tamanho(j, j->antes_w, j->antes_h);
+	}
+	desenho_mudou(m);
+}
+
+void
+janelas_tela_cheia(struct moldura *m, struct janela *j, bool sim)
+{
+	if (sim == j->cheia)
+		return;
+	if (sim) {
+		if (!j->max) {
+			j->antes_x = j->x;
+			j->antes_y = j->y;
+			j->antes_w = janelas_largura(j);
+			j->antes_h = janelas_altura(j);
+		}
+		j->cheia = true;
+		j->x = 0;
+		j->y = 0;
+		pedir_tamanho(j, m->w, m->h);
+		janelas_ativar(m, j);
+	} else {
+		j->cheia = false;
+		if (j->max) {
+			j->max = false;
+			janelas_maximizar(m, j, true);
+		} else {
+			j->x = j->antes_x;
+			j->y = j->antes_y;
+			pedir_tamanho(j, j->antes_w, j->antes_h);
+		}
+	}
+	m->painel_sujo = true;
+	desenho_mudou(m);
+}
+
+void
+janelas_minimizar(struct moldura *m, struct janela *j)
+{
+	j->minimizada = true;
+	if (m->ativa == j) {
+		m->ativa = NULL;
+		janelas_ativar(m, de_cima(m, j));
+	}
+	m->painel_sujo = true;
+	desenho_mudou(m);
+}
+
+/* --- as pilhas de abas ---------------------------------------------------- */
+
+void
+janelas_empilhar(struct moldura *m, struct janela *j, struct janela *sobre)
+{
+	if (j == NULL || sobre == NULL || j == sobre || j->cheia || sobre->cheia)
+		return;
+	if (sobre->pilha != NULL && sobre->pilha == j->pilha)
+		return;
+	if (sobre->pilha != NULL && sobre->pilha->n >= MAX_PILHA)
+		return;
+	tirar_da_pilha(j);
+	if (sobre->pilha == NULL) {
+		struct pilha *p = calloc(1, sizeof(*p));
+		if (p == NULL)
+			return;
+		p->j[p->n++] = sobre;
+		sobre->pilha = p;
+	}
+	struct pilha *p = sobre->pilha;
+	p->j[p->n++] = j;
+	j->pilha = p;
+	if (!j->max) {
+		j->antes_x = j->x;
+		j->antes_y = j->y;
+		j->antes_w = janelas_largura(j);
+		j->antes_h = janelas_altura(j);
+	}
+	j->x = sobre->x;
+	j->y = sobre->y;
+	j->max = sobre->max;
+	j->minimizada = false;
+	pedir_tamanho(j, janelas_largura(sobre), janelas_altura(sobre));
+	for (int i = 0; i < p->n; i++)
+		p->j[i]->barra_suja = true;
+	janelas_ativar(m, j);
+}
+
+void
+janelas_desempilhar(struct moldura *m, struct janela *j)
+{
+	if (j == NULL || j->pilha == NULL)
+		return;
+	struct pilha *p = j->pilha;
+	struct janela *fica = NULL;
+	for (int i = 0; i < p->n; i++)
+		if (p->j[i] != j)
+			fica = p->j[i];
+	tirar_da_pilha(j);
+	/* Volta ao tamanho de antes de entrar na pilha (ou dois terços da
+	 * tela), um pouco ao lado. */
+	int w = j->antes_w, h = j->antes_h;
+	if (w <= 0 || h <= 0 || w >= m->w || h >= m->h - PAINEL - BARRA) {
+		w = m->w * 2 / 3;
+		h = (m->h - PAINEL - BARRA) * 2 / 3;
+	}
+	j->max = false;
+	j->x += 40;
+	j->y += 40;
+	if (j->x + w > m->w)
+		j->x = m->w - w;
+	if (j->y + h > m->h)
+		j->y = m->h - h;
+	pedir_tamanho(j, w, h);
+	if (fica != NULL)
+		fica->barra_suja = true;
+	j->barra_suja = true;
+	janelas_ativar(m, j);
+}
+
+void
+janelas_aba(struct moldura *m, struct janela *j, int passo)
+{
+	if (j == NULL || j->pilha == NULL)
+		return;
+	struct pilha *p = j->pilha;
+	int i = ((p->atual + passo) % p->n + p->n) % p->n;
+	janelas_ativar(m, p->j[i]);
+}
+
+/* --- o que está debaixo do ponteiro --------------------------------------- */
+
+/* A árvore de uma superfície (ela e as subsuperfícies, de cima para
+ * baixo). */
+static struct sup *
+arvore_em(struct sup *s, double sx, double sy, double x, double y, double *ox, double *oy)
+{
+	struct sub *f;
+	wl_list_for_each_reverse(f, &s->subs, link) {
+		if (f->s == NULL)
+			continue;
+		struct sup *r = arvore_em(f->s, sx + f->x, sy + f->y, x, y, ox, oy);
+		if (r != NULL)
+			return r;
+	}
+	if (s->tem_buffer && x >= sx && y >= sy && x < sx + s->w && y < sy + s->h) {
+		*ox = sx;
+		*oy = sy;
+		return s;
+	}
+	return NULL;
+}
+
+/* O retângulo da moldura (a barra e as bordas) de uma janela. */
+static bool
+na_moldura(const struct janela *j, double x, double y)
+{
+	int w = janelas_largura(j), h = janelas_altura(j);
+	int b = j->cheia || j->max ? 0 : BORDA;
+	int topo = tem_barra(j) ? BARRA : 0;
+	if (!j->ssd && b == 0)
+		return false;
+	return x >= j->x - b && x < j->x + w + b && y >= j->y - topo - b &&
+	    y < j->y + h + b &&
+	    !(x >= j->x && x < j->x + w && y >= j->y && y < j->y + h);
+}
+
+static bool
+painel_visivel(struct moldura *m)
+{
+	struct janela *c = de_cima(m, NULL);
+	return c == NULL || !c->cheia;
+}
+
+struct sup *
+janelas_sup_em(struct moldura *m, double x, double y, double *ox, double *oy)
+{
+	struct popup *p;
+	struct janela *j;
+
+	if (m->menu_aberto && x >= MENU_X && x < MENU_X + MENU_W && y >= PAINEL &&
+	    y < PAINEL + janelas_menu_altura(m))
+		return NULL;
+	wl_list_for_each_reverse(p, &m->popups, link) {
+		if (!p->mapeado || p->xs == NULL || p->xs->s == NULL)
+			continue;
+		int gx, gy;
+		xsup_origem(p->xs, &gx, &gy);
+		struct sup *s = arvore_em(p->xs->s, gx - p->xs->gx, gy - p->xs->gy, x, y, ox, oy);
+		if (s != NULL)
+			return s;
+	}
+	if (y < PAINEL && painel_visivel(m))
+		return NULL;
+	wl_list_for_each_reverse(j, &m->janelas, link) {
+		if (!janelas_visivel(j))
+			continue;
+		if (na_moldura(j, x, y))
+			return NULL;
+		struct sup *s = arvore_em(j->xs->s, j->x - j->xs->gx, j->y - j->xs->gy, x, y, ox, oy);
+		if (s != NULL)
+			return s;
+	}
+	return NULL;
+}
+
+static struct janela *
+janela_em(struct moldura *m, double x, double y, bool *moldura)
+{
+	struct janela *j;
+	wl_list_for_each_reverse(j, &m->janelas, link) {
+		if (!janelas_visivel(j))
+			continue;
+		int w = janelas_largura(j), h = janelas_altura(j);
+		if (na_moldura(j, x, y)) {
+			*moldura = true;
+			return j;
+		}
+		if (x >= j->x && x < j->x + w && y >= j->y && y < j->y + h) {
+			*moldura = false;
+			return j;
+		}
+	}
+	return NULL;
+}
+
+static bool
+mod_ativo(struct moldura *m, const char *nome)
+{
+	return xkb_state_mod_name_is_active(m->est, nome, XKB_STATE_MODS_EFFECTIVE) > 0;
+}
+
+/* --- mover e redimensionar ------------------------------------------------ */
+
+void
+janelas_mover_inicio(struct moldura *m, struct janela *j)
+{
+	if (j == NULL || j->cheia)
+		return;
+	m->inter = I_MOVER;
+	m->alvo = j;
+	m->ix = m->px;
+	m->iy = m->py;
+	m->jx = j->x;
+	m->jy = j->y;
+	m->jw = janelas_largura(j);
+	m->jh = janelas_altura(j);
+}
+
+void
+janelas_redim_inicio(struct moldura *m, struct janela *j, uint32_t bordas)
+{
+	if (j == NULL || j->cheia || j->max || bordas == 0)
+		return;
+	janelas_mover_inicio(m, j);
+	m->inter = I_REDIM;
+	m->bordas = bordas;
+	j->redimensionando = true;
+	janela_configurar(j);
+}
+
+void
+janelas_arrastar(struct moldura *m)
+{
+	struct janela *j = m->alvo;
+	if (j == NULL)
+		return;
+	int dx = (int)(m->px - m->ix), dy = (int)(m->py - m->iy);
+	int topo = PAINEL + (tem_barra(j) ? BARRA : 0);
+
+	if (m->inter == I_MOVER) {
+		if (j->max) {
+			/* Arrastar uma janela maximizada a solta, no tamanho de
+			 * antes, com o ponteiro na mesma proporção da barra. */
+			if (abs(dx) + abs(dy) < 12)
+				return;
+			double prop = (m->px - j->x) / (double)(janelas_largura(j) > 0 ? janelas_largura(j) : 1);
+			j->max = false;
+			m->jw = j->antes_w;
+			m->jh = j->antes_h;
+			m->jx = (int)(m->px - prop * j->antes_w);
+			m->jy = j->y;
+			m->ix = m->px;
+			m->iy = m->py;
+			pilha_tamanho(j, j->antes_w, j->antes_h);
+			dx = dy = 0;
+		}
+		j->x = m->jx + dx;
+		j->y = m->jy + dy;
+		if (j->y < topo)
+			j->y = topo;
+		if (j->y > m->h - 20)
+			j->y = m->h - 20;
+		mesma_geometria(j);
+	} else if (m->inter == I_REDIM) {
+		int w = m->jw, h = m->jh;
+		if (m->bordas & XDG_TOPLEVEL_RESIZE_EDGE_RIGHT)
+			w += dx;
+		if (m->bordas & XDG_TOPLEVEL_RESIZE_EDGE_LEFT)
+			w -= dx;
+		if (m->bordas & XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM)
+			h += dy;
+		if (m->bordas & XDG_TOPLEVEL_RESIZE_EDGE_TOP)
+			h -= dy;
+		int minw = j->min_w > 0 ? j->min_w : 120, minh = j->min_h > 0 ? j->min_h : 60;
+		if (w < minw) w = minw;
+		if (h < minh) h = minh;
+		if (m->bordas & XDG_TOPLEVEL_RESIZE_EDGE_LEFT)
+			j->x = m->jx + m->jw - w;
+		if (m->bordas & XDG_TOPLEVEL_RESIZE_EDGE_TOP)
+			j->y = m->jy + m->jh - h;
+		if (j->y < topo) {
+			h -= topo - j->y;
+			j->y = topo;
+		}
+		mesma_geometria(j);
+		if (w != j->w || h != j->h)
+			pilha_tamanho(j, w, h);
+	}
+	desenho_mudou(m);
+}
+
+static void
+soltar(struct moldura *m)
+{
+	struct janela *j = m->alvo;
+	if (m->inter == I_REDIM && j != NULL) {
+		j->redimensionando = false;
+		janela_configurar(j);
+	}
+	/* Ctrl ao soltar a barra sobre a barra de outra janela: empilha. */
+	if (m->inter == I_MOVER && j != NULL && mod_ativo(m, XKB_MOD_NAME_CTRL)) {
+		struct janela *o;
+		wl_list_for_each_reverse(o, &m->janelas, link) {
+			if (o == j || !janelas_visivel(o) || !tem_barra(o))
+				continue;
+			if (m->px >= o->x && m->px < o->x + janelas_largura(o) &&
+			    m->py >= o->y - BARRA && m->py < o->y) {
+				j->x = m->jx;
+				j->y = m->jy;
+				janelas_empilhar(m, j, o);
+				break;
+			}
+		}
+	}
+	m->inter = I_NADA;
+	m->alvo = NULL;
+	desenho_mudou(m);
+}
+
+/* --- cliques -------------------------------------------------------------- */
+
+static uint32_t
+bordas_em(const struct janela *j, double x, double y)
+{
+	uint32_t b = 0;
+	int w = janelas_largura(j), h = janelas_altura(j);
+	int topo = tem_barra(j) ? BARRA : 0;
+	if (x < j->x)
+		b |= XDG_TOPLEVEL_RESIZE_EDGE_LEFT;
+	else if (x >= j->x + w)
+		b |= XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
+	if (y < j->y - topo)
+		b |= XDG_TOPLEVEL_RESIZE_EDGE_TOP;
+	else if (y >= j->y + h)
+		b |= XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM;
+	return b;
+}
+
+static void
+fechar(struct janela *j)
+{
+	if (j != NULL && j->res != NULL)
+		xdg_toplevel_send_close(j->res);
+}
+
+static void
+menu_lancar(struct moldura *m, int i)
+{
+	if (i < 0 || i > m->nvistos)
+		return;
+	if (i == m->nvistos) {	/* a última linha: sair */
+		moldura_sair(m);
+		return;
+	}
+	lancar(m, m->progs[m->vistos[i]].exec);
+	janelas_menu(m, false);
+}
+
+static bool
+clique_menu(struct moldura *m, bool apertou)
+{
+	if (!m->menu_aberto)
+		return false;
+	int alt = janelas_menu_altura(m);
+	if (m->px >= MENU_X && m->px < MENU_X + MENU_W && m->py >= PAINEL && m->py < PAINEL + alt) {
+		if (apertou) {
+			int i = (int)(m->py - PAINEL - MENU_ITEM - 8) / MENU_ITEM;
+			if (m->py - PAINEL >= MENU_ITEM + 8)
+				menu_lancar(m, i);
+		}
+		return true;
+	}
+	if (apertou && !(m->py < PAINEL && m->px < 140)) {
+		janelas_menu(m, false);
+		return true;
+	}
+	return false;
+}
+
+static bool
+clique_painel(struct moldura *m, bool apertou)
+{
+	if (m->py >= PAINEL || !painel_visivel(m))
+		return false;
+	if (!apertou)
+		return true;
+	if (m->px < 140) {
+		janelas_menu(m, !m->menu_aberto);
+		return true;
+	}
+	struct item_painel itens[64];
+	int n = janelas_painel(m, itens, 64);
+	for (int i = 0; i < n; i++)
+		if (m->px >= itens[i].x && m->px < itens[i].x + itens[i].w) {
+			struct janela *j = itens[i].j;
+			if (j == m->ativa && !j->minimizada)
+				janelas_minimizar(m, j);
+			else
+				janelas_ativar(m, j);
+			break;
+		}
+	return true;
+}
+
+static uint32_t ultimo_clique;
+static struct janela *ultimo_alvo;
+
+bool
+janelas_clique(struct moldura *m, uint32_t botao, bool apertou)
+{
+	bool moldura = false;
+
+	if (!apertou && (m->inter == I_MOVER || m->inter == I_REDIM)) {
+		if (m->botoes == 0)
+			soltar(m);
+		return true;
+	}
+	if (clique_menu(m, apertou))
+		return true;
+	if (clique_painel(m, apertou))
+		return true;
+	struct janela *j = janela_em(m, m->px, m->py, &moldura);
+	if (j == NULL) {
+		if (apertou)
+			janelas_ativar(m, NULL);
+		return apertou;
+	}
+	if (!apertou)
+		return moldura;
+	if (j != m->ativa)
+		janelas_ativar(m, j);
+	/* Super+arrastar: move por qualquer ponto. */
+	if (!moldura) {
+		if (botao == BTN_ESQ && mod_ativo(m, XKB_MOD_NAME_LOGO)) {
+			janelas_mover_inicio(m, j);
+			return true;
+		}
+		return false;
+	}
+	uint32_t bordas = bordas_em(j, m->px, m->py);
+	bool barra = tem_barra(j) && m->py >= j->y - BARRA && m->py < j->y &&
+	    m->px >= j->x && m->px < j->x + janelas_largura(j);
+	if (!barra) {
+		if (botao == BTN_ESQ)
+			janelas_redim_inicio(m, j, bordas);
+		return true;
+	}
+	int bx = (int)(m->px - j->x), w = janelas_largura(j);
+	if (botao == BTN_ESQ && bx >= w - BARRA) {
+		fechar(j);
+		return true;
+	}
+	if (botao == BTN_ESQ && bx >= w - 2 * BARRA) {
+		janelas_maximizar(m, j, !j->max);
+		return true;
+	}
+	if (botao == BTN_ESQ && bx >= w - 3 * BARRA) {
+		janelas_minimizar(m, j);
+		return true;
+	}
+	/* As abas. */
+	int la, n = janelas_abas(j, &la);
+	int aba = bx / (la > 0 ? la : 1);
+	if (j->pilha != NULL && aba < n) {
+		struct janela *alvo = j->pilha->j[aba];
+		if (botao == BTN_MEIO) {
+			janelas_desempilhar(m, alvo);
+			return true;
+		}
+		if (alvo != j) {
+			janelas_ativar(m, alvo);
+			j = alvo;
+		}
+	}
+	if (botao == BTN_ESQ) {
+		uint32_t agora = moldura_agora_ms();
+		if (ultimo_alvo == j && agora - ultimo_clique < 400) {
+			janelas_maximizar(m, j, !j->max);
+			ultimo_alvo = NULL;
+			return true;
+		}
+		ultimo_clique = agora;
+		ultimo_alvo = j;
+		janelas_mover_inicio(m, j);
+	} else if (botao == BTN_MEIO) {
+		/* O botão do meio na barra manda a janela para trás. */
+		wl_list_remove(&j->link);
+		wl_list_insert(&m->janelas, &j->link);
+		janelas_ativar(m, de_cima(m, NULL));
+	}
+	return true;
+}
+
+/* --- o teclado ------------------------------------------------------------ */
+
+static void
+proxima(struct moldura *m)
+{
+	/* A de baixo vem para cima: repetindo, passa por todas (também as
+	 * minimizadas). */
+	struct janela *j;
+	wl_list_for_each(j, &m->janelas, link)
+		if (j->mapeada && j != m->ativa &&
+		    (j->pilha == NULL || j->pilha->j[j->pilha->atual] == j)) {
+			janelas_ativar(m, j);
+			return;
+		}
+}
+
+bool
+janelas_atalho(struct moldura *m, xkb_keysym_t sym, uint32_t tecla)
+{
+	bool ctrl = mod_ativo(m, XKB_MOD_NAME_CTRL), alt = mod_ativo(m, XKB_MOD_NAME_ALT);
+	bool super = mod_ativo(m, XKB_MOD_NAME_LOGO), shift = mod_ativo(m, XKB_MOD_NAME_SHIFT);
+	(void)tecla;
+
+	if (ctrl && alt && sym >= XKB_KEY_XF86Switch_VT_1 && sym <= XKB_KEY_XF86Switch_VT_12) {
+		moldura_vt(m, (int)(sym - XKB_KEY_XF86Switch_VT_1) + 1);
+		return true;
+	}
+	if (ctrl && alt && sym >= XKB_KEY_F1 && sym <= XKB_KEY_F12) {
+		moldura_vt(m, (int)(sym - XKB_KEY_F1) + 1);
+		return true;
+	}
+	if (ctrl && alt && sym == XKB_KEY_BackSpace) {
+		moldura_sair(m);
+		return true;
+	}
+	if (sym == XKB_KEY_Print) {
+		janelas_foto(m);
+		return true;
+	}
+	if ((super && sym == XKB_KEY_space) || (alt && sym == XKB_KEY_F1)) {
+		janelas_menu(m, !m->menu_aberto);
+		return true;
+	}
+	if (alt && !ctrl && sym == XKB_KEY_Tab) {
+		proxima(m);
+		return true;
+	}
+	if (alt && sym == XKB_KEY_F4) {
+		fechar(m->ativa);
+		return true;
+	}
+	if (!super)
+		return false;
+	if (ctrl && (sym == XKB_KEY_e || sym == XKB_KEY_E)) {
+		if (shift)
+			janelas_desempilhar(m, m->ativa);
+		else
+			janelas_empilhar(m, m->ativa, m->anterior);
+		return true;
+	}
+	if (ctrl && sym == XKB_KEY_Next) {
+		janelas_aba(m, m->ativa, 1);
+		return true;
+	}
+	if (ctrl && sym == XKB_KEY_Prior) {
+		janelas_aba(m, m->ativa, -1);
+		return true;
+	}
+	switch (sym) {
+	case XKB_KEY_Return:
+		lancar(m, m->terminal);
+		return true;
+	case XKB_KEY_Up:
+		if (m->ativa)
+			janelas_maximizar(m, m->ativa, !m->ativa->max);
+		return true;
+	case XKB_KEY_Down:
+		if (m->ativa)
+			janelas_minimizar(m, m->ativa);
+		return true;
+	case XKB_KEY_t:
+	case XKB_KEY_T:
+		m->tinta_ligada = !m->tinta_ligada;
+		desenho_mudou(m);
+		return true;
+	default:
+		return false;
+	}
+}
+
+/* --- o menu de programas -------------------------------------------------- */
+
+int
+janelas_menu_altura(const struct moldura *m)
+{
+	/* A busca, os programas e "Sair da sessão". */
+	return MENU_ITEM + 8 + (m->nvistos + 1) * MENU_ITEM + 8;
+}
+
+static bool
+contem(const char *texto, const char *busca)
+{
+	size_t n = strlen(busca);
+	if (n == 0)
+		return true;
+	for (const char *p = texto; *p; p++)
+		if (strncasecmp(p, busca, n) == 0)
+			return true;
+	return false;
+}
+
+void
+janelas_menu_filtrar(struct moldura *m)
+{
+	m->nvistos = 0;
+	for (int i = 0; i < m->nprogs && m->nvistos < MENU_ITENS; i++)
+		if (contem(m->progs[i].nome, m->filtro))
+			m->vistos[m->nvistos++] = i;
+	if (m->sel >= m->nvistos)
+		m->sel = m->nvistos > 0 ? m->nvistos - 1 : 0;
+	m->menu_sujo = true;
+	desenho_mudou(m);
+}
+
+void
+janelas_menu(struct moldura *m, bool abrir)
+{
+	if (abrir && m->nprogs == 0)
+		janelas_programas(m);
+	m->menu_aberto = abrir;
+	m->filtro[0] = '\0';
+	m->sel = 0;
+	janelas_menu_filtrar(m);
+	desenho_mudou(m);
+}
+
+bool
+janelas_menu_tecla(struct moldura *m, xkb_keysym_t sym, const char *utf8)
+{
+	size_t n = strlen(m->filtro);
+	switch (sym) {
+	case XKB_KEY_Escape:
+		janelas_menu(m, false);
+		return true;
+	case XKB_KEY_Return:
+	case XKB_KEY_KP_Enter:
+		if (m->nvistos > 0)
+			menu_lancar(m, m->sel);
+		return true;
+	case XKB_KEY_Up:
+		if (m->sel > 0)
+			m->sel--;
+		break;
+	case XKB_KEY_Down:
+		if (m->sel < m->nvistos - 1)
+			m->sel++;
+		break;
+	case XKB_KEY_BackSpace:
+		/* Apaga o último caractere (UTF-8 inteiro). */
+		while (n > 0) {
+			n--;
+			if (((unsigned char)m->filtro[n] & 0xc0) != 0x80)
+				break;
+		}
+		m->filtro[n] = '\0';
+		m->sel = 0;
+		break;
+	default:
+		if (utf8[0] != '\0' && (unsigned char)utf8[0] >= 0x20 && utf8[0] != 0x7f &&
+		    n + strlen(utf8) < sizeof(m->filtro)) {
+			strcat(m->filtro, utf8);
+			m->sel = 0;
+		}
+		break;
+	}
+	janelas_menu_filtrar(m);
+	return true;
+}
+
+/* Os programas: os .desktop de applications nas pastas de dados (o nome
+ * em português, se houver). */
+static void
+tirar_codigos(char *exec)
+{
+	char *e = exec;
+	for (char *p = exec; *p; p++) {
+		if (*p == '%' && p[1] != '\0') {
+			if (p[1] == '%')
+				*e++ = '%';
+			p++;
+			continue;
+		}
+		*e++ = *p;
+	}
+	*e = '\0';
+	while (e > exec && e[-1] == ' ')
+		*--e = '\0';
+}
+
+static void
+ler_desktop(struct moldura *m, const char *caminho, int *cap)
+{
+	FILE *f = fopen(caminho, "r");
+	char linha[1024], nome[128] = "", nome_pt[128] = "", exec[512] = "";
+	bool entrada = false, esconder = false, aplicativo = false, terminal = false;
+
+	if (f == NULL)
+		return;
+	while (fgets(linha, sizeof(linha), f) != NULL) {
+		linha[strcspn(linha, "\r\n")] = '\0';
+		if (linha[0] == '[') {
+			entrada = strcmp(linha, "[Desktop Entry]") == 0;
+			continue;
+		}
+		if (!entrada)
+			continue;
+		char *v = strchr(linha, '=');
+		if (v == NULL)
+			continue;
+		*v++ = '\0';
+		if (strcmp(linha, "Name") == 0)
+			snprintf(nome, sizeof(nome), "%s", v);
+		else if (strcmp(linha, "Name[pt_BR]") == 0 || (strcmp(linha, "Name[pt]") == 0 && !nome_pt[0]))
+			snprintf(nome_pt, sizeof(nome_pt), "%s", v);
+		else if (strcmp(linha, "Exec") == 0)
+			snprintf(exec, sizeof(exec), "%s", v);
+		else if ((strcmp(linha, "NoDisplay") == 0 || strcmp(linha, "Hidden") == 0) &&
+		    strcmp(v, "true") == 0)
+			esconder = true;
+		else if (strcmp(linha, "Type") == 0)
+			aplicativo = strcmp(v, "Application") == 0;
+		else if (strcmp(linha, "Terminal") == 0)
+			terminal = strcmp(v, "true") == 0;
+	}
+	fclose(f);
+	if (esconder || !aplicativo || terminal || !exec[0] || !(nome[0] || nome_pt[0]))
+		return;
+	const char *n = nome_pt[0] ? nome_pt : nome;
+	for (int i = 0; i < m->nprogs; i++)
+		if (strcmp(m->progs[i].nome, n) == 0)
+			return;
+	if (m->nprogs == *cap) {
+		*cap = *cap ? *cap * 2 : 64;
+		struct programa *p = realloc(m->progs, sizeof(*p) * (size_t)*cap);
+		if (p == NULL)
+			return;
+		m->progs = p;
+	}
+	snprintf(m->progs[m->nprogs].nome, sizeof(m->progs[0].nome), "%s", n);
+	snprintf(m->progs[m->nprogs].exec, sizeof(m->progs[0].exec), "%s", exec);
+	tirar_codigos(m->progs[m->nprogs].exec);
+	m->nprogs++;
+}
+
+static int
+por_nome(const void *a, const void *b)
+{
+	return strcoll(((const struct programa *)a)->nome, ((const struct programa *)b)->nome);
+}
+
+void
+janelas_programas(struct moldura *m)
+{
+	char pastas[8][PATH_MAX];
+	int npastas = 0, cap = 0;
+	const char *casa = getenv("HOME");
+	const char *dados = getenv("XDG_DATA_DIRS");
+
+	m->nprogs = 0;
+	if (casa != NULL)
+		snprintf(pastas[npastas++], PATH_MAX, "%s/.local/share/applications", casa);
+	if (dados == NULL || !*dados)
+		dados = "/usr/local/share:/usr/share";
+	char copia[1024];
+	snprintf(copia, sizeof(copia), "%s", dados);
+	for (char *ctx, *p = strtok_r(copia, ":", &ctx); p && npastas < 8; p = strtok_r(NULL, ":", &ctx))
+		snprintf(pastas[npastas++], PATH_MAX, "%s/applications", p);
+	for (int i = 0; i < npastas; i++) {
+		DIR *d = opendir(pastas[i]);
+		struct dirent *e;
+		if (d == NULL)
+			continue;
+		while ((e = readdir(d)) != NULL) {
+			size_t n = strlen(e->d_name);
+			if (n < 9 || strcmp(e->d_name + n - 8, ".desktop") != 0)
+				continue;
+			char c[PATH_MAX * 2];
+			snprintf(c, sizeof(c), "%s/%s", pastas[i], e->d_name);
+			ler_desktop(m, c, &cap);
+		}
+		closedir(d);
+	}
+	qsort(m->progs, (size_t)m->nprogs, sizeof(m->progs[0]), por_nome);
+}
+
+/* Print: a foto da tela em ~/Imagens (ou ~/Pictures). */
+void
+janelas_foto(struct moldura *m)
+{
+	const char *casa = getenv("HOME");
+	char pasta[PATH_MAX], nome[32];
+	struct stat st;
+	time_t t = time(NULL);
+
+	if (casa == NULL)
+		return;
+	snprintf(pasta, sizeof(pasta), "%s/Imagens", casa);
+	if (stat(pasta, &st) != 0) {
+		snprintf(pasta, sizeof(pasta), "%s/Pictures", casa);
+		if (stat(pasta, &st) != 0)
+			snprintf(pasta, sizeof(pasta), "%s", casa);
+	}
+	strftime(nome, sizeof(nome), "%Y-%m-%d_%H-%M-%S", localtime(&t));
+	snprintf(m->foto, sizeof(m->foto), "%s/Captura_%s.png", pasta, nome);
+	desenho_mudou(m);
+}

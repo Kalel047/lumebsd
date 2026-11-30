@@ -1,7 +1,7 @@
 .\"
 .\" SPDX-License-Identifier: BSD-2-Clause
 .\"
-.Dd November 2, 2026
+.Dd November 29, 2026
 .Dt VIGIA 8
 .Os
 .Sh NAME
@@ -27,6 +27,12 @@
 .Op Fl f
 .Nm
 .Cm recarregar
+.Nm
+.Cm registro
+.Nm
+.Cm pedir
+.Ar serviço
+.Op Ar segundos
 .Nm vigiad
 .Op Fl f
 .Sh DESCRIPTION
@@ -125,7 +131,47 @@ Relê
 .Pa /etc/vigia/servicos :
 serviços novos sobem, os apagados param.
 Mudanças num serviço valem a partir do próximo início.
+.It Cm registro
+Os serviços que atendem pedidos por nome (os que têm
+.Cm registro
+no arquivo), com quem pode pedir cada um.
+.It Cm pedir
+Pede um serviço pelo nome, como um programa faria (o registro de
+serviços, abaixo).
+Daí em diante, a entrada vai para o serviço e a resposta dele para a
+saída.
 .El
+.Ss Registro de serviços
+Um serviço com
+.Cm registro
+.Pq Xr vigia.conf 5
+atende pedidos por nome.
+Um programa conecta ao
+.Pa /var/run/vigia.sock
+e manda
+.Dq Li pedir NOME SEGUNDOS ;
+o
+.Nm vigiad
+confere a lista de acesso do serviço contra o usuário e os grupos do
+processo que pediu, sobe o serviço se ele é
+.Cm sob_pedido ,
+espera até
+.Ar SEGUNDOS
+(padrão 10, no máximo 60) que ele atenda no socket do registro, conecta e
+entrega o socket ligado ao programa, junto com a linha
+.Dq Li ok
+.Pq SCM_RIGHTS .
+Ao serviço, a primeira linha diz quem pediu:
+.Dq Li cliente UID GID PID .
+Como só o
+.Nm vigiad
+.Pq root
+conecta ao socket do registro, o serviço pode confiar nela.
+Assim acaba a corrida da ordem do boot: quem pede espera o serviço subir.
+O primeiro serviço do registro é o
+.Xr lume-assento 8 ,
+que entrega a placa de vídeo, o teclado e o mouse ao compositor
+.Xr lume-moldura 1 .
 .Pp
 Qualquer usuário pode consultar; só o root pode mudar o estado dos
 serviços.
@@ -163,6 +209,7 @@ vigia
 vigia log relogio -f
 .Ed
 .Sh SEE ALSO
+.Xr lume-assento 8 ,
 .Xr vigia.conf 5 ,
 .Xr lume 1 ,
 .Xr kqueue 2 ,
