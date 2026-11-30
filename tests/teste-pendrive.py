@@ -27,12 +27,15 @@ uso: python3 tests/teste-pendrive.py FASE LOG
              do espelho em REPO32) e um .dmg do Mac (a loja procurando o
              substituto)
   sessao     entra na sessão gráfica e roda, como root, os comandos de
-             $AJUSTES (um por linha; para diagnóstico)
+             $AJUSTES (um por linha; para diagnóstico; "FOTO nome"
+             fotografa, "MONITOR cmd" manda ao monitor do QEMU)
   ajustar    entra como root no instalado e roda os comandos de $AJUSTES
 
 Variáveis: LUME_IMG (a imagem), LUME_TESTE_DIR (onde ficam disco NVMe,
 fotos e o socket do monitor), OVMF_CODE/OVMF_VARS, LUME_KVM=1 para usar
-aceleração, LUME_REPO_URL (espelho de pacotes para "aovivo"), PREPARO
+aceleração, LUME_SOM=1 para uma placa de som (HDA; nos AJUSTES,
+"MONITOR wavcapture ARQ.wav som 48000" grava o que ela toca),
+LUME_REPO_URL (espelho de pacotes para "aovivo"), PREPARO
 (comandos antes do teste "tempo"), LUME_TESTE_KIT (o kit que o "aovivo"
 instala junto com o desktop; sem ela, o instalador pergunta... e o teste
 responde o padrão).
@@ -81,6 +84,11 @@ args = ["qemu-system-x86_64", "-machine", "q35", "-m", "4096", "-smp", "2",
 if os.environ.get("LUME_REINICIAR"):
     # Deixa o QEMU reiniciar (pânico -> reboot), para testar a volta automática.
     args.remove("-no-reboot")
+if os.environ.get("LUME_SOM"):
+    # Uma placa de som (HDA): o som não sai em lugar nenhum, mas o monitor
+    # grava o que ela toca ("MONITOR wavcapture arquivo.wav som 48000").
+    args += ["-audiodev", "none,id=som", "-device", "ich9-intel-hda",
+             "-device", "hda-output,audiodev=som"]
 if os.environ.get("LUME_KVM"):
     args += ["-enable-kvm", "-cpu", "host"]
 if fase in ("iso", "isousb"):
@@ -730,6 +738,8 @@ elif fase == "sessao":
     for c in os.environ.get("AJUSTES", "").splitlines():
         if c.startswith("FOTO "):
             foto(c[5:].strip())
+        elif c.startswith("MONITOR "):
+            monitor(c[8:].strip())
         elif c.strip():
             comando(c, P, int(os.environ.get("AJUSTES_TEMPO", "600")))
     foto("sessao")

@@ -46,6 +46,7 @@ usava no Windows ou no Mac e abre um `.exe` com dois cliques.
 | **Atributos nos arquivos** (2.0) | etiquetas, nota, comentário e atributos seus gravados no arquivo (`lume atributo`); editar no botão direito do Dolphin, procurar e salvar a consulta num `.consulta` |
 | **Mercados do LumeBSD** (2.2) | um terminal de mercados numa linha de comando (`PETR4 G`, `VALE3 REL`, `MUNDO`): cotações (cripto e ações dos EUA em tempo real), gráficos, ficha, balanços (CVM e SEC), triagem das companhias da B3, opções com volatilidade implícita, economia (Banco Central e Focus), câmbio, correlações, o ativo oposto, as relações entre empresas com os valores que elas declaram (contratos com partes relacionadas na CVM, clientes no relatório anual da SEC), aviões e navios no mapa, notícias, carteira, alertas, ordens (simulador e corretora Alpaca), conversa, Tesouro Direto e calculadora de títulos |
 | **Páginas** (2.2) | o editor de texto do LumeBSD, com a cara do Pages: a folha na tela página por página, o painel de formatação, modelos de trabalho acadêmico (ABNT), plano de aula, relatório, carta e currículo; abre e salva **.docx** e **.odt** e exporta PDF |
+| **MediaKit** (2.7) | um **servidor de mídia** próprio, de baixa latência, como o do BeOS: um grafo de nós numa linha de tempo real (2,7 ms por período, sem root), e a **mesa de som**, com o volume de cada app, o grafo (como o Cortex) e gravar o que toca |
 | **Replicants** (2.6) | como no BeOS, pedaços vivos dos apps **na área de trabalho**: um gráfico dos Números que se redesenha quando a planilha é gravada, os indicadores do dia das Finanças, as cotações do Mercados; e **dentro de outros apps**: o gráfico colado no Páginas e no Palco continua ligado à planilha |
 | **O escritório junto** (2.5) | um gráfico copiado nos Números cola no Páginas e no Palco **com os dados**, e vai como gráfico de verdade para o Word, o PowerPoint e o LibreOffice; listas, tabelas, datas e caixas de texto de arquivos do Office aparecem como no Office |
 | **Palco** (2.4) | as apresentações do LumeBSD, com a cara do Keynote: o texto escrito direto no slide, cinco temas, oito leiautes, formas, imagens, gráficos (que vão como gráficos de verdade para o PowerPoint e o LibreOffice), tabelas, animações de entrada e saída, vídeo, transições, a tela do apresentador com as notas, o próximo clique e o relógio, modelos de aula, seminário, conjuntura econômica e reunião; abre e salva **.pptx** e **.odp** e exporta PDF |
@@ -404,6 +405,12 @@ aplica de novo.
 |---|---|
 | ![Área de trabalho](docs/capturas/2-plasma.png) | ![Konsole](docs/capturas/3-konsole.png) |
 | ![Dolphin](docs/capturas/4-dolphin.png) | ![Tela de login](docs/capturas/1-login.png) |
+
+### O MediaKit (2.7)
+
+| | |
+|---|---|
+| ![A mesa de som: uma faixa por app, com o medidor, o volume e o mudo, e a mesa à direita](docs/capturas/som-1-mesa.png) | ![O grafo de nós do servidor de mídia, como o Cortex do BeOS](docs/capturas/som-2-grafo.png) |
 
 ### Os Replicants (2.6)
 

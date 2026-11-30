@@ -1,0 +1,118 @@
+.\" SPDX-License-Identifier: BSD-2-Clause
+.Dd November 28, 2026
+.Dt LUME-MIDIA 1
+.Os LumeBSD
+.Sh NAME
+.Nm lume-midia
+.Nd o servidor de mídia de baixa latência (o MediaKit do LumeBSD)
+.Sh SYNOPSIS
+.Nm
+.Nm
+.Fl -nos | Fl -estado
+.Nm
+.Fl -tom Ar freq Op Ar segundos
+.Nm
+.Fl -tocar Ar arquivo.wav
+.Nm
+.Fl -gravar Ar arquivo.wav Ar segundos
+.Nm
+.Fl -latencia Op Ar n
+.Nm
+.Fl -impulso
+.Nm
+.Fl -gerador Ar freq Op Ar amplitude
+.Nm
+.Fl -gravador Ar arquivo.wav
+.Nm
+.Fl -ligar | Fl -desligar
+.Ar a b
+.Nm
+.Fl -volume Ar id v
+.Nm
+.Fl -mudo Ar id 0|1
+.Nm
+.Fl -remover Ar id
+.Sh DESCRIPTION
+Como o Media Kit do BeOS: um grafo de nós que uma thread de tempo real
+processa a cada período (128 quadros a 48 kHz: 2,7 ms).
+Os nós são os apps que tocam (cada um pelo seu anel de memória
+compartilhada, sem trava: a thread de tempo real nunca espera por um app),
+os que gravam, geradores de tom, a
+.Em mesa
+(id 1), que mistura, a
+.Em saida
+(id 2), a placa pelo OSS, e gravadores em
+.Pa .wav .
+Um app que toca entra na mesa; a mesa vai para a saída.
+Os nós se ligam e desligam ao vivo, e cada um tem volume, mudo e o medidor
+(o pico do último período).
+.Pp
+Os outros programas continuam tocando: o kernel mistura o
+.Nm
+com eles no mesmo
+.Pa /dev/dsp .
+.Pp
+Sem argumentos,
+.Nm
+roda o servidor (um por sessão; entra com a sessão do KDE).
+A thread de tempo real pede
+.Dv SCHED_FIFO ;
+um usuário comum consegue no grupo
+.Li realtime
+com o
+.Xr mac_priority 4
+(o
+.Nm lume tema integrar
+põe).
+.Bl -tag -width Ds
+.It Fl -nos
+os nós: id, tipo, nome, volume, mudo, nível, faltas (períodos em que o
+app não tinha som pronto) e as entradas.
+.It Fl -estado
+a taxa, o período, o que a placa guarda (atraso), se a thread é de tempo
+real, quantos períodos e quantos passaram da hora, e a saída.
+.It Fl -tom Ar freq Op Ar segundos
+um tom pelo caminho de um app.
+.It Fl -tocar Ar arquivo.wav
+toca um
+.Pa .wav
+(PCM de 16 ou 24 bits, ou float; outra taxa vira 48 kHz).
+.It Fl -gravar Ar arquivo.wav Ar segundos
+grava o que a mesa toca, como um app.
+.It Fl -latencia Op Ar n
+mede
+.Ar n
+vezes (20, se faltar) a latência de um app que mantém um período na fila:
+do instante em que ele escreve até o som sair da placa, pelo relógio que
+o servidor publica.
+.It Fl -impulso
+escreve um impulso e diz quando o escreveu e quando o servidor diz que ele
+toca (ns, no relógio monotônico): os testes o acham no som que saiu.
+.It Fl -gerador Ar freq Op Ar amplitude , Fl -gravador Ar arquivo.wav
+um nó no servidor; escreve o id e fica até sair (SIGTERM) ou
+.Fl -remover .
+.It Fl -ligar Ar a b , Fl -desligar Ar a b
+a saída do nó
+.Ar a
+na entrada do
+.Ar b
+(ou não mais).
+.It Fl -volume Ar id v , Fl -mudo Ar id 0|1 , Fl -remover Ar id
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width Ds
+.It Ev LUME_MIDIA
+o socket (o padrão é
+.Pa $XDG_RUNTIME_DIR/lume-midia ) .
+.It Ev LUME_MIDIA_SAIDA
+um
+.Pa .wav
+no lugar da placa, no ritmo do relógio (os testes).
+.It Ev LUME_MIDIA_DSP
+outro dispositivo do OSS.
+.It Ev LUME_MIDIA_PERIODO
+o período, em quadros (potência de 2, de 32 a 2048).
+.El
+.Sh SEE ALSO
+.Xr mac_priority 4 ,
+.Xr sound 4

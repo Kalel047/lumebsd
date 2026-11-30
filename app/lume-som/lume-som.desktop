@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Sound
+Name[pt_BR]=Som
+Name[pt]=Som
+GenericName=Sound mixer
+GenericName[pt_BR]=Mesa de som
+Comment=The volume of each app and the node graph of the media server (LumeBSD MediaKit)
+Comment[pt_BR]=O volume de cada app e o grafo de nós do servidor de mídia (o MediaKit do LumeBSD)
+Exec=/usr/bin/lume-som
+Icon=/usr/share/lume/app/lume-som.svg
+Categories=AudioVideo;Audio;Mixer;
+Keywords=som;volume;mesa;mixer;áudio;audio;latência;grafo;cortex;mediakit;
+StartupNotify=true

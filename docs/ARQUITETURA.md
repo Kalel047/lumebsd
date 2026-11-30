@@ -49,7 +49,9 @@ eles criam, gerada por `ferramentas/montar fonte` e conferida no CI.
 | `app/lume-paginas/` | o Páginas (C++/Qt): o editor de texto, com leitores e gravadores de `.odt` e `.docx` e o PDF; também na linha de comando |
 | `app/lume-numeros/` | os Números (C++/Qt): a planilha, com o cálculo das fórmulas, os gráficos, leitores e gravadores de `.xlsx` e `.ods`, CSV e PDF; também na linha de comando |
 | `app/lume-palco/` | o Palco (C++/Qt): as apresentações, com temas, leiautes, gráficos, tabelas, animações, vídeo, transições, o modo de apresentação e a tela do apresentador, leitores e gravadores de `.pptx` e `.odp`, e PDF; também na linha de comando |
-| `app/comum/` | o que os apps dividem: `grafico.h` (os dados de um gráfico, o formato da área de transferência e o desenho), `grafico-arquivos.h` (o gráfico de verdade do Office, com a planilha embutida, e o do ODF, para gravar e ler), `replicante.h` (a mesa e a janela dos replicantes) e `vinculo.h` (o gráfico vinculado à planilha) |
+| `app/comum/` | o que os apps dividem: `grafico.h` (os dados de um gráfico, o formato da área de transferência e o desenho), `grafico-arquivos.h` (o gráfico de verdade do Office, com a planilha embutida, e o do ODF, para gravar e ler), `replicante.h` (a mesa e a janela dos replicantes), `vinculo.h` (o gráfico vinculado à planilha) e `midia.h` (o anel, o protocolo e a biblioteca do servidor de mídia, sem Qt) |
+| `app/lume-midia/` | o servidor de mídia (o MediaKit): a thread de tempo real e o grafo de nós sobre o OSS |
+| `app/lume-som/` | a mesa de som: as faixas, o grafo (como o Cortex) e gravar |
 | `app/lume-mesa/` | a mesa dos replicantes: um processo por replicante, que volta se cair |
 | `app/lume-financas/` | as Finanças do LumeBSD (C++/Qt): juros, financiamento, projetos, inflação (SGS do Banco Central), regressão e o orçamento do mês; também na linha de comando |
 | `app/lume-mercados/` | os Mercados do LumeBSD (C++/Qt, com o QtNetwork): o terminal de mercados; `main.cpp` e as partes ao lado (`base.h` a rede, o gráfico e a configuração, `ws.h` um cliente de WebSocket, `dados.h` as cotações e as contas, `relcvm.h` o Formulário de Referência, `sec.h` a SEC, `telas1.h` a `telas6.h` as funções), o mapa (Natural Earth) e as relações entre empresas (`lume-mercados-relacoes.tsv`) |
@@ -815,6 +817,51 @@ testes colam o gráfico dos indicadores no autoteste do Páginas e do Palco,
 levam o do Páginas por `.odt` -> `.docx` -> `.odt` e conferem o
 `lume-numeros --copiar-grafico`; o LibreOffice abre os dois formatos com o
 gráfico como gráfico, e o que ele grava volta igual.
+
+## O MediaKit (2.7)
+
+Como o Media Kit do BeOS, um servidor (`lume-midia`, um por sessão) que
+roda um grafo de nós numa thread de tempo real. No FreeBSD ele é só mais um
+programa no `/dev/dsp`: os vchans do kernel misturam o que ele toca com o
+resto (o navegador, os vídeos), e nada muda para quem não usa o servidor.
+
+**O período.** A thread pede `SCHED_FIFO` (um usuário comum consegue pelo
+grupo `realtime` do `mac_priority(4)`, que o `lume tema integrar` carrega
+e onde põe quem é do `wheel`) e, a cada 128 quadros a 48 kHz (2,7 ms),
+calcula a saída de cada nó uma vez (recursivo, com proteção contra ciclos),
+soma o que entra na saída e escreve na placa: dois fragmentos de um
+período no OSS (`SNDCTL_DSP_SETFRAGMENT`), em 32 bits. O `write` que
+bloqueia é o relógio. Sem placa (ou com `LUME_MIDIA_SAIDA`), um `.wav` no
+ritmo do `clock_nanosleep` absoluto: é como os testes rodam no CI.
+
+**Os nós.** `tocar` (um app, pelo anel), `gravar` (um app recebendo a
+mesa), `gerador` (um tom), `mesa` (soma), `saida` (a placa) e `gravador`
+(um `.wav`). Cada um tem volume (0 a 4) e mudo na saída e publica o pico do
+período (o medidor). `LIGAR A B` põe a saída de A na entrada de B. Os nós
+de um app saem quando a conexão dele fecha. O grafo é protegido por um
+mutex que os pedidos seguram só o tempo de mudar um campo; os nós tirados
+vão para um lixo que a thread de tempo real esvazia no período seguinte
+(nenhum anel some no meio de um período).
+
+**O anel** (`app/comum/midia.h`). O app cria a memória (`memfd_create`),
+põe o cabeçalho e a passa ao servidor junto do pedido (`SCM_RIGHTS` no
+socket Unix de `$XDG_RUNTIME_DIR/lume-midia`). Um produtor e um consumidor,
+com contadores de 64 bits que só crescem (`escrito`, `lido`): a thread de
+tempo real lê o que há e completa o período com silêncio, sem esperar.
+
+**O relógio.** A cada período, o servidor publica em cada anel o marco
+(o quadro `lido` no começo do período e o instante em que ele toca: depois
+do `write`, mais o que a placa ainda guarda, `SNDCTL_DSP_GETODELAY`), e
+guarda os dos últimos 64 períodos (170 ms), sob um seqlock. Como o período
+toca o que o anel tem e completa com silêncio, a conta quadro -> instante
+não é uma reta: o app usa o marco do período que leu o quadro. O teste do
+CI escreve um impulso, acha-o no `.wav` da saída e confere que ele tocou no
+instante que o servidor disse (erro de 0 ms) e uns 5 ms depois de escrito
+(dois períodos). Na máquina virtual (o OSS com uma placa HDA emulada), o
+QEMU grava o que a placa tocou (`wavcapture`) e `tests/midia-som.py`
+confere os tons, dois servidores juntos e um `.wav` de 44,1 kHz, sem
+buracos; lá a placa guarda de 8 a 11 ms (o buffer dos vchans, que
+`hw.snd.latency` controla).
 
 ## Os Replicants (2.6)
 

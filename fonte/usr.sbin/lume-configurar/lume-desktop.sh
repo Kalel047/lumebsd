@@ -76,12 +76,14 @@ fi
 
 sysrc -q dbus_enable=YES sddm_enable=YES webcamd_enable=YES cupsd_enable=YES \
     lume_video_enable=YES >/dev/null
-sysrc -q kld_list+="cuse" >/dev/null
-# Quem é do grupo wheel ganha vídeo e câmera.
+sysrc -q kld_list+="cuse mac_priority" >/dev/null
+# Quem é do grupo wheel ganha vídeo, câmera e o tempo real do som (o
+# servidor de mídia, pelo mac_priority).
 for u in $(pw groupshow wheel | awk -F: '{print $4}' | tr ',' ' '); do
 	[ "$u" = root ] && continue
 	pw groupmod video -m "$u" 2>/dev/null
 	pw groupmod webcamd -m "$u" 2>/dev/null
+	pw groupmod realtime -m "$u" 2>/dev/null
 done
 
 # O indexador de arquivos do KDE (Baloo) sem pasta nenhuma para indexar: o

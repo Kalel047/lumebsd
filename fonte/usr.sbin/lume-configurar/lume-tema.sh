@@ -332,6 +332,21 @@ integrar()
 		padrao_mime "application/vnd.openxmlformats-officedocument.presentationml.presentation application/vnd.oasis.opendocument.presentation" \
 		    lume-palco.desktop
 	fi
+	# O MediaKit: o servidor de mídia entra com a sessão e a mesa de som vai
+	# para o menu. A thread de tempo real dele, para quem é do wheel, pelo
+	# grupo realtime do mac_priority(4) (sem root).
+	if [ -x /usr/bin/lume-midia ]; then
+		instalar $A/lume-midia.desktop $XDG/autostart/lume-midia.desktop 0644
+		sysrc -q kld_list+="mac_priority" >/dev/null
+		kldload -n mac_priority 2>/dev/null
+		for u in $(pw groupshow wheel | awk -F: '{print $4}' | tr ',' ' '); do
+			[ "$u" = root ] && continue
+			pw groupmod realtime -m "$u" 2>/dev/null
+		done
+	fi
+	if [ -x /usr/bin/lume-som ]; then
+		instalar $A/lume-som.desktop $P/share/applications/lume-som.desktop 0644
+	fi
 	# A mesa dos replicantes (pedaços vivos dos apps na área de trabalho,
 	# como no BeOS): entra com a sessão e traz de volta os que estavam lá.
 	if [ -x /usr/bin/lume-mesa ]; then

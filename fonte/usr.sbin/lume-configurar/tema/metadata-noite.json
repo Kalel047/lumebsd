@@ -5,7 +5,7 @@
         "Id": "org.lumebsd.papel-noite",
         "License": "BSD-2-Clause",
         "Name": "Papel noite (LumeBSD)",
-        "Version": "2.6"
+        "Version": "2.7"
     },
     "KPackageStructure": "Plasma/LookAndFeel",
     "X-Plasma-APIVersion": "2"
