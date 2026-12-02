@@ -97,6 +97,10 @@ struct sup {
 	int escala;
 	bool opaca;			/* XRGB: sem alfa */
 	bool tem_buffer;
+	bool gpu;			/* a textura é um dmabuf (RGBA na ordem certa) */
+	bool invertida;			/* o dmabuf veio de cabeça para baixo */
+	struct wl_resource *buf_gpu;	/* o dmabuf em uso (volta no próximo) */
+	struct wl_listener buf_gpu_morreu;
 	struct wl_list quadros;
 	enum papel papel;
 	struct xsup *xdg;
@@ -426,6 +430,10 @@ void xwm_mover(struct janela *j);
 void xwm_foco(struct moldura *m, struct janela *j);
 void xwm_pedir_fechar(struct janela *j);
 const char *xwm_display(struct moldura *m);
+
+/* dmabuf.c */
+bool dmabuf_iniciar(struct moldura *m);
+bool dmabuf_textura(struct sup *s, struct wl_resource *buf);
 
 /* desenho.c */
 bool desenho_iniciar(struct moldura *m);

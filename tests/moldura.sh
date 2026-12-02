@@ -18,10 +18,14 @@
 #   - --sair encerra;
 #   - numa tela 2560x1600 com escala 2, o Qt desenha em buffers 2x.
 #
-#   sh tests/moldura.sh LUME-MOLDURA PASTA LUME-PAGINAS LUME-SOM
+#   - um buffer da GPU (dmabuf, pelo tests/dmabuf-cliente.c): a moldura
+#     importa, e as cores chegam certas (sem a tinta);
+#
+#   sh tests/moldura.sh LUME-MOLDURA PASTA LUME-PAGINAS LUME-SOM [DMABUF-CLIENTE]
 set -eu
 
 MOLDURA=$(realpath "$1"); PASTA=$2; PAGINAS=$(realpath "$3"); SOM=$(realpath "$4")
+DMABUF=${5:+$(realpath "$5")}
 mkdir -p "$PASTA"
 PASTA=$(realpath "$PASTA")
 export XDG_RUNTIME_DIR="$PASTA/rt"
@@ -205,6 +209,37 @@ if [ "$(campo_estado x11)" != nao ] && command -v xterm >/dev/null; then
 	if espera 10 sh -c "! \"$MOLDURA\" --janelas | grep -q x11,"; then ok "Alt+F4 fechou o xterm"; else falhou "Alt+F4 não fechou o xterm"; fi
 else
 	falhou "sem o Xwayland ou o xterm"
+fi
+
+# 9b. Um buffer da GPU (dmabuf): faixas vermelha, verde e azul.
+if [ -n "$DMABUF" ]; then
+	m --abrir "$DMABUF 300 200"
+	if espera 20 tem_janela "dmabuf-cliente"; then
+		b=$(janelas | awk -F'\t' '$2 == "dmabuf-cliente" { print $11 }')
+		case "$b" in
+		*,gpu) ok "o dmabuf foi importado ($b)" ;;
+		*) falhou "o dmabuf não foi importado ($b)" ;;
+		esac
+		m --tinta nao
+		sleep 0.5
+		m --foto "$PASTA/moldura-dmabuf.png"
+		m --tinta sim
+		set -- $(janelas | awk -F'\t' '$2 == "dmabuf-cliente" { print $4, $5 }')
+		cores=$(python3 "$(dirname "$0")/pixel.py" "$PASTA/moldura-dmabuf.png" \
+		    $(($1 + 50)) $(($2 + 100)) $(($1 + 150)) $(($2 + 100)) $(($1 + 250)) $(($2 + 100)) | tr '\n' ' ')
+		echo "    cores: $cores"
+		set -- $cores
+		if [ "$1" -gt 150 ] && [ "$2" -lt 80 ] && [ "$5" -gt 120 ] && [ "$4" -lt 80 ] &&
+		    [ "$9" -gt 150 ] && [ "$7" -lt 80 ]; then
+			ok "as cores do dmabuf chegaram certas"
+		else
+			falhou "as cores do dmabuf"
+		fi
+		m --ativar "$(janelas | awk -F'\t' '$2 == "dmabuf-cliente" { print $1 }')"
+		m --tecla alt+f4
+	else
+		falhou "o cliente do dmabuf não abriu"
+	fi
 fi
 
 # 10. Sair.

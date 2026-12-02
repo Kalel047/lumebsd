@@ -43,6 +43,7 @@ static const char VS[] = GLSL
 static const char FS_JANELA[] = GLSL
     "uniform sampler2D tex;\n"
     "uniform float opaca;\n"
+    "uniform float troca;\n"
     "uniform float intensidade;\n"
     "uniform float grao;\n"
     "uniform vec3 papel;\n"
@@ -51,7 +52,8 @@ static const char FS_JANELA[] = GLSL
     "out vec4 cor;\n"
     LUME_PAPEL_GLSL
     "void main() {\n"
-    "    vec4 t = texture(tex, vUv).bgra;\n"
+    "    vec4 t = texture(tex, vUv);\n"
+    "    if (troca > 0.5) t = t.bgra;\n"
     "    if (opaca > 0.5) t.a = 1.0;\n"
     "    vec3 c = t.a > 0.0 ? t.rgb / t.a : vec3(0.0);\n"
     "    if (intensidade > 0.0) {\n"
@@ -563,8 +565,12 @@ arvore(struct moldura *m, struct sup *s, float x, float y, float intensidade)
 		glActiveTexture(GL_TEXTURE0);
 		glBindTexture(GL_TEXTURE_2D, s->tex);
 		glUniform1f(glGetUniformLocation(m->p_janela, "opaca"), s->opaca ? 1.0f : 0.0f);
+		glUniform1f(glGetUniformLocation(m->p_janela, "troca"), s->gpu ? 0.0f : 1.0f);
 		glUniform1f(glGetUniformLocation(m->p_janela, "intensidade"), intensidade);
-		quad(m, x, y, (float)s->w, (float)s->h, 0, 0, 1, 1);
+		if (s->invertida)
+			quad(m, x, y, (float)s->w, (float)s->h, 0, 1, 1, 0);
+		else
+			quad(m, x, y, (float)s->w, (float)s->h, 0, 0, 1, 1);
 	}
 	struct sub *f;
 	wl_list_for_each(f, &s->subs, link)
@@ -720,7 +726,7 @@ desenho_quadro(struct moldura *m)
 	if (m->cursor != NULL && m->cursor->tem_buffer && m->cursor->tex && !m->cursor_nosso) {
 		struct sup *c = m->cursor;
 		textura(m, c->tex, (float)(m->px - c->cursor_hx), (float)(m->py - c->cursor_hy),
-		    (float)c->w, (float)c->h, 0, 0, 1, 1, true);
+		    (float)c->w, (float)c->h, 0, 0, 1, 1, !c->gpu);
 	} else if (m->cursor_nosso || (!m->cursor_escondido && m->cursor == NULL)) {
 		textura(m, m->tex_seta, (float)m->px - 1, (float)m->py - 1, 20, 28, 0, 0, 1, 1, false);
 	}
@@ -760,6 +766,14 @@ desenho_enviar(struct sup *s, struct wl_resource *buf)
 	int passo = wl_shm_buffer_get_stride(shm);
 	uint32_t formato = wl_shm_buffer_get_format(shm);
 
+	/* A textura que apontava para um dmabuf não é escrita: começa outra. */
+	if (s->tex && s->gpu) {
+		glDeleteTextures(1, &s->tex);
+		s->tex = 0;
+		s->tw = s->th = 0;
+	}
+	s->gpu = false;
+	s->invertida = false;
 	if (!s->tex) {
 		glGenTextures(1, &s->tex);
 		glBindTexture(GL_TEXTURE_2D, s->tex);

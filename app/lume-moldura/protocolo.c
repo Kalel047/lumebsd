@@ -136,6 +136,31 @@ sup_deslocar(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y)
 	s->p_dy = y;
 }
 
+static void
+gpu_morreu(struct wl_listener *l, void *dados)
+{
+	struct sup *s = wl_container_of(l, s, buf_gpu_morreu);
+	(void)dados;
+	s->buf_gpu = NULL;
+	wl_list_remove(&s->buf_gpu_morreu.link);
+	wl_list_init(&s->buf_gpu_morreu.link);
+}
+
+/* Segura o dmabuf em uso (ou nenhum). */
+static void
+gpu_segurar(struct sup *s, struct wl_resource *buf)
+{
+	if (s->buf_gpu == buf)
+		return;
+	if (s->buf_gpu != NULL) {
+		wl_list_remove(&s->buf_gpu_morreu.link);
+		wl_list_init(&s->buf_gpu_morreu.link);
+	}
+	s->buf_gpu = buf;
+	if (buf != NULL)
+		wl_resource_add_destroy_listener(buf, &s->buf_gpu_morreu);
+}
+
 static void sub_aplicar(struct sup *s);
 static void xsup_confirmou_commit(struct xsup *x);
 
@@ -149,16 +174,26 @@ sup_confirmar(struct wl_client *c, struct wl_resource *r)
 	if (s->p_escala > 0)
 		s->escala = s->p_escala;
 	if (s->p_anexou) {
+		struct wl_resource *antes = s->buf_gpu;
 		if (s->p_buf != NULL) {
-			desenho_enviar(s, s->p_buf);
-			wl_buffer_send_release(s->p_buf);
 			wl_list_remove(&s->p_buf_morreu.link);
 			wl_list_init(&s->p_buf_morreu.link);
+			if (dmabuf_textura(s, s->p_buf)) {
+				/* Um dmabuf: a textura lê dele até o próximo. */
+				gpu_segurar(s, s->p_buf);
+			} else {
+				desenho_enviar(s, s->p_buf);
+				wl_buffer_send_release(s->p_buf);
+				gpu_segurar(s, NULL);
+			}
 			s->tem_buffer = true;
 		} else {
+			gpu_segurar(s, NULL);
 			s->tem_buffer = false;
 			s->w = s->h = 0;
 		}
+		if (antes != NULL && antes != s->buf_gpu)
+			wl_buffer_send_release(antes);
 		s->p_buf = NULL;
 		s->p_anexou = false;
 		if (s->papel == P_CURSOR) {
@@ -214,6 +249,8 @@ sup_morreu(struct wl_resource *r)
 		xwm_sup_morreu(m, s);
 	if (s->p_buf != NULL)
 		wl_list_remove(&s->p_buf_morreu.link);
+	if (s->buf_gpu != NULL)
+		wl_list_remove(&s->buf_gpu_morreu.link);
 	wl_resource_for_each_safe(cb, tmp, &s->p_quadros)
 		wl_resource_destroy(cb);
 	wl_resource_for_each_safe(cb, tmp, &s->quadros)
@@ -261,6 +298,8 @@ compositor_sup(struct wl_client *c, struct wl_resource *r, uint32_t id)
 	wl_list_init(&s->subs);
 	wl_list_init(&s->p_buf_morreu.link);
 	s->p_buf_morreu.notify = buf_morreu;
+	wl_list_init(&s->buf_gpu_morreu.link);
+	s->buf_gpu_morreu.notify = gpu_morreu;
 	wl_list_insert(m->sups.prev, &s->link);
 	wl_resource_set_implementation(s->res, &sup_impl, s, sup_morreu);
 	xwm_sup_nova(m, s);

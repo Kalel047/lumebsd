@@ -266,7 +266,14 @@ jobs:
             g++ -std=c++17 -O1 -fPIC $(pkg-config --cflags Qt6Widgets) app/$a/main.cpp \
                 -o $a $(pkg-config --libs Qt6Widgets) $l
           done
-          sh tests/moldura.sh ./lume-moldura moldura-teste ./lume-paginas ./lume-som
+          # O cliente de teste do dmabuf (o llvmpipe importa um memfd)
+          for x in xdg-shell linux-dmabuf-v1; do
+            wayland-scanner client-header app/lume-moldura/protocolos/$x.xml $G/$x-client-protocol.h
+            wayland-scanner private-code app/lume-moldura/protocolos/$x.xml $G/$x-client.c
+          done
+          cc -O2 -Wall -Wextra -Werror -I$G -o dmabuf-cliente tests/dmabuf-cliente.c \
+              $G/xdg-shell-client.c $G/linux-dmabuf-v1-client.c -lwayland-client
+          sh tests/moldura.sh ./lume-moldura moldura-teste ./lume-paginas ./lume-som ./dmabuf-cliente
 
       - uses: actions/upload-artifact@v4
         if: matrix.base == 'fixado'

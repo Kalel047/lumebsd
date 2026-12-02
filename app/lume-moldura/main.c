@@ -383,6 +383,8 @@ main(int argc, char **argv)
 		fprintf(stderr, "lume-moldura: não iniciou o desenho\n");
 		return 1;
 	}
+	/* Os buffers da GPU, se a placa importa dmabuf. */
+	bool gpu = dmabuf_iniciar(m);
 	if (entrada && !entrada_iniciar(m))
 		fprintf(stderr, "lume-moldura: sem a libinput: sem teclado e mouse\n");
 
@@ -430,8 +432,9 @@ main(int argc, char **argv)
 #endif
 	}
 
-	printf("lume-moldura %s: %dx%d a %.0f Hz, escala %d (%s), socket %s\n", VERSAO_MOLDURA,
-	    m->pw, m->ph, m->hz, m->escala, m->drm ? "DRM/KMS" : "sem tela", m->nome_socket);
+	printf("lume-moldura %s: %dx%d a %.0f Hz, escala %d (%s), dmabuf %s, socket %s\n",
+	    VERSAO_MOLDURA, m->pw, m->ph, m->hz, m->escala, m->drm ? "DRM/KMS" : "sem tela",
+	    gpu ? "sim" : "não", m->nome_socket);
 	fflush(stdout);
 	if (com_sessao)
 		sessao(m);

@@ -226,10 +226,10 @@ responder(struct moldura *m, int c, char *linha)
 				continue;
 			int pn = j->pilha ? j->pilha->n : 0;
 			struct sup *s = janela_sup(j);
-			dprintf(c, "%d\t%s\t%s\t%d\t%d\t%d\t%d\t%s\tpilha=%d\ttinta=%.0f\tbuffer=%dx%d@%d\n",
+			dprintf(c, "%d\t%s\t%s\t%d\t%d\t%d\t%d\t%s\tpilha=%d\ttinta=%.0f\tbuffer=%dx%d@%d%s\n",
 			    j->id, j->app, j->titulo, j->x, j->y, janelas_largura(j), janelas_altura(j),
 			    estado_janela(m, j, est, sizeof(est)), pn, j->tinta, s ? s->tw : 0,
-			    s ? s->th : 0, s ? s->escala : 0);
+			    s ? s->th : 0, s ? s->escala : 0, s && s->gpu ? ",gpu" : "");
 		}
 		dprintf(c, "fim\n");
 	} else if (strcmp(verbo, "estado") == 0) {
