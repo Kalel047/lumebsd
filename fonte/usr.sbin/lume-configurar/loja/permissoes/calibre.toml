@@ -1,0 +1,11 @@
+# calibre na caixa (lume caixa mostrar calibre). Este arquivo é o teto: a
+# pessoa pode apertar mais (lume caixa apertar), nunca afrouxar.
+nome = "calibre"
+comando = "calibre"
+desktop = "calibre-gui.desktop"
+# A biblioteca fica na pasta própria do app; os livros entram de Documentos
+# e Downloads. A internet busca capas e dados dos livros.
+pastas = ["documentos", "downloads"]
+rede = true
+gpu = true
+memoria = "3G"

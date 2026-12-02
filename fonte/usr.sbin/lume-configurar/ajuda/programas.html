@@ -35,6 +35,16 @@
 <li>Em <span class="menu">Instalados</span>, à esquerda, ficam os programas do catálogo que você já tem.</li>
 </ul>
 
+<h2 id="caixa">Programas numa caixa</h2>
+<p>Alguns programas da loja vêm com um <b>manifesto</b>: a lista do que eles usam. Esses abrem numa <b>caixa</b>, onde só veem o que a lista libera: as pastas (Documentos, Imagens, Downloads...), a internet, o som, a câmera e a placa de vídeo. As outras pastas, as senhas do sistema e os arquivos de outras pessoas não aparecem lá dentro, e cada programa guarda as configurações numa pasta só dele (<code>~/.local/share/lume/caixas</code>). Se um programa da caixa der defeito ou for malicioso, o estrago fica na caixa.</p>
+<p>O manifesto vem com o sistema e é o teto: você pode tirar mais do programa (a internet de um que não precisa, a câmera de um mensageiro), mas não dar o que ele não tem.</p>
+<pre><code>lume caixa lista                          # os programas com manifesto
+lume caixa mostrar telegram               # o que o programa pode
+lume caixa apertar telegram camera false  # tira a câmera
+lume caixa apertar gimp pastas imagens    # só a pasta Imagens
+lume caixa apertar telegram esquecer      # volta ao que o sistema deixa</code></pre>
+<p>Um programa na caixa só abre arquivos das pastas que vê: para abrir um arquivo de outro lugar, mova-o antes para uma delas. Mais em <code>man lume-caixa</code>.</p>
+
 <h2>Pelo terminal</h2>
 <pre><code>lume loja                    # os kits e o resumo
 lume loja procurar matlab    # acha pelo programa que você usava

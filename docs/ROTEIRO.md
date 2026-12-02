@@ -94,6 +94,15 @@ compartilhada sem trava. A mesa de som (`app/lume-som`) mostra as faixas e
 o grafo, como o Cortex, e grava o que toca. A latência de um app fica em
 uns 5 ms mais o que a placa guarda (no FreeBSD, `hw.snd.latency`).
 
+## 2.10: as permissões dos apps
+
+Do clean room do 3DS, o manifesto de permissões: cada app da loja com um
+`APP.toml` (as pastas, a rede, a placa de vídeo, o som, a câmera e os
+tetos de memória, processador e processos) abre pelo `lume-caixa`, numa
+jail montada na hora pelo serviço `caixa` do vigia (nullfs, tmpfs, regras
+do devfs e rctl), com uma pasta pessoal própria. A pessoa aperta mais, nunca
+afrouxa. A loja liga a caixa ao instalar.
+
 ## 2.9: o compositor, fase 2
 
 O `lume-moldura` fica pronto para o dia a dia: os programas do X11 pelo
@@ -130,9 +139,9 @@ boot novo, que volta sozinho se falhar) já existia.
   monitores, a escala fracionária, arrastar e soltar entre o X11 e o
   Wayland, os Replicants nele e, quando ele estiver maduro no hardware de
   verdade, virar a sessão padrão.
-- **Mais do clean room do 3DS:** o manifesto de permissões dos apps da
-  loja (Capsicum, jails e rctl), o barramento de eventos (`lume-eventos`
-  sobre o devd: bateria, tampa, luz ambiente), as pastas privadas por app
-  com o seletor de arquivos do sistema e os diálogos padrão.
+- **Mais do clean room do 3DS:** o barramento de eventos (`lume-eventos`
+  sobre o devd: bateria, tampa, luz ambiente), o seletor de arquivos do
+  sistema para os apps na caixa (o portal: entregar um arquivo de fora das
+  pastas do app) e os diálogos padrão; manifestos para mais apps da loja.
 - **lume-macho**: um módulo de kernel para o Mach-O (como o Linuxulator) e o
   dyld e a libSystem do Darling, para rodar programas do Mac de verdade.

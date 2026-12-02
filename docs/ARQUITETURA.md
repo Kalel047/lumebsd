@@ -926,6 +926,55 @@ Duas ideias do sistema do Nintendo 3DS, tiradas só da documentação pública
   boot novo que vale para um boot e volta sozinho se a checagem de saúde
   falhar) o `lume atualizar` já fazia.
 
+## A caixa dos apps (2.10)
+
+Do 3DS (de novo só a documentação pública): cada programa declara o que
+usa, e uma cópia que vem do sistema é o teto. Aqui, o manifesto é
+`/usr/share/lume/loja/permissoes/APP.toml` (`nome`, `comando`, `desktop`,
+`pastas`, `rede`, `gpu`, `som`, `camera`, `x11`, `dbus`, `memoria`, `cpu`,
+`processos`); a pessoa aperta em `~/.config/lume/permissoes/APP.toml`, e
+só vale o que fica dentro do teto (o arquivo dela é aberto com
+`O_NOFOLLOW` e só se for dela).
+
+O `lume-caixa APP` pede ao vigia o serviço `caixa` (`acesso = todos`,
+`sob_pedido`), manda o app, os argumentos, as variáveis da sessão que
+podem entrar e a entrada e a saída do terminal (`SCM_RIGHTS`). O serviço
+(`lume-caixa --servir`, root; só o vigia conecta, e é ele quem diz o
+usuário) monta, num processo por caixa, em
+`/var/run/lume-caixa/lume-UID-APP-PID`:
+
+- o `/` por nullfs, só para leitura e `nosuid`;
+- um devfs com o conjunto de regras 4700 + 1 (placa de vídeo) + 2 (som) +
+  4 (câmera): o mínimo (`null`, `zero`, `random`, `pts`...) e o que o
+  manifesto libera;
+- tmpfs no `/tmp`, no `/var/tmp` e no `/var/run` (com cópias dos hints do
+  `ld-elf.so` e do `os-release`; os sockets do sistema ficam de fora);
+- um tmpfs no pai da casa (as outras casas somem) e, na casa, a pasta
+  própria do app (`~/.local/share/lume/caixas/APP`, criada pela pessoa);
+- as pastas liberadas (pelo `user-dirs.dirs`), com `ro` para
+  `:leitura`. O ponto de montagem passa pela pasta do app, que é da
+  pessoa: cada pasta é montada antes num lugar só do root e depois, de
+  dentro de um `chroot` na raiz da caixa, no lugar dela (um link plantado
+  ali só leva para dentro da caixa);
+- o `/tmp/.X11-unix` (com uma cópia do `.Xauthority`) e o
+  `XDG_RUNTIME_DIR` (o Wayland e o som).
+
+A jail (`jail_setv`): `ip4`/`ip6` `inherit` ou `disable` pela `rede`,
+`enforce_statfs=2`, `children.max=0`, SysV compartilhado só com o X11. Os
+tetos são regras do rctl (`memoryuse`, `pcpu`, `maxproc`) na jail, com
+`kern.racct.enable=1` (o instalador põe no `loader.conf`). O app entra na
+jail com o usuário e os grupos dele, menos `wheel` e `operator`, e o
+ambiente limpo. Quando ele sai, ou o `lume-caixa` fecha a conexão, o
+serviço tira a jail e as regras e desmonta tudo debaixo da raiz pelo fsid.
+
+`lume caixa ligar APP` (a loja chama ao instalar) copia o atalho do app
+para `/var/db/lume/caixas/applications` com o `Exec` trocado; o
+`/etc/profile.d/lume-caixa.sh` põe essa pasta na frente do
+`XDG_DATA_DIRS`, e o menu acha a cópia antes do original.
+
+Ainda não há o seletor de arquivos (o portal que entregaria um arquivo de
+fora), nem o Capsicum dentro dos apps.
+
 ## O MediaKit (2.7)
 
 Como o Media Kit do BeOS, um servidor (`lume-midia`, um por sessão) que
@@ -1111,6 +1160,9 @@ QEMU (UEFI/OVMF, disco NVMe de destino):
 | `instalado` | senha do disco, assistente, ZFS/GELI/bectl, SDDM |
 | `desktop` | login gráfico, teclado, fotos da tela (Plasma, Konsole, Dolphin) |
 | `forja` | binário, compilação com opções, `forja atualizar` |
+
+Os comandos de `ajustar` de cada recurso ficam em `tests/sessao-*.sh` (a
+caixa: `tests/sessao-caixa.sh`).
 
 No CI ([`.github/workflows`](../.github/workflows)):
 
