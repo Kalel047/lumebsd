@@ -1,0 +1,11 @@
+# Stellarium na caixa (lume caixa mostrar stellarium). Este arquivo é o
+# teto: a pessoa pode apertar mais (lume caixa apertar), nunca afrouxar.
+nome = "Stellarium"
+comando = "stellarium"
+desktop = "org.stellarium.Stellarium.desktop"
+# A internet baixa catálogos de estrelas e a posição de satélites.
+pastas = ["imagens"]
+rede = true
+gpu = true
+som = true
+memoria = "3G"

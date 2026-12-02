@@ -1,0 +1,217 @@
+.\"
+.\" SPDX-License-Identifier: BSD-2-Clause
+.\"
+.Dd December 2, 2026
+.Dt LUME-CAIXA 8
+.Os
+.Sh NAME
+.Nm lume-caixa
+.Nd os apps da loja numa caixa, com as permissões do manifesto
+.Sh SYNOPSIS
+.Nm
+.Ar app
+.Op Ar argumento ...
+.Nm
+.Cm lista
+.Nm
+.Cm mostrar
+.Ar app
+.Nm
+.Cm apertar
+.Ar app chave valor
+.Nm
+.Cm apertar
+.Ar app
+.Cm esquecer
+.Nm
+.Cm ligar | desligar
+.Ar app
+.Nm
+.Fl -servir
+.Sh DESCRIPTION
+Cada app da loja do LumeBSD pode vir com um manifesto: um arquivo que diz o
+que ele usa.
+.Nm
+abre o app numa caixa, uma
+.Xr jail 8
+montada na hora, onde ele só tem o que o manifesto libera:
+.Bl -bullet
+.It
+o sistema, só para leitura;
+.It
+uma pasta pessoal própria do app,
+.Pa ~/.local/share/lume/caixas/ Ns Ar app ,
+no lugar da pasta pessoal (as configurações e os arquivos dele ficam ali);
+.It
+das pastas da pessoa, só as que o manifesto libera, para ler e escrever ou
+só para ler;
+.It
+a internet, só se o manifesto disser;
+.It
+a placa de vídeo, o som e a câmera, só se o manifesto disser (os outros
+dispositivos não aparecem);
+.It
+tetos de memória, de processador e de processos, pelo
+.Xr rctl 8
+(com
+.Va kern.racct.enable=1
+no
+.Pa /boot/loader.conf ,
+que o instalador já põe).
+.El
+.Pp
+O app roda com o usuário de quem o abriu, sem os grupos de administração
+.Pq wheel , operator .
+A sessão gráfica (o Wayland e o X11) e o som entram na caixa; as pastas de
+outras pessoas, o
+.Pa /tmp
+do sistema e os sockets do
+.Pa /var/run
+não.
+.Pp
+Quem monta a caixa é o serviço
+.Cm caixa
+do
+.Xr vigia 8 ,
+que roda como root e sobe no primeiro pedido:
+.Nm
+pede o serviço pelo nome
+.Pq Dq vigia pedir caixa ,
+o vigia diz ao serviço quem pediu, e o serviço monta a caixa para essa
+pessoa.
+Fechar o app, ou interromper
+.Nm ,
+fecha a caixa: a jail sai e tudo é desmontado.
+.Ss O manifesto
+O manifesto de um app fica em
+.Pa /usr/share/lume/loja/permissoes/ Ns Ar app Ns Pa .toml
+e vem com o sistema: é o teto.
+A pessoa pode apertar mais, num arquivo com as mesmas chaves em
+.Pa ~/.config/lume/permissoes/ Ns Ar app Ns Pa .toml
+.Pq ou com Cm apertar ;
+uma chave ali só vale se ficar dentro do teto (tirar a internet vale; dar
+a internet a um app que não a tem, não).
+.Bl -tag -width processos
+.It Cm nome
+O nome do app, como aparece para a pessoa.
+.It Cm comando
+O programa (procurado no PATH da caixa).
+.It Cm desktop
+O atalho do menu
+.Pq o arquivo .desktop ,
+para
+.Cm ligar .
+.It Cm pastas
+A lista das pastas da pessoa que o app vê:
+.Cm documentos , imagens , musica , videos , downloads , area-de-trabalho ,
+.Cm modelos , publico ;
+com
+.Ql :leitura
+no fim, só para ler.
+As pastas seguem o
+.Pa ~/.config/user-dirs.dirs
+da pessoa.
+.It Cm rede
+.Cm true
+ou
+.Cm false
+(o padrão): a internet.
+.It Cm gpu , som , camera
+Os dispositivos: a placa de vídeo
+.Pq Pa /dev/dri ,
+o som
+.Pq Pa /dev/dsp* ,
+a câmera
+.Pq Pa /dev/video* .
+O padrão é
+.Cm false .
+.It Cm x11
+O X11 (pelo Xwayland ou pelo Xorg); o padrão é
+.Cm true .
+.It Cm dbus
+O barramento de sessão do D-Bus; o padrão é
+.Cm false .
+.It Cm memoria
+O teto de memória, como
+.Ql \&"2G"
+ou
+.Ql \&"512M" .
+.It Cm cpu
+O teto de processador, em porcentagem de um núcleo
+.Pq 200 são dois núcleos .
+.It Cm processos
+Quantos processos o app pode ter ao mesmo tempo.
+.El
+.Ss Os comandos
+.Bl -tag -width indent
+.It Ar app Op Ar argumento ...
+Abre o app na caixa, com os argumentos (arquivos para abrir, por exemplo:
+eles precisam estar numa pasta que o app vê).
+A entrada e a saída do terminal vão para o app; o código de saída é o
+dele.
+.It Cm lista
+Os apps com manifesto e se o menu os abre pela caixa.
+.It Cm mostrar Ar app
+O que o app pode: o teto, o que a pessoa apertou e o que vale.
+.It Cm apertar Ar app chave valor
+Aperta uma permissão, no arquivo da pessoa:
+.Dl lume caixa apertar telegram camera false
+.Dl lume caixa apertar gimp pastas imagens,documentos:leitura
+.Dl lume caixa apertar calibre memoria 1G
+.It Cm apertar Ar app Cm esquecer
+Volta ao que o sistema deixa.
+.It Cm ligar | desligar Ar app
+.Pq root
+O menu passa a abrir o app pela caixa (ou deixa de abrir): o atalho dele
+ganha uma cópia em
+.Pa /var/db/lume/caixas/applications ,
+com o comando trocado por
+.Nm ,
+que vem antes do original no menu (pelo
+.Pa /etc/profile.d/lume-caixa.sh ,
+na próxima sessão).
+.It Fl -servir
+O serviço; o vigia o sobe
+.Pq Pa /etc/vigia/servicos/caixa.conf .
+.El
+.Sh FILES
+.Bl -tag -width indent -compact
+.It Pa /usr/share/lume/loja/permissoes/
+os manifestos (o teto)
+.It Pa ~/.config/lume/permissoes/
+o que a pessoa apertou
+.It Pa ~/.local/share/lume/caixas/
+as pastas próprias dos apps
+.It Pa /var/run/lume-caixa/
+as raízes das caixas abertas
+.It Pa /var/db/lume/caixas/applications/
+os atalhos dos apps ligados à caixa
+.El
+.Sh EXAMPLES
+Ver o que o Telegram pode e tirar dele a câmera:
+.Bd -literal -offset indent
+$ lume caixa mostrar telegram
+$ lume caixa apertar telegram camera false
+.Ed
+.Pp
+Fazer o menu abrir o GIMP pela caixa:
+.Dl # lume caixa ligar gimp
+.Sh SEE ALSO
+.Xr lume 1 ,
+.Xr rctl 8 ,
+.Xr jail 8 ,
+.Xr lume-loja 8 ,
+.Xr vigia 8
+.Sh HISTORY
+O
+.Nm
+apareceu no LumeBSD 2.10.
+A ideia de cada programa declarar o que usa, com o sistema guardando o
+teto, vem da documentação pública do sistema do Nintendo 3DS; nenhum
+código, formato ou nome de lá.
+.Sh CAVEATS
+Um app na caixa não abre arquivos fora das pastas que vê (ainda não há um
+seletor de arquivos que entregue um arquivo de fora).
+Programas que precisam do D-Bus do sistema ou de outros serviços em
+.Pa /var/run
+podem não funcionar na caixa.

@@ -117,6 +117,11 @@ jobs:
           ferramentas/montar pacotes --sem-dependencias qt wayland libinput libxkbcommon libudev-devd libxcb
           ferramentas/montar moldura --so-compilar freebsd qt moldura-bin
           file moldura-bin/lume-moldura
+          # A caixa dos apps (lume-caixa: jail, nullfs, rctl)
+          /usr/lib/llvm-19/bin/clang --target=x86_64-unknown-freebsd15.1 --sysroot=freebsd \
+              -fuse-ld=lld -O2 -Wall -Wextra -Werror -o lume-caixa \
+              fonte/usr.sbin/lume-caixa/lume-caixa.c -ljail
+          file lume-caixa
           # O lume-macho e o programa de teste do macOS (Mach-O)
           ferramentas/montar mac --so-compilar freebsd mac-bin
           file mac-bin/*
@@ -297,6 +302,11 @@ jobs:
         run: |
           sudo apt-get install -y -q libarchive-tools
           ferramentas/montar catalogo fonte/usr.sbin/lume-configurar/loja/catalogo
+
+      # Os manifestos de permissões (lume caixa): as chaves que o lume-caixa
+      # conhece, e cada app no catálogo.
+      - name: Manifestos da caixa
+        run: python3 tests/caixa-manifestos.py fonte/usr.sbin/lume-configurar/loja
 
       - name: Ajuda (HTML e links)
         run: |

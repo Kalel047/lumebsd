@@ -72,6 +72,15 @@ Remover marca os pacotes do programa como automáticos e deixa o
 .Xr pkg 8
 tirar só o que nada mais usa; os do desktop e os de outros programas
 instalados do catálogo ficam.
+.Pp
+Os programas com manifesto de permissões
+.Pq em Pa /usr/share/lume/loja/permissoes
+abrem pelo menu numa caixa: só veem as pastas, a internet, o som e a placa
+de vídeo que o manifesto libera
+.Pq Xr lume-caixa 8 .
+Instalar liga a caixa
+.Pq Ev LUME_SEM_CAIXA=1 deixa de fora ;
+remover desliga.
 .Sh COMMANDS
 .Bl -tag -width indent
 .It Cm lista Op Ar categoria
@@ -97,12 +106,16 @@ Sem argumento, os kits; com um, instala todos os programas dele.
 Programas, categorias e kits; o formato está no começo do arquivo.
 .It Pa /usr/share/lume/loja/atalhos
 Atalhos do menu para programas cujo pacote não traz um.
+.It Pa /usr/share/lume/loja/permissoes
+O que cada programa pode na caixa
+.Pq Xr lume-caixa 8 .
 .It Pa /var/db/lume/kits
 Os kits instalados.
 .El
 .Sh SEE ALSO
 .Xr lume 1 ,
 .Xr lume-programas 1 ,
+.Xr lume-caixa 8 ,
 .Xr lume-compat 8 ,
 .Xr lume-tempo 8 ,
 .Xr pkg 8

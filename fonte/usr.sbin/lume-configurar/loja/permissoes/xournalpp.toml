@@ -1,0 +1,11 @@
+# Xournal++ na caixa (lume caixa mostrar xournalpp). Este arquivo é o teto:
+# a pessoa pode apertar mais (lume caixa apertar), nunca afrouxar.
+nome = "Xournal++"
+comando = "xournalpp"
+desktop = "com.github.xournalpp.xournalpp.desktop"
+# Anota PDFs e grava áudio junto com as notas.
+pastas = ["documentos", "downloads", "imagens:leitura"]
+rede = false
+gpu = true
+som = true
+memoria = "2G"

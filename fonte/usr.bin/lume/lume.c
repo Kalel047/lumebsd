@@ -35,7 +35,7 @@
 #include <unistd.h>
 
 #define	LUME_NAME	"LumeBSD"
-#define	LUME_VERSION	"2.9"
+#define	LUME_VERSION	"2.10"
 #define	LUME_CODENAME	"Farol"
 #define	LUME_MARCA	"/var/db/lume/configurado"
 #define	LUME_ASSISTENTE	"/usr/sbin/lume-configurar"
@@ -50,6 +50,7 @@
 static const char *scripts[] = {
 	"configurar", "hardware", "video", "wifi", "desktop", "instalar",
 	"tema", "atualizar", "tempo", "loja", "compat", "ajuda", "recuperar",
+	"caixa",
 };
 #define	VIGIA_SOCKET	"/var/run/vigia.sock"
 
@@ -407,6 +408,7 @@ usage(void)
 	    "     lume recuperar\n"
 	    "     lume loja [lista | procurar | info | instalar | remover | kit]\n"
 	    "     lume compat [linux ligar | windows | abrir ARQUIVO]\n"
+	    "     lume caixa [APP | lista | mostrar APP | apertar APP CHAVE VALOR]\n"
 	    "     lume ajuda [programas | trocando | windows | wifi | problemas]\n"
 	    "     lume atributo ARQUIVO [NOME[=VALOR]...] | procurar CONDIÇÃO...\n");
 	exit(1);
