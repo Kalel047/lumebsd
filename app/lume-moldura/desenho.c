@@ -177,21 +177,24 @@ na_seta(float x, float y)
 static void
 fazer_seta(struct moldura *m)
 {
-	enum { W = 20, H = 28 };
-	unsigned char px[W * H * 4];
+	/* Desenhada no tamanho da escala (nítida numa tela 2x). */
+	const int e = m->escala, W = 20 * e, H = 28 * e;
+	unsigned char *px = malloc((size_t)(W * H * 4));
+	if (px == NULL)
+		return;
 	for (int y = 0; y < H; y++)
 		for (int x = 0; x < W; x++) {
 			int dentro = 0, perto = 0;
 			for (int sy = 0; sy < 4; sy++)
 				for (int sx = 0; sx < 4; sx++) {
-					float X = x + (sx + 0.5f) / 4, Y = y + (sy + 0.5f) / 4;
+					float X = (x + (sx + 0.5f) / 4) / e, Y = (y + (sy + 0.5f) / 4) / e;
 					if (na_seta(X, Y))
 						dentro++;
 					/* a borda: a seta engordada de 1,3 pixel */
 					bool b = false;
 					for (int k = 0; k < 8 && !b; k++) {
 						float ang = k * 0.785398f;
-						b = na_seta(X + 1.3f * cosf(ang), Y + 1.3f * sinf(ang));
+						b = na_seta(X + 1.3f / e * cosf(ang), Y + 1.3f / e * sinf(ang));
 					}
 					if (b || na_seta(X, Y))
 						perto++;
@@ -207,6 +210,7 @@ fazer_seta(struct moldura *m)
 	glGenTextures(1, &m->tex_seta);
 	glBindTexture(GL_TEXTURE_2D, m->tex_seta);
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, W, H, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+	free(px);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 }
@@ -270,9 +274,12 @@ desenho_iniciar(struct moldura *m)
 	glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void *)(2 * sizeof(float)));
 	glBindVertexArray(0);
 
-	alvo(&m->fb_quadro, &m->tex_quadro, m->w, m->h);
-	alvo(&m->fb_hist[0], &m->tex_hist[0], m->w, m->h);
-	alvo(&m->fb_hist[1], &m->tex_hist[1], m->w, m->h);
+	/* As texturas da tela são em pixels de verdade (m->pw x m->ph); o
+	 * resto do desenho é em pixels lógicos (m->w x m->h), que a escala
+	 * (1 ou 2) multiplica. */
+	alvo(&m->fb_quadro, &m->tex_quadro, m->pw, m->ph);
+	alvo(&m->fb_hist[0], &m->tex_hist[0], m->pw, m->ph);
+	alvo(&m->fb_hist[1], &m->tex_hist[1], m->pw, m->ph);
 	m->hist_limpo = true;
 	fazer_seta(m);
 
@@ -281,15 +288,16 @@ desenho_iniciar(struct moldura *m)
 		fprintf(stderr, "lume-moldura: nenhuma fonte (LUME_MOLDURA_FONTE)\n");
 		return false;
 	}
-	m->mot_barra = criar_motor(m, m->w, BARRA);
-	m->mot_painel = criar_motor(m, m->w, PAINEL);
-	m->mot_menu = criar_motor(m, MENU_W, MENU_ITEM + 8 + (MENU_ITENS + 1) * MENU_ITEM + 8);
+	int e = m->escala;
+	m->mot_barra = criar_motor(m, m->pw, BARRA * e);
+	m->mot_painel = criar_motor(m, m->pw, PAINEL * e);
+	m->mot_menu = criar_motor(m, MENU_W * e, (MENU_ITEM + 8 + (MENU_ITENS + 1) * MENU_ITEM + 8) * e);
 	if (!m->mot_barra || !m->mot_painel || !m->mot_menu)
 		return false;
 	GLuint fb;
-	alvo(&fb, &m->painel_tex, m->w, PAINEL);
+	alvo(&fb, &m->painel_tex, m->pw, PAINEL * e);
 	glDeleteFramebuffers(1, &fb);
-	alvo(&fb, &m->menu_tex, MENU_W, MENU_ITEM + 8 + (MENU_ITENS + 1) * MENU_ITEM + 8);
+	alvo(&fb, &m->menu_tex, MENU_W * e, (MENU_ITEM + 8 + (MENU_ITENS + 1) * MENU_ITEM + 8) * e);
 	glDeleteFramebuffers(1, &fb);
 	m->painel_sujo = m->menu_sujo = true;
 	m->ultimo_quadro = motor_saida_agora_ms();
@@ -322,7 +330,7 @@ caber(motor_fonte *f, const char *texto, float tam, float largura, char *saida, 
 }
 
 static void
-renderizar(motor *mot, const motor_cena *c, GLuint tex)
+renderizar(struct moldura *m, motor *mot, const motor_cena *c, GLuint tex)
 {
 	GLuint fb;
 	glGenFramebuffers(1, &fb);
@@ -330,7 +338,7 @@ renderizar(motor *mot, const motor_cena *c, GLuint tex)
 	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
 	motor_cena_enviar(mot, c);
 	motor_reiniciar_historico(mot);
-	motor_quadro(mot, 1.0f, 0, 0, 16);
+	motor_quadro(mot, (float)m->escala, 0, 0, 16);
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 	glDeleteFramebuffers(1, &fb);
 }
@@ -370,7 +378,7 @@ desenhar_barra(struct moldura *m, struct janela *j)
 		w = m->w;
 	if (!j->barra_tex) {
 		GLuint fb;
-		alvo(&fb, &j->barra_tex, m->w, BARRA);
+		alvo(&fb, &j->barra_tex, m->pw, BARRA * m->escala);
 		glDeleteFramebuffers(1, &fb);
 	}
 	motor_cena_iniciar(&c);
@@ -407,7 +415,7 @@ desenhar_barra(struct moldura *m, struct janela *j)
 	/* O fio de baixo. */
 	motor_cena_retangulo(&c, 0, BARRA - 1, (float)w, 1);
 	motor_cena_pintar(&c, 0, 0, 0, 0.30f);
-	renderizar(m->mot_barra, &c, j->barra_tex);
+	renderizar(m, m->mot_barra, &c, j->barra_tex);
 	motor_cena_liberar(&c);
 	j->barra_w = w;
 	j->barra_suja = false;
@@ -452,7 +460,7 @@ desenhar_painel(struct moldura *m)
 	motor_cena_texto(&c, m->fonte, t, m->w - lt - 14, 20, 14, 0, 0, 0, 0, 0, 0.9f);
 	motor_cena_retangulo(&c, 0, PAINEL - 1, (float)m->w, 1);
 	motor_cena_pintar(&c, 0, 0, 0, 0.30f);
-	renderizar(m->mot_painel, &c, m->painel_tex);
+	renderizar(m, m->mot_painel, &c, m->painel_tex);
 	motor_cena_liberar(&c);
 	m->painel_sujo = false;
 }
@@ -490,7 +498,7 @@ desenhar_menu(struct moldura *m)
 		}
 	}
 	contorno(&c, 0, 0, MENU_W, (float)alt, 1.2f, 0.6f);
-	renderizar(m->mot_menu, &c, m->menu_tex);
+	renderizar(m, m->mot_menu, &c, m->menu_tex);
 	motor_cena_liberar(&c);
 	m->menu_sujo = false;
 }
@@ -619,7 +627,7 @@ desenho_quadro(struct moldura *m)
 			desenhar_barra(m, j);
 
 	glBindFramebuffer(GL_FRAMEBUFFER, m->fb_quadro);
-	glViewport(0, 0, m->w, m->h);
+	glViewport(0, 0, m->pw, m->ph);
 	glDisable(GL_DEPTH_TEST);
 	glDisable(GL_BLEND);
 	usar(m, m->p_fundo);
@@ -705,7 +713,7 @@ desenho_quadro(struct moldura *m)
 	GLuint tela = m->drm ? 0 : m->tela.fb;
 	glBindFramebuffer(GL_READ_FRAMEBUFFER, m->fb_hist[m->lido]);
 	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, tela);
-	glBlitFramebuffer(0, 0, m->w, m->h, 0, 0, m->w, m->h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+	glBlitFramebuffer(0, 0, m->pw, m->ph, 0, 0, m->pw, m->ph, GL_COLOR_BUFFER_BIT, GL_NEAREST);
 	glBindFramebuffer(GL_FRAMEBUFFER, tela);
 	glEnable(GL_BLEND);
 	glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);

@@ -247,7 +247,9 @@ struct moldura {
 	saida tela;
 	bool drm;
 	bool vt_ativa;
-	int w, h;
+	int w, h;			/* a tela em pixels lógicos */
+	int pw, ph;			/* em pixels de verdade */
+	int escala;			/* 1 ou 2 (as telas de alta densidade) */
 	float hz;
 	int tty;
 
@@ -337,6 +339,7 @@ struct moldura {
 
 	/* a configuração (~/.config/lume/moldura) */
 	char teclado[64], variante[64];
+	int escala_config;		/* 0: automática */
 	char terminal[256];
 	char excecoes[64][48];
 	int nexcecoes;

@@ -150,6 +150,8 @@ ler_config(struct moldura *m, const char *caminho)
 			m->grao = strtof(v, NULL);
 		else if (strcmp(k, "viscosidade") == 0)
 			m->viscosidade = strtof(v, NULL);
+		else if (strcmp(k, "escala") == 0)
+			m->escala_config = strcmp(v, "auto") == 0 ? 0 : atoi(v);
 		else if (strcmp(k, "tema") == 0)
 			m->noite = strcmp(v, "noite") == 0;
 		else if (strcmp(k, "cores") == 0 && m->nexcecoes < 64)
@@ -223,9 +225,11 @@ responder(struct moldura *m, int c, char *linha)
 			if (!j->mapeada)
 				continue;
 			int pn = j->pilha ? j->pilha->n : 0;
-			dprintf(c, "%d\t%s\t%s\t%d\t%d\t%d\t%d\t%s\tpilha=%d\ttinta=%.0f\n", j->id,
-			    j->app, j->titulo, j->x, j->y, janelas_largura(j), janelas_altura(j),
-			    estado_janela(m, j, est, sizeof(est)), pn, j->tinta);
+			struct sup *s = janela_sup(j);
+			dprintf(c, "%d\t%s\t%s\t%d\t%d\t%d\t%d\t%s\tpilha=%d\ttinta=%.0f\tbuffer=%dx%d@%d\n",
+			    j->id, j->app, j->titulo, j->x, j->y, janelas_largura(j), janelas_altura(j),
+			    estado_janela(m, j, est, sizeof(est)), pn, j->tinta, s ? s->tw : 0,
+			    s ? s->th : 0, s ? s->escala : 0);
 		}
 		dprintf(c, "fim\n");
 	} else if (strcmp(verbo, "estado") == 0) {
@@ -239,8 +243,8 @@ responder(struct moldura *m, int c, char *linha)
 			np += p->mapeado;
 		wl_list_for_each(xj, &m->xjans, link)
 			np += xj->solta && xj->mapeada_x && xj->s != NULL;
-		dprintf(c, "ok tela=%dx%d hz=%.0f saida=%s janelas=%d menus=%d menu=%s tinta=%s "
-		    "ponteiro=%.0f,%.0f teclado=%s%s%s socket=%s x11=%s soltos=%d\n", m->w, m->h, m->hz,
+		dprintf(c, "ok escala=%d tela=%dx%d hz=%.0f saida=%s janelas=%d menus=%d menu=%s tinta=%s "
+		    "ponteiro=%.0f,%.0f teclado=%s%s%s socket=%s x11=%s soltos=%d\n", m->escala, m->w, m->h, m->hz,
 		    m->drm ? "drm" : "sem-tela", n, np, m->menu_aberto ? "aberto" : "fechado",
 		    m->tinta_ligada ? "sim" : "nao", m->px, m->py,
 		    m->teclado[0] ? m->teclado : "us", m->variante[0] ? ":" : "", m->variante,

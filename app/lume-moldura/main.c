@@ -280,7 +280,7 @@ uso(void)
 	    "uso: lume-moldura [--sessao] [--dispositivo /dev/dri/cardN] [--socket NOME]\n"
 	    "                  [--executar COMANDO]...\n"
 	    "     lume-moldura --sem-tela LxA [--entrada] [--socket NOME] [--executar ...]\n"
-	    "     (--sem-x: sem o Xwayland)\n"
+	    "     (--sem-x: sem o Xwayland; --escala 1|2: as telas de alta densidade)\n"
 	    "     lume-moldura --foto ARQ | --janelas | --estado | --tecla COMBO | ...\n"
 	    "(man lume-moldura)\n");
 	exit(2);
@@ -292,7 +292,7 @@ main(int argc, char **argv)
 	static struct moldura mold;
 	struct moldura *m = &mold;
 	const char *dispositivo = NULL, *socket = NULL, *executar[16];
-	int nexecutar = 0, sw = 0, sh = 0;
+	int nexecutar = 0, sw = 0, sh = 0, escala = 0;
 	bool com_sessao = false, entrada = false, com_x = true;
 
 	setlocale(LC_ALL, "");
@@ -300,7 +300,7 @@ main(int argc, char **argv)
 	    strcmp(argv[1], "--sem-tela") != 0 && strcmp(argv[1], "--sessao") != 0 &&
 	    strcmp(argv[1], "--dispositivo") != 0 && strcmp(argv[1], "--socket") != 0 &&
 	    strcmp(argv[1], "--executar") != 0 && strcmp(argv[1], "--entrada") != 0 &&
-	    strcmp(argv[1], "--sem-x") != 0) {
+	    strcmp(argv[1], "--sem-x") != 0 && strcmp(argv[1], "--escala") != 0) {
 		if (strcmp(argv[1], "--ajuda") == 0 || strcmp(argv[1], "--help") == 0)
 			uso();
 		pasta_runtime();
@@ -322,6 +322,10 @@ main(int argc, char **argv)
 			entrada = true;
 		} else if (strcmp(argv[i], "--sem-x") == 0) {
 			com_x = false;
+		} else if (strcmp(argv[i], "--escala") == 0 && i + 1 < argc) {
+			escala = atoi(argv[++i]);
+			if (escala < 1 || escala > 2)
+				uso();
 		} else {
 			uso();
 		}
@@ -357,8 +361,16 @@ main(int argc, char **argv)
 		m->hz = m->tela.hz;
 		entrada = true;
 	}
-	m->w = m->tela.w;
-	m->h = m->tela.h;
+	/* A escala: a da configuração (escala = 1 ou 2), a da opção, ou
+	 * automática (2 nas telas de 3200 pixels de largura ou mais). */
+	m->pw = m->tela.w;
+	m->ph = m->tela.h;
+	m->escala = escala > 0 ? escala : m->escala_config > 0 ? m->escala_config :
+	    (m->pw >= 3200 ? 2 : 1);
+	if (m->escala > 2)
+		m->escala = 2;
+	m->w = m->pw / m->escala;
+	m->h = m->ph / m->escala;
 	m->px = m->w / 2.0;
 	m->py = m->h / 2.0;
 	m->vt_ativa = true;
@@ -418,8 +430,8 @@ main(int argc, char **argv)
 #endif
 	}
 
-	printf("lume-moldura %s: %dx%d a %.0f Hz (%s), socket %s\n", VERSAO_MOLDURA, m->w,
-	    m->h, m->hz, m->drm ? "DRM/KMS" : "sem tela", m->nome_socket);
+	printf("lume-moldura %s: %dx%d a %.0f Hz, escala %d (%s), socket %s\n", VERSAO_MOLDURA,
+	    m->pw, m->ph, m->hz, m->escala, m->drm ? "DRM/KMS" : "sem tela", m->nome_socket);
 	fflush(stdout);
 	if (com_sessao)
 		sessao(m);

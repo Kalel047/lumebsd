@@ -15,7 +15,8 @@
 #   - um programa do X11 (o xterm, pelo Xwayland): a moldura, o teclado (um
 #     comando que cria um arquivo), o menu solto dele (Ctrl+clique), a pilha
 #     com uma janela Wayland e Alt+F4 (WM_DELETE_WINDOW);
-#   - --sair encerra.
+#   - --sair encerra;
+#   - numa tela 2560x1600 com escala 2, o Qt desenha em buffers 2x.
 #
 #   sh tests/moldura.sh LUME-MOLDURA PASTA LUME-PAGINAS LUME-SOM
 set -eu
@@ -209,6 +210,31 @@ fi
 # 10. Sair.
 m --sair
 if espera 10 sh -c "! kill -0 $PID 2>/dev/null"; then ok "--sair encerrou"; else falhou "não saiu"; fi
+trap - EXIT
+
+# 11. Uma tela de alta densidade: 2560x1600 com escala 2. A tela lógica é
+# 1280x800, e o Qt desenha o Som em buffers 2x (buffer_scale 2).
+export WAYLAND_DISPLAY=lume-teste-2x
+"$MOLDURA" --sem-tela 2560x1600 --escala 2 --sem-x --socket lume-teste-2x > "$PASTA/moldura-2x.log" 2>&1 &
+PID=$!
+trap 'kill $PID 2>/dev/null || true' EXIT
+espera 20 test -S "$XDG_RUNTIME_DIR/lume-teste-2x.lume" || { cat "$PASTA/moldura-2x.log"; exit 1; }
+if [ "$(campo_estado escala)" = 2 ] && [ "$(campo_estado tela)" = 1280x800 ]; then ok "escala 2: a tela lógica é 1280x800"; else falhou "a escala ($(estado))"; fi
+m --abrir "$SOM"
+if espera 30 tem_janela "Som"; then
+	b=$(janelas | awk -F'\t' '$2 == "lume-som" { print $11 }')
+	w=$(janelas | awk -F'\t' '$2 == "lume-som" { print $6 }')
+	case "$b" in
+	buffer=$((w * 2))x*@2) ok "o Som desenha em 2x ($b para $w pixels lógicos)" ;;
+	*) falhou "o Som não desenhou em 2x ($b, largura $w)" ;;
+	esac
+else
+	falhou "o Som não abriu na tela 2x"
+fi
+m --mover 400 300
+m --foto "$PASTA/moldura-9-escala-2.png"
+m --sair
+espera 10 sh -c "! kill -0 $PID 2>/dev/null" || true
 trap - EXIT
 echo
 if [ $falhas -eq 0 ]; then echo "moldura: tudo certo"; else echo "moldura: $falhas falha(s)"; cat "$PASTA/moldura.log"; exit 1; fi

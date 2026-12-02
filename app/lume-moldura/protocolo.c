@@ -442,13 +442,13 @@ static const struct wl_output_interface saida_impl = {
 static void
 saida_mandar(struct moldura *m, struct wl_resource *r)
 {
-	int mm_w = m->w * 254 / 960, mm_h = m->h * 254 / 960;	/* 96 dpi */
+	int mm_w = m->pw * 254 / (960 * m->escala), mm_h = m->ph * 254 / (960 * m->escala);
 	wl_output_send_geometry(r, 0, 0, mm_w, mm_h, WL_OUTPUT_SUBPIXEL_UNKNOWN,
 	    "LumeBSD", m->drm ? "monitor" : "sem tela", WL_OUTPUT_TRANSFORM_NORMAL);
 	wl_output_send_mode(r, WL_OUTPUT_MODE_CURRENT | WL_OUTPUT_MODE_PREFERRED,
-	    m->w, m->h, (int32_t)(m->hz * 1000));
+	    m->pw, m->ph, (int32_t)(m->hz * 1000));
 	if (wl_resource_get_version(r) >= WL_OUTPUT_SCALE_SINCE_VERSION)
-		wl_output_send_scale(r, 1);
+		wl_output_send_scale(r, m->escala);
 	if (wl_resource_get_version(r) >= WL_OUTPUT_DONE_SINCE_VERSION)
 		wl_output_send_done(r);
 }
