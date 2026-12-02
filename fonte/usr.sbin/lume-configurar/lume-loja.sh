@@ -47,6 +47,8 @@ itens() { grep -v '^#' "$CAT" | grep -v '^@' | grep '|'; }
 # campo ID N: o campo N (1..9) do programa ID.
 campo() { itens | awk -F'|' -v id="$1" -v n="$2" '$1 == id { print $n; exit }'; }
 
+# Tem manifesto de permissões (abre numa caixa: lume caixa)?
+tem_caixa() { [ -f "/usr/share/lume/loja/permissoes/$1.toml" ] && [ -x /usr/sbin/lume-caixa ]; }
 existe() { itens | awk -F'|' -v id="$1" '$1 == id { e = 1 } END { exit !e }'; }
 
 # Os pacotes de verdade do programa (sem +linux e web:).
@@ -217,6 +219,15 @@ instalar() {
 		[ -z "$falta" ] || erro "não deu para instalar:$falta"
 		app "passo 3 3 Arrumando o menu"
 		[ $root = s ] && por_atalhos
+		# Os que têm manifesto abrem pelo menu numa caixa, só com o que o
+		# manifesto libera (lume caixa); LUME_SEM_CAIXA=1 deixa de fora.
+		if [ $root = s ] && [ -z "${LUME_SEM_CAIXA:-}" ]; then
+			for id in "$@"; do
+				tem_caixa "$id" || continue
+				/usr/sbin/lume-caixa ligar "$id" >/dev/null 2>&1 &&
+				    msg "$(campo "$id" 3) abre numa caixa (lume caixa mostrar $id)"
+			done
+		fi
 	fi
 	for id in $web_ids; do
 		criar_atalho_web "$id"
@@ -263,6 +274,9 @@ remover() {
 			pkg_com_progresso autoremove -y
 		fi
 		por_atalhos
+		for id in "$@"; do
+			tem_caixa "$id" && /usr/sbin/lume-caixa desligar "$id" >/dev/null 2>&1
+		done
 	fi
 	app "progresso 100"
 	ok "Removido: $*"
@@ -344,6 +358,9 @@ info() {
 		echo "  Pacotes: $(pacotes_de "$1" | tr '\n' ' ')"
 		t=$(tamanho "$1")
 		[ -n "$t" ] && [ "$t" -gt 0 ] && echo "  Ocupa: cerca de $((t / 1048576)) MB a mais no disco"
+	fi
+	if tem_caixa "$1"; then
+		echo "  Abre numa caixa: só vê o que o manifesto libera (lume caixa mostrar $1)"
 	fi
 	if instalado "$1"; then echo "  ✓ Instalado"; else echo "  Instalar: lume loja instalar $1"; fi
 }

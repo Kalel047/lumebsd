@@ -1,0 +1,8 @@
+# KmPlot na caixa (lume caixa mostrar kmplot). Este arquivo é o teto: a
+# pessoa pode apertar mais (lume caixa apertar), nunca afrouxar.
+nome = "KmPlot"
+comando = "kmplot"
+desktop = "org.kde.kmplot.desktop"
+pastas = ["documentos", "imagens"]
+rede = false
+memoria = "1G"

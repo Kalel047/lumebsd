@@ -1,0 +1,9 @@
+# Qalculate! na caixa (lume caixa mostrar qalculate). Este arquivo é o teto:
+# a pessoa pode apertar mais (lume caixa apertar), nunca afrouxar.
+nome = "Qalculate!"
+comando = "qalculate-qt"
+desktop = "io.github.Qalculate.qalculate-qt.desktop"
+# A internet só atualiza as cotações das moedas.
+pastas = []
+rede = true
+memoria = "1G"
