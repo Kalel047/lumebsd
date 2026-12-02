@@ -150,6 +150,8 @@ ler_config(struct moldura *m, const char *caminho)
 			m->grao = strtof(v, NULL);
 		else if (strcmp(k, "viscosidade") == 0)
 			m->viscosidade = strtof(v, NULL);
+		else if (strcmp(k, "escala") == 0)
+			m->escala_config = strcmp(v, "auto") == 0 ? 0 : atoi(v);
 		else if (strcmp(k, "tema") == 0)
 			m->noite = strcmp(v, "noite") == 0;
 		else if (strcmp(k, "cores") == 0 && m->nexcecoes < 64)
@@ -193,7 +195,7 @@ moldura_config(struct moldura *m)
 static const char *
 estado_janela(struct moldura *m, struct janela *j, char *buf, size_t n)
 {
-	snprintf(buf, n, "%s%s%s%s%s", m->ativa == j ? "ativa," : "",
+	snprintf(buf, n, "%s%s%s%s%s%s", j->xw ? "x11," : "", m->ativa == j ? "ativa," : "",
 	    j->max ? "max," : "", j->minimizada ? "minimizada," : "",
 	    j->cheia ? "cheia," : "", janelas_visivel(j) ? "visivel" : "escondida");
 	return buf;
@@ -223,25 +225,30 @@ responder(struct moldura *m, int c, char *linha)
 			if (!j->mapeada)
 				continue;
 			int pn = j->pilha ? j->pilha->n : 0;
-			dprintf(c, "%d\t%s\t%s\t%d\t%d\t%d\t%d\t%s\tpilha=%d\ttinta=%.0f\n", j->id,
-			    j->app, j->titulo, j->x, j->y, janelas_largura(j), janelas_altura(j),
-			    estado_janela(m, j, est, sizeof(est)), pn, j->tinta);
+			struct sup *s = janela_sup(j);
+			dprintf(c, "%d\t%s\t%s\t%d\t%d\t%d\t%d\t%s\tpilha=%d\ttinta=%.0f\tbuffer=%dx%d@%d%s\n",
+			    j->id, j->app, j->titulo, j->x, j->y, janelas_largura(j), janelas_altura(j),
+			    estado_janela(m, j, est, sizeof(est)), pn, j->tinta, s ? s->tw : 0,
+			    s ? s->th : 0, s ? s->escala : 0, s && s->gpu ? ",gpu" : "");
 		}
 		dprintf(c, "fim\n");
 	} else if (strcmp(verbo, "estado") == 0) {
 		int n = 0, np = 0;
 		struct janela *j;
 		struct popup *p;
+		struct xjan *xj;
 		wl_list_for_each(j, &m->janelas, link)
 			n += j->mapeada;
 		wl_list_for_each(p, &m->popups, link)
 			np += p->mapeado;
-		dprintf(c, "ok tela=%dx%d hz=%.0f saida=%s janelas=%d menus=%d menu=%s tinta=%s "
-		    "ponteiro=%.0f,%.0f teclado=%s%s%s socket=%s\n", m->w, m->h, m->hz,
+		wl_list_for_each(xj, &m->xjans, link)
+			np += xj->solta && xj->mapeada_x && xj->s != NULL;
+		dprintf(c, "ok escala=%d tela=%dx%d hz=%.0f saida=%s janelas=%d menus=%d menu=%s tinta=%s "
+		    "ponteiro=%.0f,%.0f teclado=%s%s%s socket=%s x11=%s soltos=%d\n", m->escala, m->w, m->h, m->hz,
 		    m->drm ? "drm" : "sem-tela", n, np, m->menu_aberto ? "aberto" : "fechado",
 		    m->tinta_ligada ? "sim" : "nao", m->px, m->py,
 		    m->teclado[0] ? m->teclado : "us", m->variante[0] ? ":" : "", m->variante,
-		    m->nome_socket);
+		    m->nome_socket, xwm_display(m) ? xwm_display(m) : "nao", m->soltos);
 	} else if (strcmp(verbo, "mover") == 0 && b != NULL) {
 		assento_ponteiro_mover(m, atof(a), atof(b), ms);
 		dprintf(c, "ok\n");
@@ -433,8 +440,17 @@ codigo(const char *nome)
 		{ "home", 102 }, { "end", 107 }, { "delete", 111 }, { "print", 99 },
 		{ "f1", 59 }, { "f2", 60 }, { "f3", 61 }, { "f4", 62 }, { "f5", 63 },
 		{ "f6", 64 }, { "f7", 65 }, { "f8", 66 }, { "f9", 67 }, { "f10", 68 },
-		{ "f11", 87 }, { "f12", 88 },
+		{ "f11", 87 }, { "f12", 88 }, { "menos", 12 }, { "igual", 13 },
+		{ "ponto", 52 }, { "virgula", 51 }, { "barra", 53 },
 	};
+	static const struct { char c; int k; } sinais[] = {
+		{ '-', 12 }, { '=', 13 }, { '.', 52 }, { ',', 51 }, { '/', 53 }, { ';', 39 },
+		{ '\'', 40 }, { '[', 26 }, { ']', 27 },
+	};
+	if (strlen(nome) == 1)
+		for (size_t i = 0; i < sizeof(sinais) / sizeof(sinais[0]); i++)
+			if (nome[0] == sinais[i].c)
+				return sinais[i].k;
 	static const char letras[] = "qwertyuiop\0\0\0\0asdfghjkl\0\0\0\0\0zxcvbnm";
 	for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++)
 		if (strcasecmp(nome, t[i].n) == 0)
@@ -458,6 +474,7 @@ tecla(const char *combo)
 	char copia[128];
 	int codigos[8], n = 0;
 	snprintf(copia, sizeof(copia), "%s", combo);
+	/* "+" sozinho, ou no fim ("shift++"), é a tecla do mais. */
 	for (char *ctx, *p = strtok_r(copia, "+", &ctx); p && n < 8; p = strtok_r(NULL, "+", &ctx)) {
 		int c = codigo(p);
 		if (c < 0) {
@@ -523,6 +540,16 @@ controle_cliente(int argc, char **argv)
 		return tecla(a);
 	if (strcmp(op, "--texto") == 0 && a)
 		return texto(a);
+	if ((strcmp(op, "--segurar") == 0 || strcmp(op, "--largar") == 0) && a) {
+		char k[16];
+		int cod = codigo(a);
+		if (cod < 0) {
+			fprintf(stderr, "lume-moldura: tecla desconhecida '%s'\n", a);
+			return 1;
+		}
+		snprintf(k, sizeof(k), "%d", cod);
+		return pedir("tecla %s %s\n", k, op[2] == 's' ? "1" : "0", false);
+	}
 	if (strcmp(op, "--rolar") == 0 && a)
 		return pedir("rolar %s%s\n", a, "", false);
 	if (strcmp(op, "--abrir") == 0 && a)

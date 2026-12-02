@@ -7,16 +7,26 @@
 #   - a janela abre com a moldura do servidor (xdg-decoration) e a tinta;
 #   - Ctrl+Super+E empilha duas janelas (abas); um clique na aba troca;
 #   - o teclado chega ao app (o título muda: documento modificado);
+#   - arrastar e soltar um texto (wl_data_device: oferta, ação, drop);
 #   - um menu do app (xdg_popup) abre, e um clique fora o fecha;
 #   - o menu de programas abre, procura e fecha;
 #   - minimizar e trazer de volta pelo painel; Alt+F4 fecha;
 #   - Super+T desliga a tinta (a foto muda);
-#   - --sair encerra.
+#   - um programa do X11 (o xterm, pelo Xwayland): a moldura, o teclado (um
+#     comando que cria um arquivo), o menu solto dele (Ctrl+clique), copiar e
+#     colar entre o X e o Wayland (com o xclip), a pilha com uma janela
+#     Wayland e Alt+F4 (WM_DELETE_WINDOW);
+#   - --sair encerra;
+#   - numa tela 2560x1600 com escala 2, o Qt desenha em buffers 2x.
 #
-#   sh tests/moldura.sh LUME-MOLDURA PASTA LUME-PAGINAS LUME-SOM
+#   - um buffer da GPU (dmabuf, pelo tests/dmabuf-cliente.c): a moldura
+#     importa, e as cores chegam certas (sem a tinta);
+#
+#   sh tests/moldura.sh LUME-MOLDURA PASTA LUME-PAGINAS LUME-SOM [DMABUF-CLIENTE]
 set -eu
 
 MOLDURA=$(realpath "$1"); PASTA=$2; PAGINAS=$(realpath "$3"); SOM=$(realpath "$4")
+DMABUF=${5:+$(realpath "$5")}
 mkdir -p "$PASTA"
 PASTA=$(realpath "$PASTA")
 export XDG_RUNTIME_DIR="$PASTA/rt"
@@ -110,6 +120,21 @@ sleep 1
 if espera 10 tem_janela "Sem título\*"; then ok "o texto chegou (documento modificado)"; else falhou "o teclado não chegou"; janelas; fi
 m --foto "$PASTA/moldura-3-texto.png"
 
+# 3b. Arrastar e soltar: a palavra "Ola" para a linha de baixo (o Qt
+# arrasta pelo wl_data_device, mesmo dentro do mesmo programa).
+for i in 1 2 3 4; do m --tecla enter; done
+m --texto "Fim"
+m --mover 195 226; m --clicar; m --clicar
+sleep 0.5
+m --apertar
+for p in "200 230" "215 240" "250 260" "290 280" "320 300" "330 305"; do m --mover $p; sleep 0.2; done
+sleep 0.5
+m --foto "$PASTA/moldura-3b-arrastando.png"
+m --soltar
+sleep 1
+if [ "$(campo_estado soltos)" = 1 ]; then ok "arrastar e soltar: o texto foi solto no alvo"; else falhou "o arrasto não terminou ($(estado))"; fi
+m --foto "$PASTA/moldura-3c-solto.png"
+
 # 4. Um menu do app (xdg_popup): Inserir.
 m --mover 133 77; m --clicar
 sleep 1
@@ -157,9 +182,110 @@ m --ativar "$(janelas | awk -F'\t' '$2 == "lume-som" { print $1 }')"
 m --tecla alt+f4
 if espera 10 sh -c "! \"$MOLDURA\" --janelas | grep -q lume-som"; then ok "Alt+F4 fechou o Som"; else falhou "Alt+F4 não fechou"; fi
 
-# 9. Sair.
+# 9. O X11: o xterm pelo Xwayland.
+if [ "$(campo_estado x11)" != nao ] && command -v xterm >/dev/null; then
+	ok "o Xwayland abriu ($(campo_estado x11))"
+	m --abrir "xterm -T Terminal-X11"
+	if espera 30 tem_janela "x11,"; then ok "o xterm abriu com a moldura"; else falhou "o xterm não abriu"; janelas; fi
+	sleep 2
+	rm -f "$PASTA/do-xterm"
+	m --texto "touch $PASTA/do-xterm"
+	m --tecla enter
+	if espera 10 test -e "$PASTA/do-xterm"; then ok "o teclado chegou ao xterm"; else falhou "o teclado não chegou ao xterm"; fi
+	X=$(janelas | awk -F'\t' '/x11,/ { print $4 + 100, $5 + 100 }')
+	m --mover ${X% *} ${X#* }
+	m --segurar ctrl; m --apertar
+	sleep 1
+	if [ "$(campo_estado menus)" = 1 ]; then ok "o menu solto do xterm (Ctrl+clique) abriu"; else falhou "o menu do xterm não abriu"; fi
+	m --foto "$PASTA/moldura-8-x11.png"
+	m --mover 1200 780; m --soltar; m --largar ctrl
+	sleep 1
+	if [ "$(campo_estado menus)" = 0 ]; then ok "soltar fora fechou o menu"; else falhou "o menu do xterm não fechou"; fi
+	# A área de transferência entre o X e o Wayland: o xclip copia no X,
+	# o Páginas cola (Wayland); o Páginas copia a palavra, o xclip lê.
+	if command -v xclip >/dev/null; then
+		m --ativar "$(janelas | awk -F'\t' '$2 == "lume-paginas" { print $1 }')"
+		m --tecla ctrl+end; m --tecla enter
+		printf 'DoX%s' "$$" | DISPLAY=$(campo_estado x11) timeout 20 xclip -selection clipboard -loops 1 &
+		XP=$!
+		sleep 1
+		m --tecla ctrl+v
+		wait $XP || true
+		m --tecla ctrl+shift+esquerda; m --tecla ctrl+c
+		sleep 1
+		volta=$(DISPLAY=$(campo_estado x11) timeout 5 xclip -o -selection clipboard 2>/dev/null || true)
+		if [ "$volta" = "DoX$$" ]; then ok "copiar e colar: do X ao Wayland e de volta ($volta)"; else falhou "a área de transferência entre o X e o Wayland ('$volta')"; fi
+	fi
+	m --ativar "$(janelas | awk -F'\t' '$2 == "lume-paginas" { print $1 }')"
+	m --tecla ctrl+super+e
+	sleep 1
+	if janelas | grep "x11," | grep -q "pilha=2"; then ok "o xterm e o Páginas numa pilha"; else falhou "o xterm não empilhou"; janelas; fi
+	m --ativar "$(janelas | awk -F'\t' '/x11,/ { print $1 }')"
+	m --tecla alt+f4
+	if espera 10 sh -c "! \"$MOLDURA\" --janelas | grep -q x11,"; then ok "Alt+F4 fechou o xterm"; else falhou "Alt+F4 não fechou o xterm"; fi
+else
+	falhou "sem o Xwayland ou o xterm"
+fi
+
+# 9b. Um buffer da GPU (dmabuf): faixas vermelha, verde e azul.
+if [ -n "$DMABUF" ]; then
+	m --abrir "$DMABUF 300 200"
+	if espera 20 tem_janela "dmabuf-cliente"; then
+		b=$(janelas | awk -F'\t' '$2 == "dmabuf-cliente" { print $11 }')
+		case "$b" in
+		*,gpu) ok "o dmabuf foi importado ($b)" ;;
+		*) falhou "o dmabuf não foi importado ($b)" ;;
+		esac
+		m --tinta nao
+		sleep 0.5
+		m --foto "$PASTA/moldura-dmabuf.png"
+		m --tinta sim
+		set -- $(janelas | awk -F'\t' '$2 == "dmabuf-cliente" { print $4, $5 }')
+		cores=$(python3 "$(dirname "$0")/pixel.py" "$PASTA/moldura-dmabuf.png" \
+		    $(($1 + 50)) $(($2 + 100)) $(($1 + 150)) $(($2 + 100)) $(($1 + 250)) $(($2 + 100)) | tr '\n' ' ')
+		echo "    cores: $cores"
+		set -- $cores
+		if [ "$1" -gt 150 ] && [ "$2" -lt 80 ] && [ "$5" -gt 120 ] && [ "$4" -lt 80 ] &&
+		    [ "$9" -gt 150 ] && [ "$7" -lt 80 ]; then
+			ok "as cores do dmabuf chegaram certas"
+		else
+			falhou "as cores do dmabuf"
+		fi
+		m --ativar "$(janelas | awk -F'\t' '$2 == "dmabuf-cliente" { print $1 }')"
+		m --tecla alt+f4
+	else
+		falhou "o cliente do dmabuf não abriu"
+	fi
+fi
+
+# 10. Sair.
 m --sair
 if espera 10 sh -c "! kill -0 $PID 2>/dev/null"; then ok "--sair encerrou"; else falhou "não saiu"; fi
+trap - EXIT
+
+# 11. Uma tela de alta densidade: 2560x1600 com escala 2. A tela lógica é
+# 1280x800, e o Qt desenha o Som em buffers 2x (buffer_scale 2).
+export WAYLAND_DISPLAY=lume-teste-2x
+"$MOLDURA" --sem-tela 2560x1600 --escala 2 --sem-x --socket lume-teste-2x > "$PASTA/moldura-2x.log" 2>&1 &
+PID=$!
+trap 'kill $PID 2>/dev/null || true' EXIT
+espera 20 test -S "$XDG_RUNTIME_DIR/lume-teste-2x.lume" || { cat "$PASTA/moldura-2x.log"; exit 1; }
+if [ "$(campo_estado escala)" = 2 ] && [ "$(campo_estado tela)" = 1280x800 ]; then ok "escala 2: a tela lógica é 1280x800"; else falhou "a escala ($(estado))"; fi
+m --abrir "$SOM"
+if espera 30 tem_janela "Som"; then
+	b=$(janelas | awk -F'\t' '$2 == "lume-som" { print $11 }')
+	w=$(janelas | awk -F'\t' '$2 == "lume-som" { print $6 }')
+	case "$b" in
+	buffer=$((w * 2))x*@2) ok "o Som desenha em 2x ($b para $w pixels lógicos)" ;;
+	*) falhou "o Som não desenhou em 2x ($b, largura $w)" ;;
+	esac
+else
+	falhou "o Som não abriu na tela 2x"
+fi
+m --mover 400 300
+m --foto "$PASTA/moldura-9-escala-2.png"
+m --sair
+espera 10 sh -c "! kill -0 $PID 2>/dev/null" || true
 trap - EXIT
 echo
 if [ $falhas -eq 0 ]; then echo "moldura: tudo certo"; else echo "moldura: $falhas falha(s)"; cat "$PASTA/moldura.log"; exit 1; fi
