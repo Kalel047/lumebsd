@@ -582,8 +582,12 @@ oferta_receber(struct wl_client *c, struct wl_resource *r, const char *tipo, int
 {
 	struct moldura *m = wl_resource_get_user_data(r);
 	(void)c;
-	if (m->selecao != NULL)
+	if (m->selecao != NULL && m->selecao->res != NULL)
 		wl_data_source_send_send(m->selecao->res, tipo, fd);
+	else if (m->selecao != NULL && m->selecao->enviar != NULL) {
+		m->selecao->enviar(m->selecao, tipo, fd);
+		return;	/* a fonte fica com o fd */
+	}
 	close(fd);
 }
 
@@ -649,6 +653,7 @@ assento_fonte_morreu(struct moldura *m, struct fonte_dados *f)
 	m->selecao = NULL;
 	if (m->foco_t != NULL)
 		mandar_selecao(m, wl_resource_get_client(m->foco_t->res));
+	xwm_selecao_mudou(m);
 }
 
 /* --- arrastar e soltar ------------------------------------------------------
@@ -911,12 +916,24 @@ disp_selecao(struct wl_client *c, struct wl_resource *r, struct wl_resource *fon
     uint32_t ser)
 {
 	struct moldura *m = wl_resource_get_user_data(r);
-	struct fonte_dados *f = fonte ? wl_resource_get_user_data(fonte) : NULL;
 	(void)c; (void)ser;
+	assento_selecao(m, fonte ? wl_resource_get_user_data(fonte) : NULL);
+	xwm_selecao_mudou(m);
+}
+
+/* A seleção nova (de um programa Wayland ou do X11): a anterior é
+ * cancelada, e o programa com o teclado recebe a oferta. */
+void
+assento_selecao(struct moldura *m, struct fonte_dados *f)
+{
 	if (m->selecao == f)
 		return;
-	if (m->selecao != NULL)
-		wl_data_source_send_cancelled(m->selecao->res);
+	if (m->selecao != NULL) {
+		if (m->selecao->res != NULL)
+			wl_data_source_send_cancelled(m->selecao->res);
+		else if (m->selecao->cancelar != NULL)
+			m->selecao->cancelar(m->selecao);
+	}
 	m->selecao = f;
 	if (m->foco_t != NULL)
 		mandar_selecao(m, wl_resource_get_client(m->foco_t->res));

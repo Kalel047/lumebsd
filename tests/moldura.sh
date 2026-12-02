@@ -13,8 +13,9 @@
 #   - minimizar e trazer de volta pelo painel; Alt+F4 fecha;
 #   - Super+T desliga a tinta (a foto muda);
 #   - um programa do X11 (o xterm, pelo Xwayland): a moldura, o teclado (um
-#     comando que cria um arquivo), o menu solto dele (Ctrl+clique), a pilha
-#     com uma janela Wayland e Alt+F4 (WM_DELETE_WINDOW);
+#     comando que cria um arquivo), o menu solto dele (Ctrl+clique), copiar e
+#     colar entre o X e o Wayland (com o xclip), a pilha com uma janela
+#     Wayland e Alt+F4 (WM_DELETE_WINDOW);
 #   - --sair encerra;
 #   - numa tela 2560x1600 com escala 2, o Qt desenha em buffers 2x.
 #
@@ -200,6 +201,21 @@ if [ "$(campo_estado x11)" != nao ] && command -v xterm >/dev/null; then
 	m --mover 1200 780; m --soltar; m --largar ctrl
 	sleep 1
 	if [ "$(campo_estado menus)" = 0 ]; then ok "soltar fora fechou o menu"; else falhou "o menu do xterm não fechou"; fi
+	# A área de transferência entre o X e o Wayland: o xclip copia no X,
+	# o Páginas cola (Wayland); o Páginas copia a palavra, o xclip lê.
+	if command -v xclip >/dev/null; then
+		m --ativar "$(janelas | awk -F'\t' '$2 == "lume-paginas" { print $1 }')"
+		m --tecla ctrl+end; m --tecla enter
+		printf 'DoX%s' "$$" | DISPLAY=$(campo_estado x11) timeout 20 xclip -selection clipboard -loops 1 &
+		XP=$!
+		sleep 1
+		m --tecla ctrl+v
+		wait $XP || true
+		m --tecla ctrl+shift+esquerda; m --tecla ctrl+c
+		sleep 1
+		volta=$(DISPLAY=$(campo_estado x11) timeout 5 xclip -o -selection clipboard 2>/dev/null || true)
+		if [ "$volta" = "DoX$$" ]; then ok "copiar e colar: do X ao Wayland e de volta ($volta)"; else falhou "a área de transferência entre o X e o Wayland ('$volta')"; fi
+	fi
 	m --ativar "$(janelas | awk -F'\t' '$2 == "lume-paginas" { print $1 }')"
 	m --tecla ctrl+super+e
 	sleep 1

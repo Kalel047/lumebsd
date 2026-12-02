@@ -247,7 +247,7 @@ jobs:
         if: matrix.base == 'fixado'
         run: |
           sudo apt-get install -y -q libwayland-dev libwayland-bin libinput-dev \
-              libxkbcommon-dev qt6-wayland xwayland xterm libxcb1-dev libxcb-composite0-dev
+              libxkbcommon-dev qt6-wayland xwayland xterm xclip libxcb1-dev libxcb-composite0-dev libxcb-xfixes0-dev
           G=moldura-gerado; mkdir -p $G
           for x in $(cd app/lume-moldura/protocolos && ls *.xml | sed 's/[.]xml$//'); do
             wayland-scanner server-header app/lume-moldura/protocolos/$x.xml $G/$x-protocol.h
@@ -260,7 +260,7 @@ jobs:
               $(pkg-config --cflags libdrm wayland-server libinput xkbcommon xcb) \
               -o lume-moldura app/lume-moldura/*.c $G/*-protocol.c \
               -Lapp/lume-motor -llume-motor -Wl,-rpath,$PWD/app/lume-motor \
-              -lwayland-server -linput -lxkbcommon -lxcb -lxcb-composite -ldrm -lEGL -lGLESv2 -lm
+              -lwayland-server -linput -lxkbcommon -lxcb -lxcb-composite -lxcb-xfixes -ldrm -lEGL -lGLESv2 -lm
           for a in lume-paginas lume-som; do
             l=; [ $a = lume-paginas ] && l=-lz
             g++ -std=c++17 -O1 -fPIC $(pkg-config --cflags Qt6Widgets) app/$a/main.cpp \

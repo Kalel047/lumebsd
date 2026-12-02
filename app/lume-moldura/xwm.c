@@ -16,8 +16,11 @@
  * fala Wayland por outro (WAYLAND_SOCKET). Ele escolhe o número do display
  * e o escreve no -displayfd; então a sessão ganha DISPLAY=:N.
  *
- * Ainda não: a área de transferência entre o X e o Wayland, e arrastar e
- * soltar entre os dois mundos.
+ * A área de transferência passa de um mundo ao outro (só texto): quando um
+ * programa X copia, a moldura vira a fonte Wayland dele (e pede os dados ao
+ * X na hora de colar); quando um programa Wayland copia, a moldura vira a
+ * dona da seleção CLIPBOARD no X. Ainda não: arrastar e soltar entre os
+ * dois mundos.
  */
 #include <sys/socket.h>
 #include <sys/types.h>
@@ -34,6 +37,7 @@
 
 #include <xcb/composite.h>
 #include <xcb/xcb.h>
+#include <xcb/xfixes.h>
 
 #include "moldura.h"
 
@@ -69,6 +73,12 @@ enum {
 	A_NET_CLIENT_LIST,
 	A_NET_WM_CM_S0,
 	A_MOTIF_WM_HINTS,
+	A_CLIPBOARD,
+	A_TARGETS,
+	A_TEXT,
+	A_TEXTO_MIME,
+	A_LUME_SELECAO,
+	A_INCR,
 	N_ATOMOS
 };
 
@@ -83,7 +93,20 @@ static const char *NOMES[N_ATOMOS] = {
 	"_NET_WM_WINDOW_TYPE_COMBO", "_NET_WM_WINDOW_TYPE_DND",
 	"_NET_WM_WINDOW_TYPE_NOTIFICATION", "_NET_ACTIVE_WINDOW", "_NET_SUPPORTED",
 	"_NET_SUPPORTING_WM_CHECK", "_NET_WM_MOVERESIZE", "_NET_CLIENT_LIST",
-	"_NET_WM_CM_S0", "_MOTIF_WM_HINTS",
+	"_NET_WM_CM_S0", "_MOTIF_WM_HINTS", "CLIPBOARD", "TARGETS", "TEXT",
+	"text/plain;charset=utf-8", "_LUME_SELECAO", "INCR",
+};
+
+/* Um pedido de colar no X, esperando os dados do programa Wayland. */
+struct colar_x {
+	struct xwm *w;
+	xcb_window_t quem;
+	xcb_atom_t prop, alvo;
+	xcb_timestamp_t tempo;
+	int fd;
+	char *dados;
+	size_t n, cap;
+	struct wl_event_source *f;
 };
 
 struct xwm {
@@ -99,6 +122,11 @@ struct xwm {
 	xcb_atom_t a[N_ATOMOS];
 	char display[16];
 	bool pronto;
+	/* a área de transferência */
+	uint8_t xfixes;			/* o primeiro evento do XFixes */
+	struct fonte_dados *fonte_x;	/* a seleção do X, vista do Wayland */
+	int fd_colar;			/* o programa Wayland esperando o texto do X */
+	bool dona;			/* a moldura é dona do CLIPBOARD no X */
 };
 
 /* --- as janelas ------------------------------------------------------------ */
@@ -359,6 +387,221 @@ ligar_sup(struct xwm *w, struct xjan *x, struct sup *s)
 	tentar_mapear(w, x);
 }
 
+/* --- a área de transferência ---------------------------------------------- */
+
+static const char *TIPOS_TEXTO[] = { "text/plain;charset=utf-8", "text/plain", "UTF8_STRING",
+    "TEXT", "STRING" };
+
+static struct xwm *xwm_de(struct fonte_dados *f) { return f->m->xwm; }
+
+/* X -> Wayland: um programa Wayland quer colar o que o X copiou. */
+static void
+fonte_x_enviar(struct fonte_dados *f, const char *tipo, int fd)
+{
+	struct xwm *w = xwm_de(f);
+	(void)tipo;
+	if (w == NULL || w->x == NULL || w->fd_colar >= 0) {
+		close(fd);	/* um de cada vez */
+		return;
+	}
+	w->fd_colar = fd;
+	xcb_convert_selection(w->x, w->nossa, w->a[A_CLIPBOARD], w->a[A_UTF8_STRING],
+	    w->a[A_LUME_SELECAO], XCB_CURRENT_TIME);
+	xcb_flush(w->x);
+}
+
+static void
+fonte_x_cancelar(struct fonte_dados *f)
+{
+	struct xwm *w = xwm_de(f);
+	if (w != NULL && w->fonte_x == f)
+		w->fonte_x = NULL;
+	for (int i = 0; i < f->ntipos; i++)
+		free(f->tipos[i]);
+	free(f);
+}
+
+static void
+x_copiou(struct xwm *w, xcb_window_t dono)
+{
+	if (dono == w->nossa)
+		return;
+	if (dono == XCB_WINDOW_NONE) {
+		if (w->fonte_x != NULL && w->m->selecao == w->fonte_x)
+			assento_selecao(w->m, NULL);
+		return;
+	}
+	struct fonte_dados *f = calloc(1, sizeof(*f));
+	if (f == NULL)
+		return;
+	f->m = w->m;
+	f->enviar = fonte_x_enviar;
+	f->cancelar = fonte_x_cancelar;
+	for (size_t i = 0; i < sizeof(TIPOS_TEXTO) / sizeof(TIPOS_TEXTO[0]); i++)
+		f->tipos[f->ntipos++] = strdup(TIPOS_TEXTO[i]);
+	w->fonte_x = f;
+	w->dona = false;
+	assento_selecao(w->m, f);
+}
+
+/* A resposta do X ao convert_selection: o texto para o programa Wayland. */
+static void
+x_converteu(struct xwm *w, xcb_selection_notify_event_t *e)
+{
+	int fd = w->fd_colar;
+	w->fd_colar = -1;
+	if (fd < 0)
+		return;
+	if (e->property != XCB_ATOM_NONE) {
+		xcb_get_property_reply_t *r = xcb_get_property_reply(w->x,
+		    xcb_get_property(w->x, 1, w->nossa, w->a[A_LUME_SELECAO], XCB_ATOM_ANY, 0,
+		    0x1000000), NULL);
+		if (r != NULL && r->type != w->a[A_INCR]) {
+			const char *p = xcb_get_property_value(r);
+			int n = xcb_get_property_value_length(r);
+			int fl = fcntl(fd, F_GETFL);
+			fcntl(fd, F_SETFL, fl & ~O_NONBLOCK);
+			while (n > 0) {
+				ssize_t k = write(fd, p, (size_t)n);
+				if (k <= 0)
+					break;
+				p += k;
+				n -= (int)k;
+			}
+		}
+		free(r);
+	}
+	close(fd);
+}
+
+/* Wayland -> X: um programa Wayland copiou; a moldura vira a dona no X. */
+void
+xwm_selecao_mudou(struct moldura *m)
+{
+	struct xwm *w = m->xwm;
+	if (w == NULL || w->x == NULL || !w->pronto)
+		return;
+	struct fonte_dados *f = m->selecao;
+	if (f == NULL || f == w->fonte_x) {
+		if (f == NULL && w->dona) {
+			xcb_set_selection_owner(w->x, XCB_WINDOW_NONE, w->a[A_CLIPBOARD], XCB_CURRENT_TIME);
+			w->dona = false;
+		}
+		xcb_flush(w->x);
+		return;
+	}
+	xcb_set_selection_owner(w->x, w->nossa, w->a[A_CLIPBOARD], XCB_CURRENT_TIME);
+	w->dona = true;
+	xcb_flush(w->x);
+}
+
+static void
+avisar(struct xwm *w, xcb_window_t quem, xcb_atom_t sel, xcb_atom_t alvo, xcb_atom_t prop,
+    xcb_timestamp_t t)
+{
+	xcb_selection_notify_event_t e = { 0 };
+	e.response_type = XCB_SELECTION_NOTIFY;
+	e.time = t;
+	e.requestor = quem;
+	e.selection = sel;
+	e.target = alvo;
+	e.property = prop;
+	xcb_send_event(w->x, 0, quem, XCB_EVENT_MASK_NO_EVENT, (const char *)&e);
+	xcb_flush(w->x);
+}
+
+static int
+colar_pronto(int fd, uint32_t mascara, void *dados)
+{
+	struct colar_x *c = dados;
+	struct xwm *w = c->w;
+	(void)mascara;
+	for (;;) {
+		if (c->n + 4096 > c->cap) {
+			size_t nc = c->cap ? c->cap * 2 : 16384;
+			char *d = nc <= 8 * 1024 * 1024 ? realloc(c->dados, nc) : NULL;
+			if (d == NULL)
+				goto fim;
+			c->dados = d;
+			c->cap = nc;
+		}
+		ssize_t k = read(fd, c->dados + c->n, c->cap - c->n);
+		if (k > 0) {
+			c->n += (size_t)k;
+			continue;
+		}
+		if (k < 0 && errno == EAGAIN)
+			return 0;
+		break;
+	}
+	/* Acabou: o texto vai para a propriedade de quem pediu. */
+	if (w->x != NULL && c->n * 1 < (size_t)xcb_get_maximum_request_length(w->x) * 4 - 64) {
+		xcb_change_property(w->x, XCB_PROP_MODE_REPLACE, c->quem, c->prop,
+		    c->alvo == w->a[A_TEXT] ? w->a[A_UTF8_STRING] : c->alvo, 8, (uint32_t)c->n, c->dados);
+		avisar(w, c->quem, w->a[A_CLIPBOARD], c->alvo, c->prop, c->tempo);
+		goto limpar;
+	}
+fim:
+	if (w->x != NULL)
+		avisar(w, c->quem, w->a[A_CLIPBOARD], c->alvo, XCB_ATOM_NONE, c->tempo);
+limpar:
+	wl_event_source_remove(c->f);
+	close(c->fd);
+	free(c->dados);
+	free(c);
+	return 0;
+}
+
+static void
+ev_pediu_selecao(struct xwm *w, xcb_selection_request_event_t *e)
+{
+	xcb_atom_t prop = e->property != XCB_ATOM_NONE ? e->property : e->target;
+	struct fonte_dados *f = w->m->selecao;
+	if (e->selection != w->a[A_CLIPBOARD] || f == NULL || f == w->fonte_x) {
+		avisar(w, e->requestor, e->selection, e->target, XCB_ATOM_NONE, e->time);
+		return;
+	}
+	if (e->target == w->a[A_TARGETS]) {
+		xcb_atom_t alvos[] = { w->a[A_TARGETS], w->a[A_UTF8_STRING], w->a[A_TEXT],
+		    XCB_ATOM_STRING, w->a[A_TEXTO_MIME] };
+		xcb_change_property(w->x, XCB_PROP_MODE_REPLACE, e->requestor, prop, XCB_ATOM_ATOM, 32,
+		    sizeof(alvos) / sizeof(alvos[0]), alvos);
+		avisar(w, e->requestor, e->selection, e->target, prop, e->time);
+		return;
+	}
+	if (e->target != w->a[A_UTF8_STRING] && e->target != w->a[A_TEXT] &&
+	    e->target != XCB_ATOM_STRING && e->target != w->a[A_TEXTO_MIME]) {
+		avisar(w, e->requestor, e->selection, e->target, XCB_ATOM_NONE, e->time);
+		return;
+	}
+	/* O tipo de texto que a fonte Wayland oferece. */
+	const char *tipo = NULL;
+	for (size_t k = 0; k < sizeof(TIPOS_TEXTO) / sizeof(TIPOS_TEXTO[0]) && !tipo; k++)
+		for (int i = 0; i < f->ntipos; i++)
+			if (strcmp(f->tipos[i], TIPOS_TEXTO[k]) == 0) {
+				tipo = f->tipos[i];
+				break;
+			}
+	int p[2];
+	struct colar_x *c = tipo ? calloc(1, sizeof(*c)) : NULL;
+	if (c == NULL || pipe2(p, O_CLOEXEC | O_NONBLOCK) != 0) {
+		free(c);
+		avisar(w, e->requestor, e->selection, e->target, XCB_ATOM_NONE, e->time);
+		return;
+	}
+	c->w = w;
+	c->quem = e->requestor;
+	c->prop = prop;
+	c->alvo = e->target;
+	c->tempo = e->time;
+	c->fd = p[0];
+	c->f = wl_event_loop_add_fd(w->m->laco, p[0], WL_EVENT_READABLE, colar_pronto, c);
+	if (f->res != NULL)
+		wl_data_source_send_send(f->res, tipo, p[1]);
+	close(p[1]);
+	wl_display_flush_clients(w->m->d);
+}
+
 /* --- os eventos do X -------------------------------------------------------- */
 
 static void
@@ -610,7 +853,19 @@ eventos_x(int fd, uint32_t mascara, void *dados)
 		case XCB_CLIENT_MESSAGE:
 			ev_mensagem(w, (void *)e);
 			break;
+		case XCB_SELECTION_REQUEST:
+			ev_pediu_selecao(w, (void *)e);
+			break;
+		case XCB_SELECTION_NOTIFY:
+			x_converteu(w, (void *)e);
+			break;
 		default:
+			if (w->xfixes && (e->response_type & ~0x80) ==
+			    w->xfixes + XCB_XFIXES_SELECTION_NOTIFY) {
+				xcb_xfixes_selection_notify_event_t *s = (void *)e;
+				if (s->selection == w->a[A_CLIPBOARD])
+					x_copiou(w, s->owner);
+			}
 			break;
 		}
 		free(e);
@@ -672,6 +927,18 @@ comecar_wm(struct xwm *w)
 	};
 	xcb_change_property(w->x, XCB_PROP_MODE_REPLACE, w->raiz, w->a[A_NET_SUPPORTED],
 	    XCB_ATOM_ATOM, 32, sizeof(suportados) / sizeof(suportados[0]), suportados);
+	/* Quem copia no X (o XFixes avisa quando o dono do CLIPBOARD muda). */
+	const xcb_query_extension_reply_t *xf = xcb_get_extension_data(w->x, &xcb_xfixes_id);
+	if (xf != NULL && xf->present) {
+		xcb_xfixes_query_version_reply_t *v = xcb_xfixes_query_version_reply(w->x,
+		    xcb_xfixes_query_version(w->x, 5, 0), NULL);
+		free(v);
+		w->xfixes = xf->first_event;
+		xcb_xfixes_select_selection_input(w->x, w->nossa, w->a[A_CLIPBOARD],
+		    XCB_XFIXES_SELECTION_EVENT_MASK_SET_SELECTION_OWNER |
+		    XCB_XFIXES_SELECTION_EVENT_MASK_SELECTION_WINDOW_DESTROY |
+		    XCB_XFIXES_SELECTION_EVENT_MASK_SELECTION_CLIENT_CLOSE);
+	}
 	xcb_flush(w->x);
 	w->f_x = wl_event_loop_add_fd(w->m->laco, xcb_get_file_descriptor(w->x),
 	    WL_EVENT_READABLE, eventos_x, w);
@@ -702,6 +969,7 @@ display_pronto(int fd, uint32_t mascara, void *dados)
 	snprintf(w->display, sizeof(w->display), ":%s", buf);
 	if (comecar_wm(w)) {
 		setenv("DISPLAY", w->display, 1);
+		xwm_selecao_mudou(w->m);
 		printf("lume-moldura: Xwayland no display %s\n", w->display);
 		fflush(stdout);
 	}
@@ -727,6 +995,7 @@ xwm_iniciar(struct moldura *m)
 	if (w == NULL)
 		return false;
 	w->m = m;
+	w->fd_colar = -1;
 	if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, wl) != 0 ||
 	    socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, wm) != 0 ||
 	    pipe2(dsp, O_CLOEXEC) != 0) {

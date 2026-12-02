@@ -342,7 +342,7 @@ fn compilar_moldura(base: &Path, pacotes: &Path, pasta: &Path) {
     let prog = pasta.join("lume-moldura");
     cmd.extend(v!["-o", s(&prog), format!("-L{}", s(&motor)), "-llume-motor",
                   format!("-L{}/lib", s(&local)), "-lwayland-server", "-linput", "-lxkbcommon",
-                  "-lxcb", "-lxcb-composite", "-ldrm", "-lEGL", "-lGLESv2", "-lm", "-Wl,-rpath,/usr/local/lib",
+                  "-lxcb", "-lxcb-composite", "-lxcb-xfixes", "-ldrm", "-lEGL", "-lGLESv2", "-lm", "-Wl,-rpath,/usr/local/lib",
                   "-Wl,--allow-shlib-undefined"]);
     rodar(&cmd, None);
     strip(&prog, &["--strip-unneeded"]);

@@ -218,6 +218,10 @@ struct fonte_dados {
 	int ntipos;
 	uint32_t acoes;			/* as ações de arrastar (copiar, mover) */
 	struct arrasto *arrasto;	/* se é a fonte de um arrasto */
+	/* Uma fonte sem cliente Wayland (res == NULL): a área de
+	 * transferência do X11, pelo xwm.c. */
+	void (*enviar)(struct fonte_dados *f, const char *tipo, int fd);
+	void (*cancelar)(struct fonte_dados *f);
 };
 
 /* Arrastar e soltar entre os programas (wl_data_device.start_drag). */
@@ -375,6 +379,7 @@ void assento_sup_morreu(struct moldura *m, struct sup *s);
 void assento_fonte_morreu(struct moldura *m, struct fonte_dados *f);
 void assento_dados_criar(struct wl_client *c, struct moldura *m);
 bool assento_arrasto_mover(struct moldura *m, uint32_t ms);
+void assento_selecao(struct moldura *m, struct fonte_dados *f);
 bool assento_arrasto_soltar(struct moldura *m);
 bool entrada_iniciar(struct moldura *m);
 void entrada_suspender(struct moldura *m, bool suspender);
@@ -429,6 +434,7 @@ void xwm_configurar(struct janela *j);
 void xwm_mover(struct janela *j);
 void xwm_foco(struct moldura *m, struct janela *j);
 void xwm_pedir_fechar(struct janela *j);
+void xwm_selecao_mudou(struct moldura *m);
 const char *xwm_display(struct moldura *m);
 
 /* dmabuf.c */
