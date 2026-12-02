@@ -68,12 +68,14 @@ struct item_painel {
 struct moldura;
 struct janela;
 struct xsup;
+struct xjan;
 
 enum papel {
 	P_NENHUM,
 	P_XDG,		/* uma janela ou um menu (xdg_surface) */
 	P_SUB,		/* uma subsuperfície */
 	P_CURSOR,
+	P_XWAYLAND,	/* uma janela do X11 (pelo Xwayland) */
 };
 
 /* Uma wl_surface. */
@@ -99,6 +101,7 @@ struct sup {
 	enum papel papel;
 	struct xsup *xdg;
 	struct sub *sub;		/* se é uma subsuperfície */
+	struct xjan *xw;		/* se é de uma janela do X11 */
 	struct wl_list subs;		/* struct sub.link, de baixo para cima */
 	struct wl_list link;		/* moldura.sups */
 	int cursor_hx, cursor_hy;
@@ -136,7 +139,8 @@ struct pilha {
 
 struct janela {
 	struct wl_resource *res;
-	struct xsup *xs;
+	struct xsup *xs;		/* uma janela Wayland (xdg_toplevel)... */
+	struct xjan *xw;		/* ...ou uma do X11 (pelo Xwayland) */
 	struct moldura *m;
 	int id;
 	char titulo[256];
@@ -174,6 +178,27 @@ struct popup {
 	bool grab;
 	bool mapeado;
 	struct wl_list link;		/* moldura.popups, de baixo para cima */
+};
+
+/* Uma janela do X11, do gerente de janelas X da moldura (xwm.c). */
+struct xjan {
+	uint32_t id;			/* a janela X */
+	struct moldura *m;
+	int x, y, w, h;
+	bool solta;			/* override-redirect ou menu: sem moldura,
+					   no lugar que o app disse */
+	bool mapeada_x;			/* o app mapeou */
+	uint32_t sup_id;		/* o WL_SURFACE_ID ainda sem superfície */
+	struct sup *s;
+	struct janela *j;		/* a janela da moldura, se gerenciada */
+	char titulo[256];
+	char classe[128];
+	uint32_t transiente;
+	bool deletar;			/* WM_DELETE_WINDOW */
+	bool tomar_foco;		/* WM_TAKE_FOCUS */
+	bool sem_moldura;		/* _MOTIF_WM_HINTS: o app desenha a dele */
+	int min_w, min_h, max_w, max_h;
+	struct wl_list link;		/* moldura.xjans */
 };
 
 struct programa {
@@ -275,6 +300,10 @@ struct moldura {
 	/* a área de transferência */
 	struct fonte_dados *selecao;
 
+	/* o Xwayland (xwm.c) */
+	struct wl_list xjans;
+	struct xwm *xwm;
+
 	/* a entrada */
 	struct libinput *li;
 	struct wl_event_source *f_entrada;
@@ -304,6 +333,8 @@ bool protocolo_iniciar(struct moldura *m);
 struct sup *sup_de(struct wl_resource *r);
 void sup_quadros_feitos(struct moldura *m, uint32_t ms);
 void janela_configurar(struct janela *j);
+void janela_remover(struct janela *j);
+struct janela *janela_nova(struct moldura *m);
 void popup_fechar_todos(struct moldura *m);
 void xsup_origem(struct xsup *x, int *ox, int *oy);
 bool popup_e_da_cadeia(struct moldura *m, struct sup *s);
@@ -351,11 +382,27 @@ struct janela *janelas_de_id(struct moldura *m, int id);
 int janelas_painel(struct moldura *m, struct item_painel *itens, int max);
 int janelas_abas(const struct janela *j, int *largura_aba);
 int janelas_largura(const struct janela *j);
+struct sup *janela_sup(const struct janela *j);
+int janela_gx(const struct janela *j);
+int janela_gy(const struct janela *j);
+void janelas_fechar(struct janela *j);
 int janelas_altura(const struct janela *j);
 void janelas_menu_filtrar(struct moldura *m);
 int janelas_menu_altura(const struct moldura *m);
 void janelas_foto(struct moldura *m);
 void moldura_vt(struct moldura *m, int n);
+
+/* xwm.c: o Xwayland e o gerente de janelas X */
+bool xwm_iniciar(struct moldura *m);
+void xwm_fechar(struct moldura *m);
+void xwm_sup_nova(struct moldura *m, struct sup *s);
+void xwm_sup_morreu(struct moldura *m, struct sup *s);
+void xwm_commit(struct moldura *m, struct sup *s);
+void xwm_configurar(struct janela *j);
+void xwm_mover(struct janela *j);
+void xwm_foco(struct moldura *m, struct janela *j);
+void xwm_pedir_fechar(struct janela *j);
+const char *xwm_display(struct moldura *m);
 
 /* desenho.c */
 bool desenho_iniciar(struct moldura *m);

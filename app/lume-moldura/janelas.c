@@ -38,9 +38,35 @@
 
 /* --- medidas -------------------------------------------------------------- */
 
+/* A superfície do conteúdo e a origem da geometria dentro dela (a
+ * sombra que o cliente desenha fica fora). */
+struct sup *
+janela_sup(const struct janela *j)
+{
+	if (j->xs != NULL)
+		return j->xs->s;
+	if (j->xw != NULL)
+		return j->xw->s;
+	return NULL;
+}
+
+int
+janela_gx(const struct janela *j)
+{
+	return j->xs != NULL ? j->xs->gx : 0;
+}
+
+int
+janela_gy(const struct janela *j)
+{
+	return j->xs != NULL ? j->xs->gy : 0;
+}
+
 int
 janelas_largura(const struct janela *j)
 {
+	if (j->xw != NULL)
+		return j->xw->s ? j->xw->s->w : j->xw->w;
 	if (j->xs == NULL)
 		return 0;
 	return j->xs->gw > 0 ? j->xs->gw : (j->xs->s ? j->xs->s->w : 0);
@@ -49,6 +75,8 @@ janelas_largura(const struct janela *j)
 int
 janelas_altura(const struct janela *j)
 {
+	if (j->xw != NULL)
+		return j->xw->s ? j->xw->s->h : j->xw->h;
 	if (j->xs == NULL)
 		return 0;
 	return j->xs->gh > 0 ? j->xs->gh : (j->xs->s ? j->xs->s->h : 0);
@@ -63,7 +91,7 @@ tem_barra(const struct janela *j)
 bool
 janelas_visivel(const struct janela *j)
 {
-	if (!j->mapeada || j->minimizada || j->xs == NULL || j->xs->s == NULL)
+	if (!j->mapeada || j->minimizada || janela_sup(j) == NULL)
 		return false;
 	return j->pilha == NULL || j->pilha->j[j->pilha->atual] == j;
 }
@@ -171,6 +199,7 @@ janelas_ativar(struct moldura *m, struct janela *j)
 		}
 	}
 	m->painel_sujo = true;
+	xwm_foco(m, m->ativa);
 	assento_teclado_foco(m, NULL);
 	desenho_mudou(m);
 }
@@ -230,6 +259,8 @@ janelas_mapeou(struct moldura *m, struct janela *j)
 		j->colocada = true;
 	}
 	janelas_tinta_de(m, j);
+	if (j->xw != NULL)
+		xwm_configurar(j);
 	janelas_ativar(m, j);
 }
 
@@ -301,7 +332,10 @@ janelas_saiu(struct moldura *m, struct janela *j)
 static void
 mesma_geometria(struct janela *j)
 {
-	/* As outras da pilha acompanham a que aparece. */
+	/* As do X11 precisam saber onde estão (os menus delas abrem pela
+	 * posição na tela). As outras da pilha acompanham a que aparece. */
+	if (j->xw != NULL)
+		xwm_mover(j);
 	if (j->pilha == NULL)
 		return;
 	for (int i = 0; i < j->pilha->n; i++) {
@@ -310,6 +344,8 @@ mesma_geometria(struct janela *j)
 			continue;
 		o->x = j->x;
 		o->y = j->y;
+		if (o->xw != NULL)
+			xwm_mover(o);
 	}
 }
 
@@ -542,6 +578,14 @@ janelas_sup_em(struct moldura *m, double x, double y, double *ox, double *oy)
 	if (m->menu_aberto && x >= MENU_X && x < MENU_X + MENU_W && y >= PAINEL &&
 	    y < PAINEL + janelas_menu_altura(m))
 		return NULL;
+	struct xjan *xj;
+	wl_list_for_each_reverse(xj, &m->xjans, link) {
+		if (!xj->solta || !xj->mapeada_x || xj->s == NULL)
+			continue;
+		struct sup *s = arvore_em(xj->s, xj->x, xj->y, x, y, ox, oy);
+		if (s != NULL)
+			return s;
+	}
 	wl_list_for_each_reverse(p, &m->popups, link) {
 		if (!p->mapeado || p->xs == NULL || p->xs->s == NULL)
 			continue;
@@ -558,7 +602,8 @@ janelas_sup_em(struct moldura *m, double x, double y, double *ox, double *oy)
 			continue;
 		if (na_moldura(j, x, y))
 			return NULL;
-		struct sup *s = arvore_em(j->xs->s, j->x - j->xs->gx, j->y - j->xs->gy, x, y, ox, oy);
+		struct sup *s = arvore_em(janela_sup(j), j->x - janela_gx(j), j->y - janela_gy(j),
+		    x, y, ox, oy);
 		if (s != NULL)
 			return s;
 	}
@@ -728,12 +773,18 @@ bordas_em(const struct janela *j, double x, double y)
 	return b;
 }
 
-static void
-fechar(struct janela *j)
+void
+janelas_fechar(struct janela *j)
 {
-	if (j != NULL && j->res != NULL)
+	if (j == NULL)
+		return;
+	if (j->xw != NULL)
+		xwm_pedir_fechar(j);
+	else if (j->res != NULL)
 		xdg_toplevel_send_close(j->res);
 }
+
+#define fechar janelas_fechar
 
 static void
 menu_lancar(struct moldura *m, int i)

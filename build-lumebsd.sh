@@ -77,7 +77,7 @@ mk -DNO_ROOT DESTDIR="$STAGE" installworld distribution installkernel
 "$TOP/ferramentas/montar" pacotes --sem-dependencias "$TOP/qt" qt6-base qt6-multimedia \
     kf6-kcoreaddons kf6-kconfig kf6-kglobalaccel plasma6-kwin plasma6-kwin-x11 \
     libepoxy libxcb xorgproto libdrm wayland libxkbcommon libglvnd mesa-libs \
-    freetype2 png plasma6-kdecoration kf6-kwindowsystem libinput libudev-devd
+    freetype2 png plasma6-kdecoration kf6-kwindowsystem libinput libudev-devd libxcb
 "$TOP/ferramentas/montar" app "$STAGE" "$(ls "$TOP"/qt/qt6-base-[0-9]*.pkg | head -1)"
 "$TOP/ferramentas/montar" efeitos "$STAGE" "$TOP/qt"
 # O lume-motor (app/lume-motor): o motor de renderização vetorial

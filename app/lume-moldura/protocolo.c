@@ -181,6 +181,8 @@ sup_confirmar(struct wl_client *c, struct wl_resource *r)
 		sub_aplicar(f->s);
 	if (s->papel == P_XDG && s->xdg != NULL)
 		xsup_confirmou_commit(s->xdg);
+	else if (s->papel == P_XWAYLAND)
+		xwm_commit(m, s);
 	desenho_mudou(m);
 }
 
@@ -208,6 +210,8 @@ sup_morreu(struct wl_resource *r)
 	struct wl_resource *cb, *tmp;
 
 	assento_sup_morreu(m, s);
+	if (s->xw != NULL)
+		xwm_sup_morreu(m, s);
 	if (s->p_buf != NULL)
 		wl_list_remove(&s->p_buf_morreu.link);
 	wl_resource_for_each_safe(cb, tmp, &s->p_quadros)
@@ -259,6 +263,7 @@ compositor_sup(struct wl_client *c, struct wl_resource *r, uint32_t id)
 	s->p_buf_morreu.notify = buf_morreu;
 	wl_list_insert(m->sups.prev, &s->link);
 	wl_resource_set_implementation(s->res, &sup_impl, s, sup_morreu);
+	xwm_sup_nova(m, s);
 }
 
 static void
@@ -647,6 +652,10 @@ janela_configurar(struct janela *j)
 	struct wl_array estados;
 	uint32_t *e;
 
+	if (j->xw != NULL) {
+		xwm_configurar(j);
+		return;
+	}
 	if (j->res == NULL || j->xs == NULL)
 		return;
 	wl_array_init(&estados);
@@ -800,8 +809,8 @@ static const struct xdg_toplevel_interface top_impl = {
 	.set_minimized = top_minimizar,
 };
 
-static void
-janela_apagar(struct janela *j)
+void
+janela_remover(struct janela *j)
 {
 	struct moldura *m = j->m;
 	struct janela *o;
@@ -818,6 +827,12 @@ janela_apagar(struct janela *j)
 	wl_list_remove(&j->link);
 	if (j->xs != NULL)
 		j->xs->j = NULL;
+	if (j->xw != NULL)
+		j->xw->j = NULL;
+	if (m->ativa == j)
+		m->ativa = NULL;
+	if (m->anterior == j)
+		m->anterior = NULL;
 	free(j);
 	desenho_mudou(m);
 }
@@ -827,7 +842,21 @@ top_morreu(struct wl_resource *r)
 {
 	struct janela *j = janela_de(r);
 	j->res = NULL;
-	janela_apagar(j);
+	janela_remover(j);
+}
+
+struct janela *
+janela_nova(struct moldura *m)
+{
+	struct janela *j = calloc(1, sizeof(*j));
+	if (j == NULL)
+		return NULL;
+	j->m = m;
+	j->id = ++m->proximo_id;
+	j->tinta = 1.0f;
+	j->barra_suja = true;
+	wl_list_insert(m->janelas.prev, &j->link);
+	return j;
 }
 
 /* --- xdg_popup ------------------------------------------------------------ */
@@ -928,24 +957,19 @@ xsup_top(struct wl_client *c, struct wl_resource *r, uint32_t id)
 {
 	struct xsup *x = xsup_de(r);
 	struct moldura *m = x->s->m;
-	struct janela *j = calloc(1, sizeof(*j));
+	struct janela *j = janela_nova(m);
 	if (j == NULL) {
 		wl_client_post_no_memory(c);
 		return;
 	}
 	j->res = wl_resource_create(c, &xdg_toplevel_interface, wl_resource_get_version(r), id);
 	if (j->res == NULL) {
-		free(j);
+		janela_remover(j);
 		wl_client_post_no_memory(c);
 		return;
 	}
 	j->xs = x;
-	j->m = m;
-	j->id = ++m->proximo_id;
-	j->tinta = 1.0f;
-	j->barra_suja = true;
 	x->j = j;
-	wl_list_insert(m->janelas.prev, &j->link);
 	wl_resource_set_implementation(j->res, &top_impl, j, top_morreu);
 }
 
@@ -1219,6 +1243,7 @@ protocolo_iniciar(struct moldura *m)
 	wl_list_init(&m->sups);
 	wl_list_init(&m->janelas);
 	wl_list_init(&m->popups);
+	wl_list_init(&m->xjans);
 	if (wl_display_init_shm(m->d) != 0)
 		return false;
 	return wl_global_create(m->d, &wl_compositor_interface, 4, m, compositor_ligar) &&

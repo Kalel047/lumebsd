@@ -280,6 +280,7 @@ uso(void)
 	    "uso: lume-moldura [--sessao] [--dispositivo /dev/dri/cardN] [--socket NOME]\n"
 	    "                  [--executar COMANDO]...\n"
 	    "     lume-moldura --sem-tela LxA [--entrada] [--socket NOME] [--executar ...]\n"
+	    "     (--sem-x: sem o Xwayland)\n"
 	    "     lume-moldura --foto ARQ | --janelas | --estado | --tecla COMBO | ...\n"
 	    "(man lume-moldura)\n");
 	exit(2);
@@ -292,13 +293,14 @@ main(int argc, char **argv)
 	struct moldura *m = &mold;
 	const char *dispositivo = NULL, *socket = NULL, *executar[16];
 	int nexecutar = 0, sw = 0, sh = 0;
-	bool com_sessao = false, entrada = false;
+	bool com_sessao = false, entrada = false, com_x = true;
 
 	setlocale(LC_ALL, "");
 	if (argc > 1 && strncmp(argv[1], "--", 2) == 0 &&
 	    strcmp(argv[1], "--sem-tela") != 0 && strcmp(argv[1], "--sessao") != 0 &&
 	    strcmp(argv[1], "--dispositivo") != 0 && strcmp(argv[1], "--socket") != 0 &&
-	    strcmp(argv[1], "--executar") != 0 && strcmp(argv[1], "--entrada") != 0) {
+	    strcmp(argv[1], "--executar") != 0 && strcmp(argv[1], "--entrada") != 0 &&
+	    strcmp(argv[1], "--sem-x") != 0) {
 		if (strcmp(argv[1], "--ajuda") == 0 || strcmp(argv[1], "--help") == 0)
 			uso();
 		pasta_runtime();
@@ -318,6 +320,8 @@ main(int argc, char **argv)
 			com_sessao = true;
 		} else if (strcmp(argv[i], "--entrada") == 0) {
 			entrada = true;
+		} else if (strcmp(argv[i], "--sem-x") == 0) {
+			com_x = false;
 		} else {
 			uso();
 		}
@@ -393,6 +397,11 @@ main(int argc, char **argv)
 	setenv("SDL_VIDEODRIVER", "wayland", 1);
 	unsetenv("DISPLAY");
 
+	/* O Xwayland, para os programas que só falam X11 (DISPLAY chega
+	 * quando ele estiver pronto). */
+	if (com_x && getenv("LUME_MOLDURA_SEM_X") == NULL && !xwm_iniciar(m))
+		fprintf(stderr, "lume-moldura: sem o Xwayland\n");
+
 	wl_event_loop_add_signal(m->laco, SIGTERM, sinal_sair, m);
 	wl_event_loop_add_signal(m->laco, SIGINT, sinal_sair, m);
 	wl_event_loop_add_signal(m->laco, SIGCHLD, sinal_filho, m);
@@ -420,6 +429,7 @@ main(int argc, char **argv)
 
 	wl_display_run(m->d);
 
+	xwm_fechar(m);
 	wl_display_destroy_clients(m->d);
 	controle_fechar(m);
 #ifdef LUME_VT

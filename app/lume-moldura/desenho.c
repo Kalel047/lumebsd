@@ -643,7 +643,7 @@ desenho_quadro(struct moldura *m)
 		if (!janelas_visivel(j))
 			continue;
 		int w = janelas_largura(j), h = janelas_altura(j);
-		float sx = (float)(j->x - j->xs->gx), sy = (float)(j->y - j->xs->gy);
+		float sx = (float)(j->x - janela_gx(j)), sy = (float)(j->y - janela_gy(j));
 		if (j->ssd && !j->cheia) {
 			float bw = (float)j->barra_w;
 			textura(m, j->barra_tex, (float)j->x, (float)(j->y - BARRA), bw, BARRA,
@@ -651,7 +651,7 @@ desenho_quadro(struct moldura *m)
 			fio(m, (float)j->x, (float)(j->y - BARRA), (float)w, (float)(h + BARRA),
 			    m->ativa == j ? 0.55f : 0.3f);
 		}
-		conteudo(m, j->xs->s, sx, sy, intensidade_de(m, j));
+		conteudo(m, janela_sup(j), sx, sy, intensidade_de(m, j));
 	}
 	wl_list_for_each(p, &m->popups, link) {
 		if (!p->mapeado || p->xs == NULL || p->xs->s == NULL)
@@ -661,6 +661,11 @@ desenho_quadro(struct moldura *m)
 		conteudo(m, p->xs->s, (float)(gx - p->xs->gx), (float)(gy - p->xs->gy),
 		    intensidade_de(m, janela_do_popup(p)));
 	}
+	/* As janelas soltas do X11 (menus e dicas), no lugar que o app disse. */
+	struct xjan *xj;
+	wl_list_for_each(xj, &m->xjans, link)
+		if (xj->solta && xj->mapeada_x && xj->s != NULL && xj->s->tem_buffer)
+			conteudo(m, xj->s, (float)xj->x, (float)xj->y, intensidade_de(m, m->ativa));
 	if (m->menu_aberto) {
 		int alt = janelas_menu_altura(m);
 		int total = MENU_ITEM + 8 + (MENU_ITENS + 1) * MENU_ITEM + 8;

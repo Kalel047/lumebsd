@@ -137,9 +137,8 @@ foco_padrao(struct moldura *m)
 	wl_list_for_each_reverse(p, &m->popups, link)
 		if (p->grab && p->mapeado && p->xs != NULL && p->xs->s != NULL)
 			return p->xs->s;
-	if (m->ativa != NULL && m->ativa->xs != NULL && m->ativa->xs->s != NULL &&
-	    janelas_visivel(m->ativa))
-		return m->ativa->xs->s;
+	if (m->ativa != NULL && janela_sup(m->ativa) != NULL && janelas_visivel(m->ativa))
+		return janela_sup(m->ativa);
 	return NULL;
 }
 

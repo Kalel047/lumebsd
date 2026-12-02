@@ -286,10 +286,9 @@ pub fn motor(args: &[String]) {
 // --- moldura ---------------------------------------------------------------
 
 const PACOTES_MOLDURA: &[&str] = &["libglvnd", "mesa-libs", "libdrm", "freetype2", "png", "wayland",
-                                   "libinput", "libxkbcommon", "libudev-devd"];
+                                   "libinput", "libxkbcommon", "libudev-devd", "libxcb"];
 const FONTES_MOLDURA: &[&str] = &["main.c", "protocolo.c", "assento.c", "janelas.c", "desenho.c",
-                                  "controle.c"];
-const PROTOCOLOS: &[&str] = &["xdg-shell", "xdg-decoration-unstable-v1"];
+                                  "controle.c", "xwm.c"];
 const SESSAO_MOLDURA: &str = "usr/share/lume/moldura";
 
 pub const USO_MOLDURA: &str = "uso: lume-montar moldura STAGE PACOTES
@@ -317,7 +316,14 @@ fn compilar_moldura(base: &Path, pacotes: &Path, pasta: &Path) {
                      "-D__BSD_VISIBLE=1", "-I", s(&gerado), "-I", s(&topo().join("app/lume-motor")),
                      "-isystem", s(&inc), "-isystem", s(&inc.join("libdrm")),
                      "-fuse-ld=lld"];
-    for p in PROTOCOLOS {
+    // Os protocolos: todos os .xml de app/lume-moldura/protocolos.
+    let mut protocolos: Vec<String> = std::fs::read_dir(fonte.join("protocolos"))
+        .unwrap_or_else(|e| sair(&format!("app/lume-moldura/protocolos: {e}")))
+        .filter_map(|e| e.ok())
+        .filter_map(|e| e.file_name().to_str().and_then(|n| n.strip_suffix(".xml")).map(String::from))
+        .collect();
+    protocolos.sort();
+    for p in &protocolos {
         let xml = s(&fonte.join("protocolos").join(format!("{p}.xml")));
         rodar(&v!["wayland-scanner", "server-header", xml.clone(),
                   s(&gerado.join(format!("{p}-protocol.h")))], None);
@@ -330,7 +336,7 @@ fn compilar_moldura(base: &Path, pacotes: &Path, pasta: &Path) {
     let prog = pasta.join("lume-moldura");
     cmd.extend(v!["-o", s(&prog), format!("-L{}", s(&motor)), "-llume-motor",
                   format!("-L{}/lib", s(&local)), "-lwayland-server", "-linput", "-lxkbcommon",
-                  "-ldrm", "-lEGL", "-lGLESv2", "-lm", "-Wl,-rpath,/usr/local/lib",
+                  "-lxcb", "-lxcb-composite", "-ldrm", "-lEGL", "-lGLESv2", "-lm", "-Wl,-rpath,/usr/local/lib",
                   "-Wl,--allow-shlib-undefined"]);
     rodar(&cmd, None);
     strip(&prog, &["--strip-unneeded"]);

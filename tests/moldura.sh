@@ -11,6 +11,9 @@
 #   - o menu de programas abre, procura e fecha;
 #   - minimizar e trazer de volta pelo painel; Alt+F4 fecha;
 #   - Super+T desliga a tinta (a foto muda);
+#   - um programa do X11 (o xterm, pelo Xwayland): a moldura, o teclado (um
+#     comando que cria um arquivo), o menu solto dele (Ctrl+clique), a pilha
+#     com uma janela Wayland e Alt+F4 (WM_DELETE_WINDOW);
 #   - --sair encerra.
 #
 #   sh tests/moldura.sh LUME-MOLDURA PASTA LUME-PAGINAS LUME-SOM
@@ -157,7 +160,37 @@ m --ativar "$(janelas | awk -F'\t' '$2 == "lume-som" { print $1 }')"
 m --tecla alt+f4
 if espera 10 sh -c "! \"$MOLDURA\" --janelas | grep -q lume-som"; then ok "Alt+F4 fechou o Som"; else falhou "Alt+F4 não fechou"; fi
 
-# 9. Sair.
+# 9. O X11: o xterm pelo Xwayland.
+if [ "$(campo_estado x11)" != nao ] && command -v xterm >/dev/null; then
+	ok "o Xwayland abriu ($(campo_estado x11))"
+	m --abrir "xterm -T Terminal-X11"
+	if espera 30 tem_janela "x11,"; then ok "o xterm abriu com a moldura"; else falhou "o xterm não abriu"; janelas; fi
+	sleep 2
+	rm -f "$PASTA/do-xterm"
+	m --texto "touch $PASTA/do-xterm"
+	m --tecla enter
+	if espera 10 test -e "$PASTA/do-xterm"; then ok "o teclado chegou ao xterm"; else falhou "o teclado não chegou ao xterm"; fi
+	X=$(janelas | awk -F'\t' '/x11,/ { print $4 + 100, $5 + 100 }')
+	m --mover ${X% *} ${X#* }
+	m --segurar ctrl; m --apertar
+	sleep 1
+	if [ "$(campo_estado menus)" = 1 ]; then ok "o menu solto do xterm (Ctrl+clique) abriu"; else falhou "o menu do xterm não abriu"; fi
+	m --foto "$PASTA/moldura-8-x11.png"
+	m --mover 1200 780; m --soltar; m --largar ctrl
+	sleep 1
+	if [ "$(campo_estado menus)" = 0 ]; then ok "soltar fora fechou o menu"; else falhou "o menu do xterm não fechou"; fi
+	m --ativar "$(janelas | awk -F'\t' '$2 == "lume-paginas" { print $1 }')"
+	m --tecla ctrl+super+e
+	sleep 1
+	if janelas | grep "x11," | grep -q "pilha=2"; then ok "o xterm e o Páginas numa pilha"; else falhou "o xterm não empilhou"; janelas; fi
+	m --ativar "$(janelas | awk -F'\t' '/x11,/ { print $1 }')"
+	m --tecla alt+f4
+	if espera 10 sh -c "! \"$MOLDURA\" --janelas | grep -q x11,"; then ok "Alt+F4 fechou o xterm"; else falhou "Alt+F4 não fechou o xterm"; fi
+else
+	falhou "sem o Xwayland ou o xterm"
+fi
+
+# 10. Sair.
 m --sair
 if espera 10 sh -c "! kill -0 $PID 2>/dev/null"; then ok "--sair encerrou"; else falhou "não saiu"; fi
 trap - EXIT
