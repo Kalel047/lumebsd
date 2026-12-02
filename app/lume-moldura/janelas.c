@@ -393,6 +393,14 @@ janelas_maximizar(struct moldura *m, struct janela *j, bool sim)
 		pilha_tamanho(j, m->w, m->h - j->y);
 	} else {
 		j->max = false;
+		/* Maximizada desde que abriu (o app pediu), o "antes" não vale:
+		 * dois terços da tela, no meio. */
+		if (j->antes_w < 200 || j->antes_h < 120) {
+			j->antes_w = m->w * 2 / 3;
+			j->antes_h = (m->h - PAINEL - BARRA) * 2 / 3;
+			j->antes_x = (m->w - j->antes_w) / 2;
+			j->antes_y = PAINEL + BARRA + (m->h - PAINEL - BARRA - j->antes_h) / 2;
+		}
 		j->x = j->antes_x;
 		j->y = j->antes_y;
 		mesma_geometria(j);

@@ -408,7 +408,9 @@ aplica de novo.
 | ![Área de trabalho](docs/capturas/2-plasma.png) | ![Konsole](docs/capturas/3-konsole.png) |
 | ![Dolphin](docs/capturas/4-dolphin.png) | ![Tela de login](docs/capturas/1-login.png) |
 
-### O compositor (2.8)
+### O compositor (2.8 e 2.9)
+
+![Um programa do X11 (o xterm, pelo Xwayland) ao lado do Páginas, com a mesma moldura](docs/capturas/moldura-3-x11.png)
 
 | | |
 |---|---|
