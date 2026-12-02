@@ -316,7 +316,7 @@ fn compilar_moldura(base: &Path, pacotes: &Path, pasta: &Path) {
                      "-fuse-ld=lld"];
     // Os protocolos: todos os .xml de app/lume-moldura/protocolos.
     let mut protocolos: Vec<String> = std::fs::read_dir(fonte.join("protocolos"))
-        .unwrap_or_else(|e| sair(&format!("app/lume-moldura/protocolos: {e}")))
+        .unwrap_or_else(|e| sair(format!("app/lume-moldura/protocolos: {e}")))
         .filter_map(|e| e.ok())
         .filter_map(|e| e.file_name().to_str().and_then(|n| n.strip_suffix(".xml")).map(String::from))
         .collect();
@@ -331,7 +331,7 @@ fn compilar_moldura(base: &Path, pacotes: &Path, pasta: &Path) {
     }
     // As fontes: todos os .c de app/lume-moldura.
     let mut fontes: Vec<String> = std::fs::read_dir(&fonte)
-        .unwrap_or_else(|e| sair(&format!("app/lume-moldura: {e}")))
+        .unwrap_or_else(|e| sair(format!("app/lume-moldura: {e}")))
         .filter_map(|e| e.ok())
         .map(|e| s(&e.path()))
         .filter(|c| c.ends_with(".c"))
