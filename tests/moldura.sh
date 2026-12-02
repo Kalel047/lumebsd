@@ -7,6 +7,7 @@
 #   - a janela abre com a moldura do servidor (xdg-decoration) e a tinta;
 #   - Ctrl+Super+E empilha duas janelas (abas); um clique na aba troca;
 #   - o teclado chega ao app (o título muda: documento modificado);
+#   - arrastar e soltar um texto (wl_data_device: oferta, ação, drop);
 #   - um menu do app (xdg_popup) abre, e um clique fora o fecha;
 #   - o menu de programas abre, procura e fecha;
 #   - minimizar e trazer de volta pelo painel; Alt+F4 fecha;
@@ -112,6 +113,21 @@ m --texto "Ola do Wayland"
 sleep 1
 if espera 10 tem_janela "Sem título\*"; then ok "o texto chegou (documento modificado)"; else falhou "o teclado não chegou"; janelas; fi
 m --foto "$PASTA/moldura-3-texto.png"
+
+# 3b. Arrastar e soltar: a palavra "Ola" para a linha de baixo (o Qt
+# arrasta pelo wl_data_device, mesmo dentro do mesmo programa).
+for i in 1 2 3 4; do m --tecla enter; done
+m --texto "Fim"
+m --mover 195 226; m --clicar; m --clicar
+sleep 0.5
+m --apertar
+for p in "200 230" "215 240" "250 260" "290 280" "320 300" "330 305"; do m --mover $p; sleep 0.2; done
+sleep 0.5
+m --foto "$PASTA/moldura-3b-arrastando.png"
+m --soltar
+sleep 1
+if [ "$(campo_estado soltos)" = 1 ]; then ok "arrastar e soltar: o texto foi solto no alvo"; else falhou "o arrasto não terminou ($(estado))"; fi
+m --foto "$PASTA/moldura-3c-solto.png"
 
 # 4. Um menu do app (xdg_popup): Inserir.
 m --mover 133 77; m --clicar

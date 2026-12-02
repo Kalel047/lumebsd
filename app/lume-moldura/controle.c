@@ -240,11 +240,11 @@ responder(struct moldura *m, int c, char *linha)
 		wl_list_for_each(xj, &m->xjans, link)
 			np += xj->solta && xj->mapeada_x && xj->s != NULL;
 		dprintf(c, "ok tela=%dx%d hz=%.0f saida=%s janelas=%d menus=%d menu=%s tinta=%s "
-		    "ponteiro=%.0f,%.0f teclado=%s%s%s socket=%s x11=%s\n", m->w, m->h, m->hz,
+		    "ponteiro=%.0f,%.0f teclado=%s%s%s socket=%s x11=%s soltos=%d\n", m->w, m->h, m->hz,
 		    m->drm ? "drm" : "sem-tela", n, np, m->menu_aberto ? "aberto" : "fechado",
 		    m->tinta_ligada ? "sim" : "nao", m->px, m->py,
 		    m->teclado[0] ? m->teclado : "us", m->variante[0] ? ":" : "", m->variante,
-		    m->nome_socket, xwm_display(m) ? xwm_display(m) : "nao");
+		    m->nome_socket, xwm_display(m) ? xwm_display(m) : "nao", m->soltos);
 	} else if (strcmp(verbo, "mover") == 0 && b != NULL) {
 		assento_ponteiro_mover(m, atof(a), atof(b), ms);
 		dprintf(c, "ok\n");

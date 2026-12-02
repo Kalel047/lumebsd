@@ -212,6 +212,22 @@ struct fonte_dados {
 	struct moldura *m;
 	char *tipos[32];
 	int ntipos;
+	uint32_t acoes;			/* as ações de arrastar (copiar, mover) */
+	struct arrasto *arrasto;	/* se é a fonte de um arrasto */
+};
+
+/* Arrastar e soltar entre os programas (wl_data_device.start_drag). */
+struct arrasto {
+	struct moldura *m;
+	struct fonte_dados *f;		/* NULL: só dentro do mesmo programa */
+	struct wl_client *origem;
+	struct sup *icone;
+	struct sup *alvo;		/* a superfície debaixo do ponteiro */
+	struct wl_resource *oferta;	/* a oferta no programa do alvo */
+	struct wl_resource *disp;	/* o wl_data_device do alvo */
+	bool aceito;			/* o alvo aceitou um tipo */
+	uint32_t acao;
+	bool soltou;			/* esperando o alvo terminar (finish) */
 };
 
 enum interacao {
@@ -297,8 +313,10 @@ struct moldura {
 	int vistos[32];
 	int nvistos;
 
-	/* a área de transferência */
+	/* a área de transferência e o arrasto */
 	struct fonte_dados *selecao;
+	struct arrasto *arrasto;
+	int soltos;			/* arrastos que terminaram num alvo */
 
 	/* o Xwayland (xwm.c) */
 	struct wl_list xjans;
@@ -349,6 +367,8 @@ void assento_tecla(struct moldura *m, uint32_t tecla, bool apertou, uint32_t ms)
 void assento_sup_morreu(struct moldura *m, struct sup *s);
 void assento_fonte_morreu(struct moldura *m, struct fonte_dados *f);
 void assento_dados_criar(struct wl_client *c, struct moldura *m);
+bool assento_arrasto_mover(struct moldura *m, uint32_t ms);
+bool assento_arrasto_soltar(struct moldura *m);
 bool entrada_iniciar(struct moldura *m);
 void entrada_suspender(struct moldura *m, bool suspender);
 int assento_abrir(struct moldura *m, const char *caminho, int flags);

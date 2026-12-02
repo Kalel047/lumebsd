@@ -666,6 +666,10 @@ desenho_quadro(struct moldura *m)
 	wl_list_for_each(xj, &m->xjans, link)
 		if (xj->solta && xj->mapeada_x && xj->s != NULL && xj->s->tem_buffer)
 			conteudo(m, xj->s, (float)xj->x, (float)xj->y, intensidade_de(m, m->ativa));
+	/* O ícone do arrasto, debaixo do ponteiro. */
+	if (m->arrasto != NULL && m->arrasto->icone != NULL && m->arrasto->icone->tem_buffer)
+		conteudo(m, m->arrasto->icone, (float)(m->px - m->arrasto->icone->cursor_hx),
+		    (float)(m->py - m->arrasto->icone->cursor_hy), 0);
 	if (m->menu_aberto) {
 		int alt = janelas_menu_altura(m);
 		int total = MENU_ITEM + 8 + (MENU_ITENS + 1) * MENU_ITEM + 8;
