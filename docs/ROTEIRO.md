@@ -94,6 +94,13 @@ compartilhada sem trava. A mesa de som (`app/lume-som`) mostra as faixas e
 o grafo, como o Cortex, e grava o que toca. A latência de um app fica em
 uns 5 ms mais o que a placa guarda (no FreeBSD, `hw.snd.latency`).
 
+## 2.9: o compositor, fase 2
+
+O `lume-moldura` fica pronto para o dia a dia: os programas do X11 pelo
+Xwayland (com um gerente de janelas X da própria moldura e copiar e colar
+entre o X e o Wayland), arrastar e soltar entre os programas, a escala 2
+das telas de alta densidade e os buffers da GPU (dmabuf), sem cópia.
+
 ## 2.8: o compositor e o clean room do 3DS
 
 O **lume-moldura** (`app/lume-moldura`, C): a fase 2 das janelas, um
@@ -119,9 +126,10 @@ boot novo, que volta sozinho se falhar) já existia.
   `app/lume-numeros`) e as apresentações na 2.4 (o Palco,
   `app/lume-palco`); na 2.5, o gráfico dos Números colado no Páginas e no
   Palco com os dados.
-- **O compositor, fase 2** (a fase 1 saiu na 2.8): o Xwayland, os buffers
-  da GPU (dmabuf), arrastar e soltar entre os apps, vários monitores, a
-  escala de telas de alta densidade e os Replicants nele.
+- **O compositor, fase 3** (as fases 1 e 2 saíram na 2.8 e na 2.9): vários
+  monitores, a escala fracionária, arrastar e soltar entre o X11 e o
+  Wayland, os Replicants nele e, quando ele estiver maduro no hardware de
+  verdade, virar a sessão padrão.
 - **Mais do clean room do 3DS:** o manifesto de permissões dos apps da
   loja (Capsicum, jails e rctl), o barramento de eventos (`lume-eventos`
   sobre o devd: bateria, tampa, luz ambiente), as pastas privadas por app

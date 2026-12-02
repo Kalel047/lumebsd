@@ -876,10 +876,30 @@ estado, o ponteiro e as teclas de mentira. É por ele que `tests/moldura.sh`
 (no CI, com o Páginas e o Som pelo Wayland) e `tests/sessao-moldura.sh` (na
 máquina virtual, com o teclado e o mouse USB pela libinput) conferem tudo.
 
-**O que falta** (a primeira fase): o Xwayland (os programas só do X11), os
-buffers da GPU (`zwp_linux_dmabuf_v1`: o 3D dos apps roda pela CPU),
-arrastar e soltar entre os apps, mais de um monitor, a escala para telas de
-alta densidade.
+**A fase 2 (2.9).**
+
+- *O Xwayland* (`xwm.c`): a moldura abre o Xwayland (`-rootless -wm
+  -displayfd`) e é o gerente de janelas X dele, pelo xcb. Cada janela X
+  ganha uma wl_surface do Xwayland (a ligação chega no `WL_SURFACE_ID`) e
+  vira uma janela da moldura como as outras: barra, abas, foco
+  (`WM_TAKE_FOCUS`), Alt+F4 (`WM_DELETE_WINDOW`), `_NET_WM_STATE`,
+  `_NET_WM_MOVERESIZE`. As soltas (override-redirect e os tipos de menu)
+  ficam onde o app disse. A área de transferência passa texto entre os dois
+  mundos: o XFixes avisa quem copiou no X, e a moldura vira a dona do
+  `CLIPBOARD` quando um app Wayland copia.
+- *Arrastar e soltar* (`wl_data_device.start_drag`): a oferta vai à
+  superfície debaixo do ponteiro, o alvo aceita e escolhe a ação, e soltar
+  manda `drop`; o ícone segue o ponteiro.
+- *A escala* (1 ou 2): a tela lógica é a de verdade dividida pela escala;
+  o `wl_output` anuncia a escala, os apps desenham em buffers 2x, e o motor
+  desenha as molduras e o painel no tamanho de verdade.
+- *Os buffers da GPU* (`dmabuf.c`, `zwp_linux_dmabuf_v1` 3): cada buffer
+  vira uma EGLImage, sem cópia, e volta ao app quando o próximo chega. No
+  CI, `tests/dmabuf-cliente.c` manda um memfd como dmabuf (o llvmpipe
+  importa).
+
+**O que falta:** mais de um monitor, a escala fracionária e arrastar e
+soltar entre o X11 e o Wayland.
 
 ## O registro de serviços e a recuperação (2.8)
 

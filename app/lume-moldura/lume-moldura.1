@@ -1,7 +1,7 @@
 .\"
 .\" SPDX-License-Identifier: BSD-2-Clause
 .\"
-.Dd November 29, 2026
+.Dd December 2, 2026
 .Dt LUME-MOLDURA 1
 .Os
 .Sh NAME
@@ -11,11 +11,15 @@
 .Nm
 .Op Fl -sessao
 .Op Fl -dispositivo Pa /dev/dri/cardN
+.Op Fl -escala Cm 1|2
+.Op Fl -sem-x
 .Op Fl -socket Ar NOME
 .Op Fl -executar Ar COMANDO ...
 .Nm
 .Fl -sem-tela Ar LxA
 .Op Fl -entrada
+.Op Fl -escala Cm 1|2
+.Op Fl -sem-x
 .Op Fl -socket Ar NOME
 .Op Fl -executar Ar COMANDO ...
 .Nm
@@ -65,6 +69,13 @@ Sem tela: num contexto EGL sem janela, para testes e fotos.
 Com
 .Fl -entrada ,
 lê também o teclado e o mouse.
+.It Fl -escala
+A escala da tela: 2 nas telas de alta densidade (os programas desenham em
+dobro, e as molduras, o painel e o cursor saem nítidos).
+Sem esta opção, a da configuração, ou 2 a partir de 3200 pixels de
+largura.
+.It Fl -sem-x
+Sem o Xwayland (os programas do X11 não abrem).
 .It Fl -socket
 O nome do socket do Wayland (sem esta opção, o primeiro livre:
 wayland-0, wayland-1...).
@@ -109,6 +120,24 @@ da pilha; dois cliques maximizam; o botão do meio no resto da barra manda
 a janela para trás.
 No painel: um clique numa tarefa traz a janela, ou a minimiza se ela já
 está na frente.
+.Ss Os programas do X11
+Os programas que só falam X11 abrem pelo
+.Xr Xwayland 1 ,
+que o
+.Nm
+abre junto
+.Pq a sessão ganha Ev DISPLAY .
+Um gerente de janelas X da própria moldura dá a elas a moldura, as abas,
+o foco, maximizar, tela cheia e Alt+F4; os menus soltos deles ficam onde
+o programa disse.
+Copiar e colar texto passa entre o X11 e o Wayland.
+.Ss Os programas que desenham pela placa
+Os buffers da GPU
+.Pq zwp_linux_dmabuf_v1
+entram sem cópia, se a placa importa dmabuf
+.Pq Ev LUME_MOLDURA_SEM_DMABUF No desliga ;
+os outros desenham na memória
+.Pq wl_shm .
 .Ss Controle
 Com a sessão aberta, a mesma linha de comando conversa com ela (pelo
 socket
@@ -128,6 +157,8 @@ teclas (ex.:
 .Li alt+tab )
 .It Fl -abrir Ar COMANDO , Fl -ativar Ar ID
 abre um programa, traz uma janela
+.It Fl -segurar Ar TECLA , Fl -largar Ar TECLA
+segura e larga uma tecla (ex.: um Ctrl+clique)
 .It Fl -tinta Cm sim|nao , Fl -menu Cm sim|nao , Fl -sair
 .El
 .Sh FILES
@@ -146,6 +177,8 @@ e
 .Cm grao ,
 .Cm viscosidade
 (ms; 0 desliga),
+.Cm escala
+(1, 2 ou auto),
 .Cm tema
 .Pq dia ou noite
 e
@@ -161,14 +194,8 @@ o mesmo, para todos
 .Sh HISTORY
 Apareceu no LumeBSD 2.8, a fase 2 das janelas do roteiro: o compositor
 próprio sobre o motor.
+No 2.9: o Xwayland, arrastar e soltar, a escala e os buffers da GPU.
 .Sh BUGS
-É a primeira fase.
-Os programas que só falam X11 não abrem (ainda não há Xwayland); os do
-Qt, do GTK e o Firefox falam Wayland.
-Os programas desenham na memória
-.Pq wl_shm ;
-os buffers da GPU
-.Pq dmabuf
-ficam para depois, e o 3D dos programas roda pela CPU.
-Arrastar e soltar entre programas e mais de um monitor também ficam para
-depois.
+Ainda não há mais de um monitor, nem a escala fracionária (1,5).
+Arrastar e soltar entre um programa do X11 e um do Wayland não funciona;
+a área de transferência entre eles passa só texto.
