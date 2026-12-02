@@ -287,8 +287,6 @@ pub fn motor(args: &[String]) {
 
 const PACOTES_MOLDURA: &[&str] = &["libglvnd", "mesa-libs", "libdrm", "freetype2", "png", "wayland",
                                    "libinput", "libxkbcommon", "libudev-devd", "libxcb"];
-const FONTES_MOLDURA: &[&str] = &["main.c", "protocolo.c", "assento.c", "janelas.c", "desenho.c",
-                                  "controle.c", "xwm.c"];
 const SESSAO_MOLDURA: &str = "usr/share/lume/moldura";
 
 pub const USO_MOLDURA: &str = "uso: lume-montar moldura STAGE PACOTES
@@ -331,7 +329,15 @@ fn compilar_moldura(base: &Path, pacotes: &Path, pasta: &Path) {
                   s(&gerado.join(format!("{p}-protocol.c")))], None);
         cmd.push(s(&gerado.join(format!("{p}-protocol.c"))));
     }
-    cmd.extend(FONTES_MOLDURA.iter().map(|a| s(&fonte.join(a))));
+    // As fontes: todos os .c de app/lume-moldura.
+    let mut fontes: Vec<String> = std::fs::read_dir(&fonte)
+        .unwrap_or_else(|e| sair(&format!("app/lume-moldura: {e}")))
+        .filter_map(|e| e.ok())
+        .map(|e| s(&e.path()))
+        .filter(|c| c.ends_with(".c"))
+        .collect();
+    fontes.sort();
+    cmd.extend(fontes);
     criar_pastas(pasta);
     let prog = pasta.join("lume-moldura");
     cmd.extend(v!["-o", s(&prog), format!("-L{}", s(&motor)), "-llume-motor",
