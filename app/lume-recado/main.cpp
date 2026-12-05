@@ -532,6 +532,8 @@ public:
 				sv->receberEnvelope(d, outroEd, &guardou);
 			if (guardou)
 				mandar(Q_RECEBI, idEnvelope(d));
+			diz("envelope para %1", pinDe(destinoDe(d)) + (papel == CORREIO_CLIENTE ? " (do correio)" : "") +
+						      (guardou ? "" : " recusado"));
 			break;
 		}
 		case Q_RECEBI:
@@ -989,6 +991,7 @@ void Servico::aceitarDeCorreio(const QByteArray &env, const QByteArray &remetent
 	// O dono está conectado: avisa já.
 	for (Sessao *x : sessoes)
 		if (x->papel == CORREIO_SERVIDOR && x->pronta && x->outroId == destino) {
+			diz("correio: avisando %1", pinDe(destino));
 			Sessao *y = x;
 			QTimer::singleShot(0, y->sock, [y] { y->mandarTenho(); });
 		}
