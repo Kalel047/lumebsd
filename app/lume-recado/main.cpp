@@ -103,7 +103,7 @@ QString pastaBase(bool correio)
 {
 	const QString e = qEnvironmentVariable(correio ? "LUME_RECADO_CORREIO_DIR" : "LUME_RECADO_DIR");
 	if (!e.isEmpty())
-		return e;
+		return QDir(e).absolutePath(); // o socket do controle quer o caminho inteiro
 	return QDir::homePath() + (correio ? "/.local/share/lume/recado-correio" : "/.local/share/lume/recado");
 }
 
