@@ -24,7 +24,8 @@ BIN=$(realpath "$1")
 T=$2
 rm -rf "$T"
 mkdir -p "$T"
-export QT_QPA_PLATFORM=offscreen LUME_RECADO_INTERVALO=700 LUME_RECADO_SEM_AVISO=1
+# (Os comandos não sobem o serviço sozinhos: quem sobe é o teste.)
+export QT_QPA_PLATFORM=offscreen LUME_RECADO_INTERVALO=700 LUME_RECADO_SEM_AVISO=1 LUME_RECADO_NAO_SUBIR=1
 PIDS=""
 falhou() { echo "FALHOU: $*"; for d in ana bia caio correio estranho; do echo "--- $d"; tail -20 "$T/$d.log" 2>/dev/null; done; kill $PIDS 2>/dev/null; exit 1; }
 trap 'kill $PIDS 2>/dev/null' EXIT
@@ -64,7 +65,9 @@ echo "ok: os PINs: Ana $PA, Bia $PB, Caio $PC"
 
 # Por perto: as duas visíveis, cada uma adiciona a outra.
 r ana perto 20 >"$T/ana-perto.txt" &
+PIDS="$PIDS $!"
 r bia perto 20 >"$T/bia-perto.txt" &
+PIDS="$PIDS $!"
 esperar 15 grep -q "$PB" "$T/ana-perto.txt" || falhou "a Ana não viu a Bia por perto"
 esperar 15 grep -q "$PA" "$T/bia-perto.txt" || falhou "a Bia não viu a Ana por perto"
 NA=$(r ana adicionar-perto "$PB" | sed -n 's/número de segurança: //p')
