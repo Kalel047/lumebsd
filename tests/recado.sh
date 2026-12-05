@@ -28,7 +28,7 @@ mkdir -p "$T"
 export QT_QPA_PLATFORM=offscreen LUME_RECADO_INTERVALO=700 LUME_RECADO_SEM_AVISO=1 LUME_RECADO_NAO_SUBIR=1
 PIDS=""
 falhou() { echo "FALHOU: $*"; for d in ana bia caio correio estranho; do echo "--- $d"; tail -20 "$T/$d.log" 2>/dev/null; done; kill $PIDS 2>/dev/null; exit 1; }
-trap 'kill $PIDS 2>/dev/null' EXIT
+trap 'kill $PIDS 2>/dev/null || :' EXIT
 
 "$BIN" --autoteste | tail -1 | grep -q "tudo certo" || falhou "o autoteste"
 echo "ok: o autoteste (RFC 8439, 5869, 7748, 8032; envelope, cartão, canal)"
