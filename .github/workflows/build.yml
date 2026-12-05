@@ -14,7 +14,7 @@ on:
       tag:
         description: "Tag da Release"
         type: string
-        default: "v2.10.0"
+        default: "v2.11.0"
   schedule:
     - cron: "23 5 1 * *"
 

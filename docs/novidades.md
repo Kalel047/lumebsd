@@ -1,3 +1,15 @@
+# LumeBSD 2.11 "Farol"
+
+**O Recado, o mensageiro do LumeBSD.** Como o BBM do BlackBerry: cada pessoa tem um PIN e conversa sem número de telefone nem cadastro. Diferente dele, ninguém no meio lê.
+
+- **Pela rede local, sem internet:** na mesma rede (o Wi-Fi da escola, de casa, um cabo), os computadores se acham e entregam direto, mesmo com a internet caída, sem gastar o pacote de dados.
+- **De mão em mão:** os contatos levam os recados dos outros, fechados, e entregam quando encontram quem deve receber. O colega que vai para a outra sala leva junto, sem conseguir ler.
+- **Pelo correio:** um computador que a internet alcança guarda os recados até a pessoa buscar (`lume-recado ser-correio 47212`). Ele avisa na hora e gasta poucos megabytes por mês; não sabe o que dizem nem quem mandou.
+- **Seguro:** criptografia de ponta a ponta com as peças padrão do OpenSSL da base (Ed25519, X25519, ChaCha20-Poly1305); a chave que abre os recados troca toda semana e as velhas são apagadas; cada recado vai assinado; quem escuta a rede não vê quem fala com quem.
+- **Adicionar por perto:** os dois abrem "Adicionar" na mesma rede e conferem o número de segurança, igual nas duas telas. De longe, pelo cartão (um texto `LUME-RECADO:...`).
+- **◷, ✓ e ✓✓:** ainda no computador, saiu, entregue. Recados de quem não está nos contatos chegam como pedido.
+- Ainda não: arquivos, grupos e o rádio (LoRa) para longe sem internet.
+
 # LumeBSD 2.10 "Farol"
 
 **Os programas da loja numa caixa.** Mais uma ideia do sistema do Nintendo 3DS: cada programa diz o que usa, e o sistema só deixa isso.

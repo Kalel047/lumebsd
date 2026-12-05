@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Recado (service)
+Name[pt_BR]=Recado (serviço)
+Comment=Receives, delivers and carries the Recado messages while the window is closed
+Comment[pt_BR]=Recebe, entrega e leva os recados enquanto a janela está fechada
+Exec=/usr/bin/lume-recado --servir
+Icon=/usr/share/lume/app/lume-recado.svg
+NoDisplay=true
+X-KDE-autostart-phase=2

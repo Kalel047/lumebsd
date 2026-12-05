@@ -94,6 +94,16 @@ compartilhada sem trava. A mesa de som (`app/lume-som`) mostra as faixas e
 o grafo, como o Cortex, e grava o que toca. A latência de um app fica em
 uns 5 ms mais o que a placa guarda (no FreeBSD, `hw.snd.latency`).
 
+## 2.11: o Recado
+
+O mensageiro do LumeBSD (`app/lume-recado`, Qt sem moc, a criptografia em
+`app/comum/recado.h` sobre a libcrypto da base): um PIN por pessoa, como o
+BBM; envelopes selados de ponta a ponta para uma chave de entrega que troca
+toda semana; um canal SIGMA-I entre as máquinas; três caminhos (a rede
+local, que se acha sozinha; um correio na internet, com a conexão aberta e
+o aviso na hora; e de mão em mão, os contatos levando os envelopes dos
+outros), com o ✓✓ voltando pelo caminho que houver.
+
 ## 2.10: as permissões dos apps
 
 Do clean room do 3DS, o manifesto de permissões: cada app da loja com um
@@ -143,5 +153,8 @@ boot novo, que volta sozinho se falhar) já existia.
   sobre o devd: bateria, tampa, luz ambiente), o seletor de arquivos do
   sistema para os apps na caixa (o portal: entregar um arquivo de fora das
   pastas do app) e os diálogos padrão; manifestos para mais apps da loja.
+- **O Recado, fase 2:** arquivos e fotos, conversas em grupo (uma turma),
+  o código QR do cartão e o rádio LoRa (915 MHz, sem licença) para
+  mandar longe sem internet.
 - **lume-macho**: um módulo de kernel para o Mach-O (como o Linuxulator) e o
   dyld e a libSystem do Darling, para rodar programas do Mac de verdade.
