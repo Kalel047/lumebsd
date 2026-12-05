@@ -46,6 +46,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QLocalServer>
+#include <QLockFile>
 #include <QLocalSocket>
 #include <QMessageBox>
 #include <QNetworkInterface>
@@ -293,6 +294,7 @@ public:
 	QList<QLocalSocket *> ouvintes;
 	QTimer relogio;
 	QList<Sessao *> sessoes;
+	std::unique_ptr<QLockFile> trava; // um serviço por pasta
 
 	bool iniciar(QString *erro);
 	bool iniciarCorreio(quint16 porta, QString *erro);
@@ -1183,6 +1185,12 @@ bool Servico::iniciarCorreio(quint16 porta, QString *erro)
 
 bool Servico::iniciar(QString *erro)
 {
+	trava = std::make_unique<QLockFile>(eu.pasta + "/servico.trava");
+	trava->setStaleLockTime(0);
+	if (!trava->tryLock(100)) {
+		*erro = "o serviço já está rodando (" + eu.pasta + ")";
+		return false;
+	}
 	carregar();
 	if (portaCorreioServida && !iniciarCorreio(portaCorreioServida, erro))
 		return false;
@@ -1428,7 +1436,7 @@ public:
 		s.connectToServer(cs);
 		if (s.waitForConnected(500))
 			return true;
-		if (!subir)
+		if (!subir || qEnvironmentVariableIsSet("LUME_RECADO_NAO_SUBIR"))
 			return false;
 		// Sobe o serviço e espera.
 		QProcess::startDetached(QCoreApplication::applicationFilePath(), {"--servir"});
