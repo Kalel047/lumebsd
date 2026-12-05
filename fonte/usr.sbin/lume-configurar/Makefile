@@ -48,6 +48,7 @@ AJUDADIR=	${SHAREDIR}/lume/ajuda
 AJUDA=		ajuda/index.html ajuda/programas.html ajuda/trocando.html \
 		ajuda/compatibilidade.html ajuda/internet.html \
 		ajuda/atualizacoes.html ajuda/problemas.html ajuda/tela.html \
+		ajuda/recado.html \
 		ajuda/estilo.css \
 		ajuda/lume-ajuda.desktop
 

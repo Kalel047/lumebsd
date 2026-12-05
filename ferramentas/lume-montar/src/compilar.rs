@@ -95,6 +95,7 @@ const APPS: &[(&str, &[&str])] = &[
     ("lume-mesa", &["lume-mesa.desktop"]),
     ("lume-midia", &["lume-midia.desktop"]),
     ("lume-som", &["lume-som.svg", "lume-som.desktop"]),
+    ("lume-recado", &["lume-recado.svg", "lume-recado.desktop", "lume-recado-servico.desktop"]),
 ];
 
 pub const USO_APP: &str = "uso: lume-montar app STAGE QT6BASE.pkg
@@ -113,6 +114,8 @@ fn libs_app(nome: &str) -> &'static [&'static str] {
         // O Palco também toca vídeo (o Qt Multimedia, que vem com o KWin).
         "lume-palco" => &["-lz", "-lQt6Multimedia"],
         "lume-midia" => &["-lpthread"],
+        // O Recado: a rede do Qt e a criptografia do OpenSSL da base.
+        "lume-recado" => &["-lQt6Network", "-lcrypto"],
         _ => &[],
     }
 }

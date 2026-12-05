@@ -358,6 +358,12 @@ integrar()
 	if [ -x /usr/bin/lume-mesa ]; then
 		instalar $A/lume-mesa.desktop $XDG/autostart/lume-mesa.desktop 0644
 	fi
+	# O Recado (o mensageiro): a janela no menu e o serviço com a sessão
+	# (recebe, entrega e leva os recados com a janela fechada).
+	if [ -x /usr/bin/lume-recado ]; then
+		instalar $A/lume-recado.desktop $P/share/applications/lume-recado.desktop 0644
+		instalar $A/lume-recado-servico.desktop $XDG/autostart/lume-recado-servico.desktop 0644
+	fi
 	# A Ajuda do LumeBSD, no menu.
 	instalar /usr/share/lume/ajuda/lume-ajuda.desktop \
 	    $P/share/applications/lume-ajuda.desktop 0644
