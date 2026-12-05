@@ -1,0 +1,125 @@
+From 581102481722f9c898681cc944b116989ce2b748 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 4 Dec 2026 21:52:17 -0300
+Subject: [PATCH 69/70] Recado: o mensageiro no menu, na sessao e na Ajuda
+
+O lume tema integrar poe o Recado (lume-recado) no menu e o servico
+dele na sessao; a Ajuda ganha a pagina "Mandar recados".
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CMniwHHqnsVXVYi22gBRrS
+---
+ usr.sbin/lume-configurar/Makefile          |  1 +
+ usr.sbin/lume-configurar/ajuda/index.html  |  1 +
+ usr.sbin/lume-configurar/ajuda/recado.html | 57 ++++++++++++++++++++++
+ usr.sbin/lume-configurar/lume-tema.sh      |  6 +++
+ 4 files changed, 65 insertions(+)
+ create mode 100644 usr.sbin/lume-configurar/ajuda/recado.html
+
+diff --git a/usr.sbin/lume-configurar/Makefile b/usr.sbin/lume-configurar/Makefile
+index 19645f03f..17e7c8481 100644
+--- a/usr.sbin/lume-configurar/Makefile
++++ b/usr.sbin/lume-configurar/Makefile
+@@ -48,6 +48,7 @@ AJUDADIR=	${SHAREDIR}/lume/ajuda
+ AJUDA=		ajuda/index.html ajuda/programas.html ajuda/trocando.html \
+ 		ajuda/compatibilidade.html ajuda/internet.html \
+ 		ajuda/atualizacoes.html ajuda/problemas.html ajuda/tela.html \
++		ajuda/recado.html \
+ 		ajuda/estilo.css \
+ 		ajuda/lume-ajuda.desktop
+ 
+diff --git a/usr.sbin/lume-configurar/ajuda/index.html b/usr.sbin/lume-configurar/ajuda/index.html
+index bcba4af8e..cf73086dc 100644
+--- a/usr.sbin/lume-configurar/ajuda/index.html
++++ b/usr.sbin/lume-configurar/ajuda/index.html
+@@ -20,6 +20,7 @@
+ <a class="cartao" href="trocando.html#apresentacao"><b>Fazer uma apresentação</b><span>O Palco: aula, seminário e conjuntura econômica, com temas, gráficos, tabelas, animações, vídeo e as notas do apresentador, em .pptx, .odp e PDF.</span></a>
+ <a class="cartao" href="trocando.html"><b>Vindo do Windows ou do Mac</b><span>O que usar no lugar do MATLAB, do Excel, do AutoCAD, do SPSS e de outros.</span></a>
+ <a class="cartao" href="compatibilidade.html"><b>Windows, Linux e Mac</b><span>Abrir um .exe (de 64 ou 32 bits), usar o Office e o Teams pela web, e o que fazer com um programa do Mac.</span></a>
++<a class="cartao" href="recado.html"><b>Mandar recados</b><span>O Recado: mensagens pelo PIN, como no BlackBerry, pela rede da escola ou de casa (mesmo sem internet), por um correio ou de mão em mão, sempre cifradas.</span></a>
+ <a class="cartao" href="tela.html"><b>A tela de papel</b><span>O filtro e-ink, o tema escuro, as abas de janelas, os atributos dos arquivos, os replicantes e as animações.</span></a>
+ <a class="cartao" href="internet.html"><b>Wi-Fi, som, tela e impressora</b><span>Conectar, conferir o hardware e o que fazer quando algo não funciona.</span></a>
+ <a class="cartao" href="atualizacoes.html"><b>Atualizações e máquina do tempo</b><span>Manter o sistema em dia, recuperar um arquivo apagado e voltar no tempo.</span></a>
+diff --git a/usr.sbin/lume-configurar/ajuda/recado.html b/usr.sbin/lume-configurar/ajuda/recado.html
+new file mode 100644
+index 000000000..055c6c88e
+--- /dev/null
++++ b/usr.sbin/lume-configurar/ajuda/recado.html
+@@ -0,0 +1,57 @@
++<!doctype html>
++<html lang="pt-BR">
++<head>
++<meta charset="utf-8">
++<meta name="viewport" content="width=device-width, initial-scale=1">
++<title>Recado, o mensageiro</title>
++<link rel="stylesheet" href="estilo.css">
++</head>
++<body>
++<main>
++<nav class="trilha"><a href="index.html">Ajuda do LumeBSD</a></nav>
++<header>
++<h1>Recado, o mensageiro</h1>
++<p>Mensagens entre quem usa o LumeBSD, pelo <b>PIN</b>, como no BlackBerry: sem número de telefone, sem cadastro, e sem ninguém no meio lendo. Abra <span class="menu">Recado</span> no menu.</p>
++</header>
++
++<h2 id="caminhos">Por onde os recados andam</h2>
++<p>O Recado escolhe sozinho o caminho que houver:</p>
++<ul>
++<li><b>Na mesma rede</b> (o Wi-Fi da escola, de casa, do escritório, ou um cabo): direto de um computador para o outro. Funciona com a internet caída e não gasta o pacote de dados.</li>
++<li><b>Pelo correio</b>: um computador que a internet alcança guarda os recados até a pessoa buscar. Com o correio, o recado chega de qualquer lugar. Gasta poucos megabytes por mês.</li>
++<li><b>De mão em mão</b>: os seus contatos levam recados dos outros, fechados, e entregam quando encontram quem deve receber. O colega que vai para a outra sala, a outra escola, a outra cidade leva junto, sem conseguir ler.</li>
++</ul>
++<p>Ao lado do que você mandou: <b>◷</b> ainda no seu computador, <b>✓</b> saiu (um contato ou o correio levou), <b>✓✓</b> entregue.</p>
++
++<h2 id="contatos">Adicionar alguém</h2>
++<p>O jeito mais seguro é <b>por perto</b>: os dois, na mesma rede, clicam em <span class="menu">Adicionar</span>; o nome do outro aparece; cada um escolhe o outro. Depois, confiram o <b>número de segurança</b>: são 30 algarismos que têm de ser <b>iguais nas duas telas</b>. Se forem, ninguém está no meio.</p>
++<p>De longe, mande o seu <b>cartão</b> (<span class="menu">Meu PIN</span> → <span class="menu">Copiar o cartão</span>) por e-mail ou outro aplicativo; a pessoa cola em <span class="menu">Adicionar</span>. Nesse caso, confiram o número de segurança por telefone ou pessoalmente.</p>
++<p>Um recado de quem não está nos seus contatos chega como <b>pedido novo</b>: aceite, se conhece a pessoa, ou recuse. Quem não é contato não conversa com o seu computador pela rede e não leva os seus recados.</p>
++
++<h2 id="correio">Ter um correio</h2>
++<p>Sem correio, o Recado anda pela rede e de mão em mão. Para receber de qualquer lugar, um computador com o LumeBSD que a internet alcance (com a porta 47212 aberta no roteador; numa escola ou empresa, quem cuida da rede faz isso) vira o correio de todos:</p>
++<pre><code>lume-recado ser-correio 47212      # no computador que será o correio
++                                   # (mostra o cartão do correio: LUME-CORREIO:...)
++lume-recado correio correio.escola.org:47212 LUME-CORREIO:...   # em cada um</code></pre>
++<p>Ou pela janela: <span class="menu">Meu PIN</span> → <span class="menu">Correio…</span>. O correio guarda os recados <b>fechados</b> por até 14 dias: não sabe o que dizem nem quem mandou, só para quem vão.</p>
++
++<h2 id="seguranca">Por que é seguro</h2>
++<ul>
++<li>Cada recado sai cifrado do seu computador e só abre no de quem recebe (criptografia de ponta a ponta, com as peças padrão do OpenSSL: Ed25519, X25519 e ChaCha20-Poly1305).</li>
++<li>A chave que abre os recados troca toda semana, e as velhas são apagadas: mesmo com o computador roubado, os recados antigos não abrem.</li>
++<li>Ninguém manda em nome de outro: cada recado vai assinado.</li>
++<li>Quem escuta a rede não vê quem fala com quem.</li>
++</ul>
++
++<h2 id="terminal">Pelo terminal</h2>
++<pre><code>lume-recado pin                    # o seu PIN
++lume-recado contatos
++lume-recado enviar 7C64D55E Prova amanhã às 8h.
++lume-recado conversa 7C64D55E
++lume-recado perto                  # quem está visível na rede (para adicionar)</code></pre>
++<p>Mais em <code>man lume-recado</code>.</p>
++
++<footer><a href="index.html">← Ajuda do LumeBSD</a></footer>
++</main>
++</body>
++</html>
+diff --git a/usr.sbin/lume-configurar/lume-tema.sh b/usr.sbin/lume-configurar/lume-tema.sh
+index 5ffcb7ea9..58e894bac 100644
+--- a/usr.sbin/lume-configurar/lume-tema.sh
++++ b/usr.sbin/lume-configurar/lume-tema.sh
+@@ -358,6 +358,12 @@ integrar()
+ 	if [ -x /usr/bin/lume-mesa ]; then
+ 		instalar $A/lume-mesa.desktop $XDG/autostart/lume-mesa.desktop 0644
+ 	fi
++	# O Recado (o mensageiro): a janela no menu e o serviço com a sessão
++	# (recebe, entrega e leva os recados com a janela fechada).
++	if [ -x /usr/bin/lume-recado ]; then
++		instalar $A/lume-recado.desktop $P/share/applications/lume-recado.desktop 0644
++		instalar $A/lume-recado-servico.desktop $XDG/autostart/lume-recado-servico.desktop 0644
++	fi
+ 	# A Ajuda do LumeBSD, no menu.
+ 	instalar /usr/share/lume/ajuda/lume-ajuda.desktop \
+ 	    $P/share/applications/lume-ajuda.desktop 0644
+-- 
+2.43.0
+

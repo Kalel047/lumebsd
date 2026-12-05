@@ -926,6 +926,61 @@ Duas ideias do sistema do Nintendo 3DS, tiradas só da documentação pública
   boot novo que vale para um boot e volta sozinho se a checagem de saúde
   falhar) o `lume atualizar` já fazia.
 
+## O Recado (2.11)
+
+O mensageiro: `app/lume-recado` (a janela, a linha de comando, o serviço e
+o correio, num binário) e `app/comum/recado.h` (a criptografia e os
+formatos, só o QtCore e a libcrypto da base). Nenhuma criptografia nova:
+Ed25519, X25519, HKDF-SHA256 e ChaCha20-Poly1305 do OpenSSL, montados como
+em protocolos conhecidos; `lume-recado --autoteste` confere tudo contra os
+vetores dos RFCs 8439, 5869, 7748 e 8032.
+
+**Quem é quem.** A identidade é uma Ed25519; o id, o SHA-256 dela; o PIN,
+os 4 primeiros bytes do id (como o PIN do BlackBerry: só para achar e
+mostrar). Quem confere a pessoa é o número de segurança (30 algarismos de
+um SHA-256 dos dois ids, o mesmo nas duas pontas) ou o cartão inteiro
+(`LUME-RECADO:`: a Ed, a chave de entrega, o nome, o correio, assinados).
+
+**O envelope.** Cada mensagem é selada para a **chave de entrega** (X25519)
+do destino: uma efêmera, HKDF com o destino e o id da chave, e
+ChaCha20-Poly1305 com o cabeçalho como dado associado. Dentro, a Ed de quem
+mandou e a assinatura dela sobre o cabeçalho e o corpo: quem carrega não
+sabe de quem é, e ninguém manda em nome de outro (nem reaproveita a
+assinatura para outro destino). A chave de entrega troca toda semana e
+viaja dentro de cada mensagem; as velhas são apagadas depois de 90 dias
+(o sigilo das mensagens antigas). Do lado de fora ficam só o destino, a
+chave usada e a validade (14 dias).
+
+**O canal.** Entre as máquinas (na rede local e com o correio): as duas
+efêmeras, depois as identidades assinadas e cifradas com as chaves do
+aperto de mão (o SIGMA-I do IKEv2 e do TLS 1.3); os quadros com
+ChaCha20-Poly1305 e um contador por sentido. Quem escuta não vê quem fala
+com quem. Dentro do canal, os dois lados fazem o mesmo: TENHO (os ids e
+destinos que podem dar), QUERO, os envelopes, RECEBI e FIM.
+
+**Os caminhos.**
+
+- *A rede local.* Um anúncio UDP (broadcast, 47210) com uma marca do dia
+  (SHA-256 do id e da data): só os contatos a reconhecem, e ela muda todo
+  dia. Quem reconhece conecta na porta TCP (47211) e conversa. No modo
+  visível ("Adicionar", 5 minutos), o anúncio leva o cartão, para os dois
+  se adicionarem por perto.
+- *O correio.* `lume-recado ser-correio PORTA` (ou `--correio`, sozinho):
+  uma caixa por id, para quem já conectou; recebe de qualquer identidade
+  (até 5000 envelopes por dia por remetente, 50 MB por caixa). O dono fica
+  conectado (um TENHO a cada 4 minutos segura o caminho nos roteadores) e
+  o correio avisa na hora. Os envelopes para um contato vão para o correio
+  que está no cartão dele.
+- *De mão em mão.* Os contatos (não os pedidos) dão uns aos outros o que
+  carregam, até 50 MB e enquanto valer; o destino responde RECEBI, e quem
+  mandou apaga o seu quando o ✓✓ volta.
+
+**O serviço** (`--servir`, que entra com a sessão) guarda tudo em
+`~/.local/share/lume/recado` (700; a identidade e as chaves, 600) e atende
+a janela e a linha de comando por um socket local, em JSON. Um recado de
+quem não é contato vira um pedido: ele não conversa pela rede local nem
+leva envelopes até ser aceito.
+
 ## A caixa dos apps (2.10)
 
 Do 3DS (de novo só a documentação pública): cada programa declara o que

@@ -172,6 +172,20 @@ jobs:
               -o lume-som $(pkg-config --libs Qt6Widgets)
           QT_QPA_PLATFORM=offscreen sh tests/midia.sh ./lume-midia midia-teste ./lume-som
 
+      # O Recado (lume-recado): a criptografia contra os vetores dos RFCs, e
+      # quatro máquinas de mentira (Ana, Bia, Caio e um correio): por perto,
+      # pelo cartão, pela rede local, de mão em mão (a Bia leva sem ler) e
+      # pelo correio (que guarda sem o texto), com o ✓✓ voltando; quem não é
+      # contato fica de fora.
+      - name: Recado (mensageiro)
+        if: matrix.base == 'fixado'
+        run: |
+          sudo apt-get install -y -q libssl-dev
+          g++ -std=c++17 -O1 -Wall -Wextra -Werror -fPIC \
+              $(pkg-config --cflags Qt6Widgets Qt6Network) app/lume-recado/main.cpp \
+              -o lume-recado $(pkg-config --libs Qt6Widgets Qt6Network) -lcrypto
+          sh tests/recado.sh ./lume-recado recado-teste
+
       # A mesa dos replicantes (lume-mesa) com o replicante dos Números: pôr,
       # listar e tirar, o gráfico desenhado; e, num X de verdade (Xvfb), um
       # processo por replicante, que volta quando cai e se redesenha quando a

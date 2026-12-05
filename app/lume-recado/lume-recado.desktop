@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Recado
+Name[pt_BR]=Recado
+Name[pt]=Recado
+GenericName=Messenger
+GenericName[pt_BR]=Mensageiro
+Comment=Messages by PIN, end-to-end encrypted: over the local network, through a mailbox on the internet, or carried by your contacts
+Comment[pt_BR]=Mensagens pelo PIN, cifradas de ponta a ponta: pela rede local, por um correio na internet ou levadas pelos contatos
+Exec=/usr/bin/lume-recado
+Icon=/usr/share/lume/app/lume-recado.svg
+Categories=Network;InstantMessaging;Chat;
+Keywords=recado;mensagem;mensageiro;chat;pin;bbm;conversa;rede local;sem internet;
+StartupNotify=true
