@@ -319,10 +319,14 @@ jobs:
 
       # Os manifestos de permissões (lume caixa): as chaves que o lume-caixa
       # conhece, e cada app no catálogo.
+      # (Rodam mesmo se o catálogo falhar: ele depende do repositório do
+      # FreeBSD, de fora; estes conferem só o que é nosso.)
       - name: Manifestos da caixa
+        if: ${{ !cancelled() }}
         run: python3 tests/caixa-manifestos.py fonte/usr.sbin/lume-configurar/loja
 
       - name: Ajuda (HTML e links)
+        if: ${{ !cancelled() }}
         run: |
           cd fonte/usr.sbin/lume-configurar/ajuda
           python3 - <<'PY'
