@@ -1,0 +1,218 @@
+.\" SPDX-License-Identifier: BSD-2-Clause
+.Dd December 4, 2026
+.Dt LUME-RECADO 1
+.Os LumeBSD
+.Sh NAME
+.Nm lume-recado
+.Nd o Recado, o mensageiro do LumeBSD
+.Sh SYNOPSIS
+.Nm
+.Nm
+.Cm pin | cartao | estado | contatos
+.Nm
+.Cm conversa Ar pin
+.Nm
+.Cm enviar Ar pin texto ...
+.Nm
+.Cm adicionar Ar cartão
+.Nm
+.Cm perto Op Ar segundos
+.Nm
+.Cm adicionar-perto Ar pin
+.Nm
+.Cm aceitar | remover Ar pin
+.Nm
+.Cm nome Ar nome
+.Nm
+.Cm correio Op Ar endereço:porta cartão-do-correio | Cm nenhum
+.Nm
+.Cm ser-correio Ar porta | Cm nao
+.Nm
+.Cm sincronizar
+.Nm
+.Fl -servir
+.Nm
+.Fl -correio Op Ar porta
+.Nm
+.Fl -autoteste
+.Sh DESCRIPTION
+O Recado troca mensagens entre quem usa o LumeBSD.
+Como no BBM do BlackBerry, cada pessoa tem um
+.Em PIN
+(oito letras e números, como
+.Ql 2A3B4C5D )
+e conversa sem número de telefone nem cadastro.
+Diferente dele, nenhum servidor lê as mensagens: elas saem cifradas da
+máquina de quem manda e só abrem na de quem recebe.
+.Pp
+As mensagens andam por onde der, sozinhas:
+.Bl -tag -width indent
+.It A rede local
+As máquinas na mesma rede (Wi-Fi ou cabo, com ou sem internet) se acham e
+entregam direto.
+Não gasta internet.
+.It O correio
+Um computador que a internet alcança, com o
+.Nm
+servindo de correio, guarda os envelopes até o destino buscar.
+O correio não lê nada: vê para quem vai cada envelope e o tamanho.
+A conexão com o correio fica aberta (ele avisa quando chega algo) e gasta
+poucos megabytes por mês.
+.It De mão em mão
+Os contatos levam os envelopes dos outros, cifrados, e os entregam quando
+encontram o destino (ou o correio dele).
+Assim, uma mensagem para alguém fora do alcance chega pelo colega que vai
+para lá.
+.El
+.Pp
+Ao lado de cada mensagem enviada:
+.Ql ◷
+ainda na máquina,
+.Ql ✓
+saiu (um contato ou o correio a tem),
+.Ql ✓✓
+entregue.
+.Ss \&Os contatos
+Para conversar, as duas pessoas trocam
+.Em cartões .
+O jeito mais seguro é por perto: os dois abrem
+.Dq Adicionar
+na mesma rede, cada um escolhe o outro, e conferem o
+.Em número de segurança
+(30 algarismos que têm de ser iguais nas duas telas).
+O cartão também vai como texto
+.Pq Ql LUME-RECADO:... ,
+por qualquer meio; nesse caso, confiram o número de segurança por outro
+caminho (pessoalmente ou por telefone).
+.Pp
+Um recado de alguém que não está nos contatos chega como
+.Em pedido :
+aceite, ou recuse e apague.
+Quem não é contato não conversa com a sua máquina pela rede local e não
+leva os seus envelopes.
+.Ss O correio
+Qualquer LumeBSD que a internet alcance (com a porta aberta no roteador)
+pode ser o correio dos seus contatos:
+.Dl lume-recado ser-correio 47212
+mostra o cartão do correio
+.Pq Ql LUME-CORREIO:... .
+Cada pessoa que vai usá-lo põe:
+.Dl lume-recado correio correio.minhaescola.org:47212 LUME-CORREIO:...
+O correio vai no cartão dela, e os contatos passam a deixar os envelopes
+lá.
+Num servidor, sem sessão gráfica,
+.Nm
+.Fl -correio
+roda só o correio.
+Cada caixa guarda até 50 MB, por até 14 dias.
+.Ss \&Os comandos
+Sem argumentos, abre a janela.
+Os comandos falam com o serviço (que entra com a sessão; se não estiver
+rodando, sobe):
+.Bl -tag -width indent
+.It Cm pin , cartao , estado
+O seu PIN, o seu cartão, e o estado (o correio, quantos envelopes
+esperam entrega e quantos estão sendo levados para outros).
+.It Cm contatos
+Os contatos, com
+.Dq perto
+para quem está na rede local agora.
+.It Cm conversa Ar pin , Cm enviar Ar pin texto
+Ler e mandar.
+.It Cm adicionar Ar cartão
+Adiciona pelo cartão; mostra o número de segurança.
+.It Cm perto Op Ar segundos , Cm adicionar-perto Ar pin
+Fica visível na rede local (2 minutos, ou o tempo dado) e mostra quem
+mais está visível; depois, adiciona pelo PIN.
+.It Cm aceitar , remover Ar pin
+Aceita um pedido; tira um contato (e a conversa).
+.It Cm nome Ar nome
+O nome que os contatos veem.
+.It Cm correio
+O seu correio; com
+.Cm nenhum ,
+sem correio.
+.It Cm ser-correio Ar porta | Cm nao
+Esta máquina passa a ser (ou deixa de ser) um correio.
+.It Cm sincronizar
+Conversa já com quem está perto e com os correios.
+.It Fl -servir
+O serviço (o
+.Pa lume-recado-servico.desktop
+o põe na sessão).
+.It Fl -correio Op Ar porta
+Só o correio (a porta padrão é 47212), com a identidade em
+.Pa ~/.local/share/lume/recado-correio .
+.It Fl -autoteste
+Confere a criptografia contra os vetores dos RFCs e o envelope, o cartão
+e o canal.
+.El
+.Sh SEGURANÇA
+Nenhuma criptografia é inventada aqui: só as peças padrão do OpenSSL da
+base, montadas como em protocolos conhecidos.
+.Bl -bullet
+.It
+A identidade é uma chave Ed25519; o PIN são os 4 primeiros bytes do
+SHA-256 dela (só para achar: quem confere é o número de segurança).
+.It
+Cada mensagem vai num envelope selado (X25519 efêmero, HKDF-SHA256,
+ChaCha20-Poly1305) para a
+.Em chave de entrega
+do destino, que troca toda semana; as velhas são apagadas depois de 90
+dias, e o que foi cifrado para elas não abre mais, nem com a máquina na
+mão.
+Dentro do envelope, a assinatura Ed25519 de quem mandou: quem leva não
+sabe de quem é, e ninguém manda em nome de outro.
+.It
+As máquinas conversam por um canal com chaves efêmeras e as identidades
+assinadas e cifradas (o SIGMA-I): quem escuta a rede não vê quem fala com
+quem.
+.It
+Na rede local, cada máquina anuncia uma marca que muda todo dia e que só
+os contatos reconhecem.
+.El
+.Pp
+As conversas ficam em
+.Pa ~/.local/share/lume/recado ,
+só para o dono (o disco inteiro já é cifrado pelo instalador).
+.Sh ENVIRONMENT
+.Bl -tag -width indent
+.It Ev LUME_RECADO_DIR , LUME_RECADO_CORREIO_DIR
+As pastas (no lugar das padrão).
+.It Ev LUME_RECADO_PORTA , LUME_RECADO_UDP
+As portas da rede local (47211 em TCP e 47210 em UDP).
+.It Ev LUME_RECADO_ANUNCIO
+Para onde anunciar
+.Pq Ar endereço:porta,... ;
+o padrão é o broadcast de cada rede.
+.It Ev LUME_RECADO_DEPURAR
+Conta o que faz, no erro padrão.
+.El
+.Sh FILES
+.Bl -tag -width indent -compact
+.It Pa ~/.local/share/lume/recado/identidade
+a chave da pessoa (600)
+.It Pa ~/.local/share/lume/recado/conversas/
+as conversas
+.It Pa ~/.local/share/lume/recado/envelopes/
+os envelopes esperando entrega e os que leva para outros
+.El
+.Sh EXAMPLES
+Ana e Bia, na mesma rede, se adicionam:
+.Bd -literal -offset indent
+ana$ lume-recado perto          bia$ lume-recado perto
+7C64D55E  Bia  número ...       B61A4DB8  Ana  número ...
+ana$ lume-recado adicionar-perto 7C64D55E
+bia$ lume-recado adicionar-perto B61A4DB8
+ana$ lume-recado enviar 7C64D55E Prova amanhã às 8h.
+.Ed
+.Sh SEE ALSO
+.Xr lume 1
+.Sh HISTORY
+O
+.Nm
+apareceu no LumeBSD 2.11.
+.Sh CAVEATS
+Só texto, por enquanto, e só conversas a dois.
+O correio precisa de uma máquina que a internet alcance; sem ele, o
+Recado anda pela rede local e de mão em mão.

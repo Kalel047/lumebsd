@@ -46,6 +46,7 @@ usava no Windows ou no Mac e abre um `.exe` com dois cliques.
 | **Atributos nos arquivos** (2.0) | etiquetas, nota, comentário e atributos seus gravados no arquivo (`lume atributo`); editar no botão direito do Dolphin, procurar e salvar a consulta num `.consulta` |
 | **Mercados do LumeBSD** (2.2) | um terminal de mercados numa linha de comando (`PETR4 G`, `VALE3 REL`, `MUNDO`): cotações (cripto e ações dos EUA em tempo real), gráficos, ficha, balanços (CVM e SEC), triagem das companhias da B3, opções com volatilidade implícita, economia (Banco Central e Focus), câmbio, correlações, o ativo oposto, as relações entre empresas com os valores que elas declaram (contratos com partes relacionadas na CVM, clientes no relatório anual da SEC), aviões e navios no mapa, notícias, carteira, alertas, ordens (simulador e corretora Alpaca), conversa, Tesouro Direto e calculadora de títulos |
 | **Páginas** (2.2) | o editor de texto do LumeBSD, com a cara do Pages: a folha na tela página por página, o painel de formatação, modelos de trabalho acadêmico (ABNT), plano de aula, relatório, carta e currículo; abre e salva **.docx** e **.odt** e exporta PDF |
+| **Recado** (2.11) | o mensageiro do LumeBSD, pelo **PIN** como no BlackBerry: pela rede local (mesmo sem internet), de mão em mão (os contatos levam os recados, fechados) ou por um correio na internet; cifrado de ponta a ponta, com a chave trocando toda semana e o número de segurança para conferir |
 | **Os apps numa caixa** (2.10) | cada programa da loja com um manifesto do que usa (as pastas, a internet, o som, a câmera, a placa de vídeo, a memória) abre numa **caixa** que só tem isso; as outras pastas e os arquivos de outras pessoas não aparecem, e você tira mais com `lume caixa apertar` |
 | **O compositor, fase 2** (2.9) | na sessão **LumeBSD (experimental)**, os programas do X11 abrem (pelo Xwayland, com a mesma moldura e as abas), copiar e colar passa entre eles e os outros, arrastar e soltar funciona entre os programas, as telas de alta densidade ficam nítidas (escala 2) e os programas que desenham pela placa de vídeo usam a placa |
 | **O compositor do LumeBSD** (2.8) | a sessão **LumeBSD (experimental)**: um servidor Wayland feito aqui (`lume-moldura`), direto na placa de vídeo pelo motor de renderização, com a tinta do e-ink em cada janela, as abas como no BeOS, o painel e o menu de programas em letras vetoriais; e, do sistema do 3DS, **serviços pedidos pelo nome** ao vigia e o **modo de recuperação** no menu do boot |
@@ -408,6 +409,10 @@ aplica de novo.
 |---|---|
 | ![Área de trabalho](docs/capturas/2-plasma.png) | ![Konsole](docs/capturas/3-konsole.png) |
 | ![Dolphin](docs/capturas/4-dolphin.png) | ![Tela de login](docs/capturas/1-login.png) |
+
+### O Recado (2.11)
+
+![O Recado: uma conversa com ✓✓ (entregue), uma das mensagens pelo correio; à esquerda, os contatos, com o ponto verde para quem está na mesma rede](docs/capturas/recado-1-conversa.png)
 
 ### O compositor (2.8 e 2.9)
 
