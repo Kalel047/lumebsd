@@ -1,8 +1,8 @@
-From c1d21298f4abd9d0e614e8127c548bd9eba2e240 Mon Sep 17 00:00:00 2001
+From 07924db11a6f489a0973d8d485a67d258a67c0ff Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 6 Nov 2026 22:30:20 -0300
-Subject: [PATCH] lume-configurar: o assistente do primeiro boot vai para a
- tela
+Subject: [PATCH 43/70] lume-configurar: o assistente do primeiro boot vai para
+ a tela
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
@@ -38,3 +38,6 @@ index 080b89507..d01965cf6 100644
  if [ "$(id -u)" -ne 0 ]; then
  	echo "lume-configurar: precisa ser executado como root (use: su -)." >&2
  	exit 1
+-- 
+2.43.0
+

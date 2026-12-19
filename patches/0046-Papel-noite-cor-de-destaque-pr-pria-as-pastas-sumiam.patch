@@ -1,8 +1,8 @@
-From 58d5f9933c05f94f12ffbc0734b5673a35f886bb Mon Sep 17 00:00:00 2001
+From 2853a0e9bd9c02d58f8bb8478f275a5f27bf1812 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 7 Nov 2026 12:17:02 -0300
-Subject: [PATCH] =?UTF-8?q?Papel=20noite:=20cor=20de=20destaque=20pr=C3=B3?=
- =?UTF-8?q?pria=20(as=20pastas=20sumiam=20no=20escuro)?=
+Subject: [PATCH 46/70] =?UTF-8?q?Papel=20noite:=20cor=20de=20destaque=20pr?=
+ =?UTF-8?q?=C3=B3pria=20(as=20pastas=20sumiam=20no=20escuro)?=
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
@@ -67,3 +67,6 @@ index 3df9b2d26..85c4a82ac 100644
  
  [WM]
  activeFont=IBM Plex Serif,10,-1,5,500,0,0,0,0,0,0,0,0,0,0,1
+-- 
+2.43.0
+

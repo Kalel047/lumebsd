@@ -1,8 +1,8 @@
-From a218e33803f4888ac4670f82c6f8f90cdfc12ef7 Mon Sep 17 00:00:00 2001
+From 9824e40742e41a1701d949f3c36c0753e17b3d9f Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 21 Nov 2026 19:02:54 -0300
-Subject: [PATCH] LumeBSD 2.5: o grafico dos Numeros no Paginas e no Palco, na
- Ajuda
+Subject: [PATCH 62/70] LumeBSD 2.5: o grafico dos Numeros no Paginas e no
+ Palco, na Ajuda
 
 ---
  sys/amd64/conf/LUME                               | 2 +-
@@ -31,18 +31,18 @@ index e452fad4e..894af7ce6 100644
  # Os símbolos de depuração são gerados (o DTrace precisa deles para o CTF),
  # mas não são instalados (WITHOUT_DEBUG_FILES no src.conf).
 diff --git a/sys/conf/newvers.sh b/sys/conf/newvers.sh
-index c8bfdec35..a55adf924 100644
+index f69d4b552..e71a3a8e3 100644
 --- a/sys/conf/newvers.sh
 +++ b/sys/conf/newvers.sh
-@@ -50,7 +50,7 @@
- #
- 
+@@ -62,7 +62,7 @@ fi
+ FREEBSD_REVISION="${REVISION}"
+ FREEBSD_BRANCH="${BRANCH}"
  TYPE="LumeBSD"
 -REVISION="2.4"
 +REVISION="2.5"
  BRANCH="FAROL"
- # Versão do FreeBSD por baixo: o compilador mira nela (x86_64-unknown-freebsd15.1).
- FREEBSD_REVISION="15.1"
+ if [ -n "${BRANCH_OVERRIDE}" ]; then
+ 	BRANCH=${BRANCH_OVERRIDE}
 diff --git a/sys/sys/copyright.h b/sys/sys/copyright.h
 index 6f4851517..df7ed3a41 100644
 --- a/sys/sys/copyright.h

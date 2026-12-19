@@ -26,7 +26,7 @@ ATUALIZACAO=$TOP/atualizacao
 
 # Commit do releng/15.1 em que os patches foram testados (FREEBSD_COMMIT=...
 # para outro; o CI semanal confere o topo do ramo).
-FREEBSD_COMMIT=${FREEBSD_COMMIT:-bb03631fe3b7a8bfa8071e8063f554528d4e4618}
+FREEBSD_COMMIT=${FREEBSD_COMMIT:-3eb35a58c777061124012cd868fda7e47771c022}
 
 # 1. Código-fonte do FreeBSD 15.1 + mudanças do LumeBSD
 if [ ! -d "$SRC" ]; then

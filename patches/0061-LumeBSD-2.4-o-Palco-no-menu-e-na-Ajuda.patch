@@ -1,7 +1,7 @@
-From 1c77181bca7dacc43a57fe6b4ce22ba8c9f72d0c Mon Sep 17 00:00:00 2001
+From fbaa76b5739289e7a316f28a19a4655e82f214c9 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 21 Nov 2026 12:41:13 -0300
-Subject: [PATCH] LumeBSD 2.4: o Palco no menu e na Ajuda
+Subject: [PATCH 61/70] LumeBSD 2.4: o Palco no menu e na Ajuda
 
 ---
  sys/amd64/conf/LUME                                 | 2 +-
@@ -33,18 +33,18 @@ index f191c5e67..e452fad4e 100644
  # Os símbolos de depuração são gerados (o DTrace precisa deles para o CTF),
  # mas não são instalados (WITHOUT_DEBUG_FILES no src.conf).
 diff --git a/sys/conf/newvers.sh b/sys/conf/newvers.sh
-index fbc083edb..c8bfdec35 100644
+index 600b2b366..f69d4b552 100644
 --- a/sys/conf/newvers.sh
 +++ b/sys/conf/newvers.sh
-@@ -50,7 +50,7 @@
- #
- 
+@@ -62,7 +62,7 @@ fi
+ FREEBSD_REVISION="${REVISION}"
+ FREEBSD_BRANCH="${BRANCH}"
  TYPE="LumeBSD"
 -REVISION="2.3"
 +REVISION="2.4"
  BRANCH="FAROL"
- # Versão do FreeBSD por baixo: o compilador mira nela (x86_64-unknown-freebsd15.1).
- FREEBSD_REVISION="15.1"
+ if [ -n "${BRANCH_OVERRIDE}" ]; then
+ 	BRANCH=${BRANCH_OVERRIDE}
 diff --git a/sys/sys/copyright.h b/sys/sys/copyright.h
 index 541bdd3a4..6f4851517 100644
 --- a/sys/sys/copyright.h

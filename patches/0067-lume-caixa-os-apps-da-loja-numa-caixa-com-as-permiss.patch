@@ -1,7 +1,7 @@
-From 2cf788e4ad5391f47b3aa3a34fce47438fd857f8 Mon Sep 17 00:00:00 2001
+From f83d1e8c167c2b27a072d9b0955f908b80edff99 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 2 Dec 2026 19:15:02 -0300
-Subject: [PATCH 67/68] lume-caixa: os apps da loja numa caixa, com as
+Subject: [PATCH 67/70] lume-caixa: os apps da loja numa caixa, com as
  permissoes do manifesto
 
 Cada app com manifesto (/usr/share/lume/loja/permissoes/APP.toml) abre

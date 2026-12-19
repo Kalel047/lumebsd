@@ -1,8 +1,8 @@
-From c5de0a0b8fb625b5038d3b4c48bdf9debaf8b6e9 Mon Sep 17 00:00:00 2001
+From e1897e5fe854858474aea3fe155159724e0ac7c3 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 12 Nov 2026 02:06:33 -0300
-Subject: [PATCH] lume tema: a decoracao Papel e o splash do farol tambem pelo
- tema global
+Subject: [PATCH 54/70] lume tema: a decoracao Papel e o splash do farol tambem
+ pelo tema global
 
 Os padroes do tema global (contents/defaults) ainda diziam a decoracao
 Breeze e nenhum splash, e o Plasma os copia para ~/.config/kdedefaults,
@@ -90,3 +90,6 @@ index 524531da6..7d6cc42d0 100644
  
  [Wallpaper]
  Image=LumePapelNoite
+-- 
+2.43.0
+

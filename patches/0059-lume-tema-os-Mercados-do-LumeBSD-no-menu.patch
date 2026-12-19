@@ -1,7 +1,7 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From d8d04bb6bd1c6a1ed99b7cd81c80ac1ebaa3d106 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 18 Nov 2026 21:00:00 -0300
-Subject: [PATCH] lume tema: os Mercados do LumeBSD no menu
+Subject: [PATCH 59/70] lume tema: os Mercados do LumeBSD no menu
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01CMniwLB9Hzf56G8drEFzwQ
@@ -10,7 +10,7 @@ Claude-Session: https://claude.ai/code/session_01CMniwLB9Hzf56G8drEFzwQ
  1 file changed, 5 insertions(+)
 
 diff --git a/usr.sbin/lume-configurar/lume-tema.sh b/usr.sbin/lume-configurar/lume-tema.sh
-index a6a66f0..1b3d031 100644
+index a6a66f012..1b3d031fe 100644
 --- a/usr.sbin/lume-configurar/lume-tema.sh
 +++ b/usr.sbin/lume-configurar/lume-tema.sh
 @@ -303,6 +303,11 @@ integrar()

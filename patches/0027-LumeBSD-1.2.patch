@@ -1,7 +1,7 @@
-From 7c167e21c13665bbabaa94fb4c3b41489371ac59 Mon Sep 17 00:00:00 2001
+From 71245633e269bbd7d566342798cc5baebdc468e6 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 4 Nov 2026 16:46:17 -0300
-Subject: [PATCH] LumeBSD 1.2
+Subject: [PATCH 27/70] LumeBSD 1.2
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
@@ -13,7 +13,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01CMniwHHqnsVXVYi22gBRrS
 ---
  sys/amd64/conf/LUME                           |   2 +-
- sys/conf/newvers.sh                           |   2 +-
+ sys/conf/newvers.sh                           |   4 +---
  sys/sys/copyright.h                           |   2 +-
  usr.bin/login/motd.template                   |   2 +-
  usr.bin/lume/lume.c                           |   2 +-
@@ -24,7 +24,7 @@ Claude-Session: https://claude.ai/code/session_01CMniwHHqnsVXVYi22gBRrS
  usr.sbin/lume-configurar/tema/metadata.json   |   2 +-
  usr.sbin/lume-configurar/tema/papel-noite.png | Bin 49143 -> 49307 bytes
  usr.sbin/lume-configurar/tema/papel.png       | Bin 48061 -> 48191 bytes
- 12 files changed, 12 insertions(+), 12 deletions(-)
+ 12 files changed, 12 insertions(+), 14 deletions(-)
 
 diff --git a/sys/amd64/conf/LUME b/sys/amd64/conf/LUME
 index 889e351b4..79106d5d2 100644
@@ -38,18 +38,21 @@ index 889e351b4..79106d5d2 100644
  # Os símbolos de depuração são gerados (o DTrace precisa deles para o CTF),
  # mas não são instalados (WITHOUT_DEBUG_FILES no src.conf).
 diff --git a/sys/conf/newvers.sh b/sys/conf/newvers.sh
-index c1a57b624..0e930da13 100644
+index 366e62f9b..b2effe206 100644
 --- a/sys/conf/newvers.sh
 +++ b/sys/conf/newvers.sh
-@@ -50,7 +50,7 @@
- #
- 
+@@ -62,10 +62,8 @@ fi
+ FREEBSD_REVISION="${REVISION}"
+ FREEBSD_BRANCH="${BRANCH}"
  TYPE="LumeBSD"
 -REVISION="1.1"
 +REVISION="1.2"
  BRANCH="FAROL"
- # Versão do FreeBSD por baixo: o compilador mira nela (x86_64-unknown-freebsd15.1).
- FREEBSD_REVISION="15.1"
+-# Versão do FreeBSD por baixo: o compilador mira nela (x86_64-unknown-freebsd15.1).
+-FREEBSD_REVISION="15.1"
+ if [ -n "${BRANCH_OVERRIDE}" ]; then
+ 	BRANCH=${BRANCH_OVERRIDE}
+ fi
 diff --git a/sys/sys/copyright.h b/sys/sys/copyright.h
 index 12dfce946..3cd00bf8f 100644
 --- a/sys/sys/copyright.h
@@ -1273,4 +1276,7 @@ zUw&M>!?mO@8~?~VQY31w>PZ^u$o$M?fx_<=EO>C+2_Oa|0yK`myDuJg(v+u9do$nt
 zZjkn^tt^g%kIr{an)gna4>$~W@%<(OTFccIULn|~+4Rc$h^o*>#@zBe#I-}VPFb;9
 zPI74{@86O<5Up?#;7=Vx-Aa90=9Ai0rtp8fuNLm(<NJSj>hfPtV`NjKQ4Rk`@T-OU
 yQh8BQsqYH+{C|G#;)4vH1b!p15@n=tbRQz%0(PM(g#Z8mM*3!dmtJzZ_rC!6gvzi0
+
+-- 
+2.43.0
 

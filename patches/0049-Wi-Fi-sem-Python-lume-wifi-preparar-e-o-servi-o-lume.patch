@@ -1,8 +1,8 @@
-From 69ae349cb04b45da4e7da8393370debe966805a3 Mon Sep 17 00:00:00 2001
+From ead99560887702a0e0cebd12ef967087613ee18c Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 11 Nov 2026 22:16:46 -0300
-Subject: [PATCH] =?UTF-8?q?Wi-Fi=20sem=20Python:=20lume=20wifi=20preparar?=
- =?UTF-8?q?=20e=20o=20servi=C3=A7o=20lume=5Fwifi?=
+Subject: [PATCH 49/70] =?UTF-8?q?Wi-Fi=20sem=20Python:=20lume=20wifi=20pre?=
+ =?UTF-8?q?parar=20e=20o=20servi=C3=A7o=20lume=5Fwifi?=
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
@@ -191,3 +191,6 @@ index 85053ca9a..b3ee4ac14 100644
  if [ -n "$senha" ]; then
  	wpa_passphrase "$ssid" "$senha" | grep -v '#psk=' >> "$conf"
  else
+-- 
+2.43.0
+

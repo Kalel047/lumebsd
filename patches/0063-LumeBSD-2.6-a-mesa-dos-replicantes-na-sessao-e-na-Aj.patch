@@ -1,7 +1,8 @@
-From 53a10b2f536181b4adbd8ace1cae5953fd268d8f Mon Sep 17 00:00:00 2001
+From ef2af7a7a783ada975c0ed421fd738c93157385d Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 23 Nov 2026 23:22:18 -0300
-Subject: [PATCH] LumeBSD 2.6: a mesa dos replicantes na sessao e na Ajuda
+Subject: [PATCH 63/70] LumeBSD 2.6: a mesa dos replicantes na sessao e na
+ Ajuda
 
 ---
  sys/amd64/conf/LUME                               |  2 +-
@@ -33,18 +34,18 @@ index 894af7ce6..0b0c7e39f 100644
  # Os símbolos de depuração são gerados (o DTrace precisa deles para o CTF),
  # mas não são instalados (WITHOUT_DEBUG_FILES no src.conf).
 diff --git a/sys/conf/newvers.sh b/sys/conf/newvers.sh
-index a55adf924..4a3a2d864 100644
+index e71a3a8e3..afa95ec99 100644
 --- a/sys/conf/newvers.sh
 +++ b/sys/conf/newvers.sh
-@@ -50,7 +50,7 @@
- #
- 
+@@ -62,7 +62,7 @@ fi
+ FREEBSD_REVISION="${REVISION}"
+ FREEBSD_BRANCH="${BRANCH}"
  TYPE="LumeBSD"
 -REVISION="2.5"
 +REVISION="2.6"
  BRANCH="FAROL"
- # Versão do FreeBSD por baixo: o compilador mira nela (x86_64-unknown-freebsd15.1).
- FREEBSD_REVISION="15.1"
+ if [ -n "${BRANCH_OVERRIDE}" ]; then
+ 	BRANCH=${BRANCH_OVERRIDE}
 diff --git a/sys/sys/copyright.h b/sys/sys/copyright.h
 index df7ed3a41..af9a1d274 100644
 --- a/sys/sys/copyright.h

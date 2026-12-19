@@ -1,8 +1,8 @@
-From e4a0bef2ef8375570a83045a7dc45a0b6a300cf9 Mon Sep 17 00:00:00 2001
+From f37400a2d50c332e8c0e7596c350213140e6f9ef Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 6 Nov 2026 10:40:01 -0300
-Subject: [PATCH] =?UTF-8?q?lume=20instalar:=20a=20.iso=20gravada=20num=20p?=
- =?UTF-8?q?endrive=20tamb=C3=A9m=20fica=20de=20fora?=
+Subject: [PATCH 37/70] =?UTF-8?q?lume=20instalar:=20a=20.iso=20gravada=20n?=
+ =?UTF-8?q?um=20pendrive=20tamb=C3=A9m=20fica=20de=20fora?=
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
@@ -30,3 +30,6 @@ index 4ae87b720..1be1cbb24 100644
      sed -E 's/p[0-9]+$//')
  discos=
  for d in $(sysctl -n kern.disks); do
+-- 
+2.43.0
+

@@ -1,7 +1,8 @@
-From 97ac5dc1e727a8189559fcdfd0de743dc01da6f4 Mon Sep 17 00:00:00 2001
+From 77db87a3ad03432f120ad8acb2b2b106c3fda26a Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 12 Nov 2026 00:18:05 -0300
-Subject: [PATCH] LumeBSD 2.0: o farol no botao do menu e o papel de parede 2.0
+Subject: [PATCH 52/70] LumeBSD 2.0: o farol no botao do menu e o papel de
+ parede 2.0
 
 Os icones do KDE que sao links (o start-here-kde-plasma-symbolic, o
 botao do menu do Plasma 6) tambem viram o farol, sem escrever no alvo do
@@ -3106,4 +3107,7 @@ z^DMRWS@~>B<bGjQq(CN`g$R&uS`S0co_!S4aO%7a#F%`POnWPQs-oLaMWlOm_v+*<
 z0SEvHT_<e7{);Z`@2dM(mHmC>Z+-k@{-YlEe~g)(0Dk3v+fx5)$o}ovFI)a&{v&q(
 zQ_TFwQbp+aAMgJICHn9F{u0*eUkmnMyxIO^{v&q(eP-4YRYd;v&&l8Y{jVw_V#3Ul
 a$cY2cXSu&T2LS*8oG`ICmS=SF)_(#14mLah
+
+-- 
+2.43.0
 
