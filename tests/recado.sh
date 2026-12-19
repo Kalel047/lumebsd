@@ -31,7 +31,16 @@ mkdir -p "$T"
 # (Os comandos não sobem o serviço sozinhos: quem sobe é o teste.)
 export QT_QPA_PLATFORM=offscreen LUME_RECADO_INTERVALO=700 LUME_RECADO_SEM_AVISO=1 LUME_RECADO_NAO_SUBIR=1
 PIDS=""
-falhou() { echo "FALHOU: $*"; for d in ana bia caio davi correio estranho; do echo "--- $d"; tail -20 "$T/$d.log" 2>/dev/null; done; kill $PIDS 2>/dev/null; exit 1; }
+falhou() {
+	echo "FALHOU: $*"
+	for d in ana bia caio davi correio estranho; do
+		echo "--- $d"
+		grep -v "Connection refused\|remote host closed" "$T/$d.log" 2>/dev/null | tail -40
+	done
+	ls -laR "$T"/*/chegando "$T"/*-recebidos 2>/dev/null | head -60
+	kill $PIDS 2>/dev/null
+	exit 1
+}
 trap 'kill $PIDS 2>/dev/null || :' EXIT
 
 "$BIN" --autoteste | tail -1 | grep -q "tudo certo" || falhou "o autoteste"

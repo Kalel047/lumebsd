@@ -1326,6 +1326,7 @@ void Servico::tratarPedaco(const Mensagem &m, const Contato &c)
 			l.autor = c.pin();
 		conversas[conversa].append(l);
 	}
+	diz("pedaço %1", QString("%1/%2 de %3 (%4)").arg(p.indice + 1).arg(p.total).arg(p.nome, c.pin()));
 	if (ch.remetente != c.id || ch.sha != p.sha || ch.total != p.total || ch.tem.contains(p.indice))
 		return;
 	gravar(pasta + "/" + QString::number(p.indice), p.bytes, true);
@@ -1344,6 +1345,7 @@ void Servico::tratarPedaco(const Mensagem &m, const Contato &c)
 		const Chegando fim = ch;
 		chegando.erase(p.arquivo);
 		if (tudo.size() != fim.tamanho || sha256(tudo) != fim.sha) {
+			diz("o arquivo %1 chegou com defeito", fim.nome);
 			if (linha)
 				linha->estado = "defeito";
 		} else {
