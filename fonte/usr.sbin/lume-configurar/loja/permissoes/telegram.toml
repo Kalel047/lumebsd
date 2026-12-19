@@ -1,0 +1,12 @@
+# Telegram na caixa (lume caixa mostrar telegram). Este arquivo é o teto:
+# a pessoa pode apertar mais (lume caixa apertar), nunca afrouxar.
+nome = "Telegram"
+comando = "Telegram"
+desktop = "org.telegram.desktop.desktop"
+# Chamadas de voz e vídeo; manda e recebe arquivos por Downloads e Imagens.
+pastas = ["downloads", "imagens"]
+rede = true
+gpu = true
+som = true
+camera = true
+memoria = "2G"

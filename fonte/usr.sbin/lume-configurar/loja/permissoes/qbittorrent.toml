@@ -1,0 +1,9 @@
+# qBittorrent na caixa (lume caixa mostrar qbittorrent). Este arquivo é o
+# teto: a pessoa pode apertar mais (lume caixa apertar), nunca afrouxar.
+nome = "qBittorrent"
+comando = "qbittorrent"
+desktop = "org.qbittorrent.qBittorrent.desktop"
+# Só baixa para Downloads.
+pastas = ["downloads"]
+rede = true
+memoria = "2G"

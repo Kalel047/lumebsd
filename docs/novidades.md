@@ -1,3 +1,14 @@
+# LumeBSD 2.10 "Farol"
+
+**Os programas da loja numa caixa.** Mais uma ideia do sistema do Nintendo 3DS: cada programa diz o que usa, e o sistema só deixa isso.
+
+- **Um manifesto por programa:** as pastas que ele vê (Documentos, Imagens, Downloads...), se usa a internet, o som, a câmera e a placa de vídeo, e quanto de memória e de processador pode gastar. Vem com o sistema, para o Telegram, o GIMP, o calibre, o Anki, o qBittorrent, o Xournal++, o Stellarium, o Qalculate!, o KmPlot e o DB Browser for SQLite.
+- **A caixa:** o programa abre do menu numa jail montada na hora, só com o que o manifesto libera. As outras pastas, as senhas do sistema e os arquivos de outras pessoas não aparecem lá dentro; cada programa guarda as configurações numa pasta só dele.
+- **Você aperta mais:** `lume caixa apertar telegram camera false` tira a câmera; `lume caixa mostrar gimp` mostra o que o programa pode. O manifesto do sistema é o teto: dá para tirar, não para dar.
+- **Na loja:** instalar um programa com manifesto já liga a caixa; `lume loja info` diz quais abrem nela.
+- **Quem monta a caixa é um serviço do vigia** (`caixa`), pedido pelo nome; o programa roda com o seu usuário, sem os grupos de administração.
+- Ainda não: um seletor de arquivos que entregue ao programa um arquivo de fora das pastas dele, e manifestos para mais programas.
+
 # LumeBSD 2.9 "Farol"
 
 A sessão **LumeBSD (experimental)**, com o compositor do LumeBSD, fica pronta para o dia a dia.

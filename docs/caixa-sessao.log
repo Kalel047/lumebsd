@@ -1,0 +1,137 @@
+# tests/sessao-caixa.sh na máquina virtual (QEMU, LumeBSD instalado no NVMe, 2 de dezembro de 2026)
+root@farol:~ # R=http://10.0.2.2:8000/teste; for f in lume-caixa lume caixa.conf  lume-caixa.sh teste-fechado.toml teste-aberto.toml teste-aberto.desktop; do fet ch -qo /tmp/$f $R/$f || echo FALTOU $f; done
+root@farol:~ # install -m 555 /tmp/lume-caixa /usr/sbin/lume-caixa; install -m 5 55 /tmp/lume /usr/bin/lume; install -m 644 /tmp/caixa.conf /etc/vigia/servicos/c aixa.conf; mkdir -p /usr/share/lume/loja/permissoes /etc/profile.d; install -m 6 44 /tmp/teste-fechado.toml /tmp/teste-aberto.toml /usr/share/lume/loja/permissoe s/; install -m 644 /tmp/lume-caixa.sh /etc/profile.d/; mkdir -p /usr/local/share /applications; install -m 644 /tmp/teste-aberto.desktop /usr/local/share/applica tions/
+root@farol:~ # sysctl kern.racct.enable; service vigia restart; sleep 3; vigia i nfo caixa | grep -E "registro|acesso|estado"
+kern.racct.enable: 1
+Stopping vigia.
+Waiting for PIDS: 1394.
+Starting vigia.
+  estado          ● desativado
+  registro        /var/run/lume-caixa.sock (vigia pedir caixa)
+  acesso          todos
+root@farol:~ # echo segredo > /home/kalel/Documentos/nota.txt; chown kalel /home /kalel/Documentos/nota.txt; echo baixado > /home/kalel/Downloads/b.txt; id outra  || pw useradd outra -m; echo dela > /home/outra/dela.txt
+uid=1002(outra) gid=1002(outra) groups=1002(outra)
+root@farol:~ # su -m kalel -c 'lume caixa lista'; su -m kalel -c 'lume caixa mos trar teste-fechado'
+teste-aberto         Teste aberto                 fora da caixa
+teste-fechado        Teste fechado                fora da caixa
+Teste fechado (teste-fechado)
+O que o app pode (o teto, do sistema):
+  pastas       documentos (só leitura)
+  internet     não
+  vídeo        não
+  som          não
+  câmera       não
+  x11          sim
+  dbus         não
+  memória      64 MB
+  processador  sem teto
+  processos    12
+O que você apertou (~/.config/lume/permissoes):
+  internet     sim
+O que vale:
+  pastas       documentos (só leitura)
+  internet     não
+  vídeo        não
+  som          não
+  câmera       não
+  x11          sim
+  dbus         não
+  memória      64 MB
+  processador  sem teto
+  processos    12
+root@farol:~ # su -m kalel -c 'cd /tmp; env HOME=/home/kalel lume-caixa teste-fe chado -c "id; echo caixa=\$LUME_CAIXA; hostname; ls /home /usr/home; ls \$HOME;  cat \$HOME/Documentos/nota.txt; touch \$HOME/Documentos/novo && echo ESCREVEU ||  echo so-leitura; ls \$HOME/Downloads 2>&1 | head -1; cat /etc/master.passwd 2>& 1 | head -1; ls /home/outra 2>&1; ls /dev | tr \"\\n\" \" \"; echo; ls /var/run;  ls -a /tmp; ifconfig -l; nc -z -w 3 10.0.2.2 8000 && echo REDE || echo sem-rede ; echo oi > \$HOME/guardado.txt; exit 7"'; echo saiu=$?
+uid=1001(kalel) gid=1001(kalel) groups=44(video),1001(kalel)
+caixa=teste-fechado
+teste-fechado
+ls: /usr/home: No such file or directory
+/home:
+kalel
+Documentos
+segredo
+touch: /home/kalel/Documentos/novo: Read-only file system
+so-leitura
+ls: /home/kalel/Downloads: No such file or directory
+cat: /etc/master.passwd: Permission denied
+ls: /home/outra: No such file or directory
+fd full null random stderr stdin stdout urandom zero 
+clean_var               ld-elf32.so.hints       syslogd.sockets
+cron.pid                lume-pastas             utx.active
+devd.pid                motd                    vigiad.pid
+dmesg.boot              os-release
+ld-elf.so.hints         syslog.pid
+.               ..              .X11-unix
+em0 lo0
+sem-rede
+saiu=7
+root@farol:~ # ls -la /home/kalel/.local/share/lume/caixas/teste-fechado/; cat / home/kalel/.local/share/lume/caixas/teste-fechado/guardado.txt; ls /home/kalel/D ocumentos
+total 2
+drwx------  3 kalel kalel 4 Dec  2 22:12 .
+drwx------  5 kalel kalel 5 Dec  2 22:12 ..
+drwx------  2 kalel kalel 2 Dec  2 22:12 Documentos
+-rw-r--r--  1 kalel kalel 3 Dec  2 22:12 guardado.txt
+oi
+nota.txt
+root@farol:~ # su -m kalel -c 'env HOME=/home/kalel lume-caixa teste-fechado -c  "i=0; while [ \$i -lt 30 ]; do sleep 20 & i=\$((i+1)); done 2>&1 | tail -1; jobs  | wc -l"' 2>&1 | tail -3
+/bin/sh: Cannot fork: Resource temporarily unavailable
+       0
+root@farol:~ # su -m kalel -c 'env HOME=/home/kalel lume-caixa teste-fechado -c  "sleep 15"' & sleep 8; jls name path; rctl | grep lume; mount | grep -c lume-cai xa; wait; jls | wc -l; mount | grep -c lume-caixa
+lume-1001-teste-fechado-1652 /var/run/lume-caixa/lume-1001-teste-fechado-1652
+jail:lume-1001-teste-fechado-1652:maxproc:deny=12
+jail:lume-1001-teste-fechado-1652:memoryuse:deny=67108864
+10
+       1
+0
+[1]   Done                    su -m kalel -c env HOME=/home/kalel lume-caixa teste-fechado -c "sleep 15"
+root@farol:~ # su -m kalel -c 'env HOME=/home/kalel lume-caixa teste-aberto -c " ls \$HOME; cat \$HOME/Downloads/b.txt; echo da-caixa > \$HOME/Documentos/da-caix a.txt; nc -z -w 5 10.0.2.2 8000 && echo REDE || echo sem-rede; ls /dev | grep -c  dsp; command -v sh"'; ls -l /home/kalel/Documentos/da-caixa.txt
+Documentos      Downloads
+baixado
+Connection to 10.0.2.2 8000 port [tcp/*] succeeded!
+REDE
+0
+/bin/sh
+-rw-r--r--  1 kalel kalel 9 Dec  2 22:13 /home/kalel/Documentos/da-caixa.txt
+root@farol:~ # su -m kalel -c 'lume caixa apertar teste-aberto rede false'; su - m kalel -c 'lume caixa apertar teste-fechado rede true | grep internet'; su -m k alel -c 'env HOME=/home/kalel lume-caixa teste-aberto -c "nc -z -w 3 10.0.2.2 80 00 && echo REDE || echo sem-rede"'; su -m kalel -c 'lume caixa apertar teste-abe rto esquecer'
+Feito. Na próxima vez que abrir, teste-aberto:
+vale:
+  pastas       documentos, downloads
+  internet     não
+  vídeo        não
+  som          sim
+  câmera       não
+  x11          sim
+  dbus         não
+  memória      sem teto
+  processador  sem teto
+  processos    sem teto
+  internet     não
+sem-rede
+teste-aberto volta ao que o sistema deixa.
+root@farol:~ # su -m kalel -c 'cd /home/kalel/.local/share/lume/caixas/teste-abe rto && rmdir Documentos && ln -s /etc Documentos && ls -l Documentos'; su -m kal el -c 'env HOME=/home/kalel lume-caixa teste-aberto -c "ls \$HOME/Documentos; ls  /etc | head -3"'; ls /etc | head -3; mount | grep -c " on /etc"; ls -l /home/ka lel/.local/share/lume/caixas/teste-aberto/Documentos
+lrwxr-xr-x  1 kalel kalel 4 Dec  2 22:13 Documentos -> /etc
+da-caixa.txt    nota.txt
+da-caixa.txt
+nota.txt
+X11
+aliases
+authpf
+0
+lrwxr-xr-x  1 kalel kalel 4 Dec  2 22:13 /home/kalel/.local/share/lume/caixas/teste-aberto/Documentos -> /etc
+root@farol:~ # su -m kalel -c 'echo "cliente 0 0 1" | nc -N -U /var/run/lume-cai xa.sock'; echo direto=$?; su -m kalel -c 'lume-caixa ../../etc/passwd'; su -m ka lel -c 'lume-caixa naoexiste'; lume-caixa teste-aberto
+direto=1
+lume-caixa: nome de app inválido: ../../etc/passwd
+lume-caixa: o app 'naoexiste' não tem manifesto (/usr/share/lume/loja/permissoes/naoexiste.toml)
+lume-caixa: o root não usa a caixa; abra o app como a pessoa
+root@farol:~ # lume caixa ligar teste-aberto; cat /var/db/lume/caixas/applicatio ns/teste-aberto.desktop; su -m kalel -c 'lume caixa lista'; su - kalel -c 'echo  $XDG_DATA_DIRS'
+Teste aberto abre na caixa (o menu passa a usar a caixa na próxima sessão).
+[Desktop Entry]
+Type=Application
+Name=Teste aberto
+Exec=/usr/sbin/lume-caixa teste-aberto -c "echo oi" %U
+X-Lume-Caixa=teste-aberto
+teste-aberto         Teste aberto                 na caixa
+teste-fechado        Teste fechado                fora da caixa
+/var/db/lume/caixas:/usr/local/share:/usr/share
+root@farol:~ # grep lume-caixa /var/log/messages | tail -8; jls | wc -l; mount |  grep -c lume-caixa; ls /var/run/lume-caixa
+       1
+0
+root@farol:~ # shutdown -p now

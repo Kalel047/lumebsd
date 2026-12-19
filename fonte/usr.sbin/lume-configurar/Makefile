@@ -4,7 +4,7 @@ SCRIPTS=	lume-configurar.sh lume-hardware.sh lume-video.sh lume-wifi.sh \
 	lume-recuperar.sh
 MAN=	lume-configurar.8 lume-tempo.8 lume-loja.8 lume-compat.8
 
-FILESGROUPS=	FILES TEMA MARCA CRON LOJA ATALHOS AJUDA
+FILESGROUPS=	FILES TEMA MARCA CRON LOJA ATALHOS PERMISSOES AJUDA
 FILESDIR=	${SHAREDIR}/lume
 FILES=		desktop.txt
 
@@ -35,6 +35,13 @@ LOJADIR=	${SHAREDIR}/lume/loja
 LOJA=		loja/catalogo loja/lume-windows.desktop loja/lume-mac.desktop
 ATALHOSDIR=	${SHAREDIR}/lume/loja/atalhos
 ATALHOS=	loja/atalhos/jupyterlab.desktop
+# O que cada app pode na caixa (lume caixa): o teto, por app.
+PERMISSOESDIR=	${SHAREDIR}/lume/loja/permissoes
+PERMISSOES=	loja/permissoes/anki.toml loja/permissoes/calibre.toml \
+		loja/permissoes/gimp.toml loja/permissoes/kmplot.toml \
+		loja/permissoes/qalculate.toml loja/permissoes/qbittorrent.toml \
+		loja/permissoes/sqlitebrowser.toml loja/permissoes/stellarium.toml \
+		loja/permissoes/telegram.toml loja/permissoes/xournalpp.toml
 
 # A Ajuda do LumeBSD (lume ajuda), em HTML.
 AJUDADIR=	${SHAREDIR}/lume/ajuda

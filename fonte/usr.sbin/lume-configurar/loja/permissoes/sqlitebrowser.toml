@@ -1,0 +1,9 @@
+# DB Browser for SQLite na caixa (lume caixa mostrar sqlitebrowser). Este
+# arquivo é o teto: a pessoa pode apertar mais (lume caixa apertar), nunca
+# afrouxar.
+nome = "DB Browser for SQLite"
+comando = "sqlitebrowser"
+desktop = "sqlitebrowser.desktop"
+pastas = ["documentos", "downloads"]
+rede = false
+memoria = "2G"

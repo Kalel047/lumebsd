@@ -1,0 +1,11 @@
+# Anki na caixa (lume caixa mostrar anki). Este arquivo é o teto: a pessoa
+# pode apertar mais (lume caixa apertar), nunca afrouxar.
+nome = "Anki"
+comando = "anki"
+desktop = "anki.desktop"
+# Sincroniza os baralhos pela internet e toca o áudio dos cartões.
+pastas = ["documentos", "downloads"]
+rede = true
+gpu = true
+som = true
+memoria = "2G"

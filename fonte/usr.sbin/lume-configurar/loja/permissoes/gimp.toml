@@ -1,0 +1,9 @@
+# GIMP na caixa (lume caixa mostrar gimp). Este arquivo é o teto: a pessoa
+# pode apertar mais (lume caixa apertar), nunca afrouxar.
+nome = "GIMP"
+comando = "gimp"
+desktop = "org.gimp.GIMP.desktop"
+pastas = ["imagens", "documentos", "downloads", "area-de-trabalho"]
+rede = false
+gpu = true
+memoria = "4G"
