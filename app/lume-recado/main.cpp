@@ -1573,7 +1573,11 @@ void Servico::aceitarDeCorreio(const QByteArray &env, const QByteArray &remetent
 		if (x->papel == CORREIO_SERVIDOR && x->pronta && x->outroId == destino) {
 			diz("correio: avisando %1", pinDe(destino));
 			Sessao *y = x;
-			QTimer::singleShot(0, y->sock, [y] { y->mandarTenho(); });
+			// (A sessão pode fechar antes: confere que ainda existe.)
+			QTimer::singleShot(0, y->sock, [this, y] {
+				if (sessoes.contains(y) && y->sock)
+					y->mandarTenho();
+			});
 		}
 }
 
