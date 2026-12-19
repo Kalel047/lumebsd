@@ -137,9 +137,8 @@ foco_padrao(struct moldura *m)
 	wl_list_for_each_reverse(p, &m->popups, link)
 		if (p->grab && p->mapeado && p->xs != NULL && p->xs->s != NULL)
 			return p->xs->s;
-	if (m->ativa != NULL && m->ativa->xs != NULL && m->ativa->xs->s != NULL &&
-	    janelas_visivel(m->ativa))
-		return m->ativa->xs->s;
+	if (m->ativa != NULL && janela_sup(m->ativa) != NULL && janelas_visivel(m->ativa))
+		return janela_sup(m->ativa);
 	return NULL;
 }
 
@@ -321,6 +320,8 @@ assento_ponteiro_mover(struct moldura *m, double x, double y, uint32_t ms)
 		janelas_arrastar(m);
 		return;
 	}
+	if (assento_arrasto_mover(m, ms))
+		return;
 	/* Com um botão apertado sobre um cliente, ele continua com o ponteiro
 	 * (o "grab" implícito: arrastar uma seleção para fora da janela). */
 	if (m->inter == I_CLIENTE && m->foco_p != NULL) {
@@ -350,6 +351,13 @@ assento_ponteiro_botao(struct moldura *m, uint32_t botao, bool apertou, uint32_t
 	m->botoes += apertou ? 1 : -1;
 	if (m->botoes < 0)
 		m->botoes = 0;
+	if (m->arrasto != NULL) {
+		if (!apertou && m->botoes == 0) {
+			assento_arrasto_soltar(m);
+			assento_ponteiro_mover(m, m->px, m->py, ms);
+		}
+		return;
+	}
 
 	/* Um clique fora dos menus abertos fecha todos. */
 	if (apertou && !wl_list_empty(&m->popups)) {
@@ -513,6 +521,14 @@ assento_sup_morreu(struct moldura *m, struct sup *s)
 		m->cursor = NULL;
 		m->cursor_nosso = true;
 	}
+	if (m->arrasto != NULL) {
+		if (m->arrasto->icone == s)
+			m->arrasto->icone = NULL;
+		if (m->arrasto->alvo == s) {
+			m->arrasto->alvo = NULL;
+			m->arrasto->disp = NULL;
+		}
+	}
 }
 
 /* --- a área de transferência (wl_data_device) ------------------------------
@@ -531,7 +547,8 @@ fonte_oferecer(struct wl_client *c, struct wl_resource *r, const char *tipo)
 static void
 fonte_acoes(struct wl_client *c, struct wl_resource *r, uint32_t a)
 {
-	(void)c; (void)r; (void)a;
+	(void)c;
+	((struct fonte_dados *)wl_resource_get_user_data(r))->acoes = a;
 }
 
 static const struct wl_data_source_interface fonte_impl = {
@@ -545,6 +562,10 @@ fonte_morreu(struct wl_resource *r)
 {
 	struct fonte_dados *f = wl_resource_get_user_data(r);
 	assento_fonte_morreu(f->m, f);
+	if (f->arrasto != NULL) {
+		f->arrasto->f = NULL;
+		f->arrasto = NULL;
+	}
 	for (int i = 0; i < f->ntipos; i++)
 		free(f->tipos[i]);
 	free(f);
@@ -561,8 +582,12 @@ oferta_receber(struct wl_client *c, struct wl_resource *r, const char *tipo, int
 {
 	struct moldura *m = wl_resource_get_user_data(r);
 	(void)c;
-	if (m->selecao != NULL)
+	if (m->selecao != NULL && m->selecao->res != NULL)
 		wl_data_source_send_send(m->selecao->res, tipo, fd);
+	else if (m->selecao != NULL && m->selecao->enviar != NULL) {
+		m->selecao->enviar(m->selecao, tipo, fd);
+		return;	/* a fonte fica com o fd */
+	}
 	close(fd);
 }
 
@@ -609,23 +634,281 @@ mandar_selecao(struct moldura *m, struct wl_client *c)
 	}
 }
 
+static void arrasto_sair(struct arrasto *a);
+
 void
 assento_fonte_morreu(struct moldura *m, struct fonte_dados *f)
 {
+	if (m->arrasto != NULL && m->arrasto->f == f) {
+		/* A fonte sumiu no meio do arrasto: cancela. */
+		struct arrasto *ar = m->arrasto;
+		ar->f = NULL;
+		f->arrasto = NULL;
+		arrasto_sair(ar);
+		m->arrasto = NULL;
+		free(ar);
+	}
 	if (m->selecao != f)
 		return;
 	m->selecao = NULL;
 	if (m->foco_t != NULL)
 		mandar_selecao(m, wl_resource_get_client(m->foco_t->res));
+	xwm_selecao_mudou(m);
+}
+
+/* --- arrastar e soltar ------------------------------------------------------
+ * O programa de origem pede start_drag com o botão apertado. Enquanto
+ * arrasta, o ponteiro não vai aos programas: a superfície debaixo dele
+ * recebe enter/motion/leave pelo wl_data_device, com uma oferta dos tipos
+ * da fonte; ela aceita um tipo e escolhe a ação (copiar ou mover). Ao
+ * soltar sobre quem aceitou, "drop": o alvo pede os dados (receive) e
+ * avisa que terminou (finish). Sem alvo, o arrasto é cancelado. */
+
+static uint32_t
+escolher_acao(uint32_t fonte, uint32_t alvo, uint32_t preferida)
+{
+	uint32_t comum = fonte & alvo;
+	if (preferida & comum)
+		return preferida;
+	if (comum & WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY)
+		return WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
+	if (comum & WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE)
+		return WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE;
+	if (comum & WL_DATA_DEVICE_MANAGER_DND_ACTION_ASK)
+		return WL_DATA_DEVICE_MANAGER_DND_ACTION_ASK;
+	return 0;
+}
+
+static void
+arrasto_fim(struct arrasto *a)
+{
+	struct moldura *m = a->m;
+	if (a->f != NULL)
+		a->f->arrasto = NULL;
+	if (a->oferta != NULL)
+		wl_resource_set_user_data(a->oferta, NULL);
+	if (m->arrasto == a)
+		m->arrasto = NULL;
+	free(a);
+	desenho_mudou(m);
+}
+
+static void
+dnd_aceitar(struct wl_client *c, struct wl_resource *r, uint32_t ser, const char *tipo)
+{
+	struct arrasto *a = wl_resource_get_user_data(r);
+	(void)c; (void)ser;
+	if (a == NULL)
+		return;
+	a->aceito = tipo != NULL;
+	if (a->f != NULL)
+		wl_data_source_send_target(a->f->res, tipo);
+}
+
+static void
+dnd_receber(struct wl_client *c, struct wl_resource *r, const char *tipo, int32_t fd)
+{
+	struct arrasto *a = wl_resource_get_user_data(r);
+	(void)c;
+	if (a != NULL && a->f != NULL)
+		wl_data_source_send_send(a->f->res, tipo, fd);
+	close(fd);
+}
+
+static void
+dnd_terminar(struct wl_client *c, struct wl_resource *r)
+{
+	struct arrasto *a = wl_resource_get_user_data(r);
+	(void)c;
+	if (a == NULL)
+		return;
+	if (a->f != NULL && wl_resource_get_version(a->f->res) >=
+	    WL_DATA_SOURCE_DND_FINISHED_SINCE_VERSION)
+		wl_data_source_send_dnd_finished(a->f->res);
+	a->oferta = NULL;
+	wl_resource_set_user_data(r, NULL);
+	if (a->soltou)
+		arrasto_fim(a);
+}
+
+static void
+dnd_acoes(struct wl_client *c, struct wl_resource *r, uint32_t acoes, uint32_t preferida)
+{
+	struct arrasto *a = wl_resource_get_user_data(r);
+	(void)c;
+	if (a == NULL || a->f == NULL)
+		return;
+	uint32_t fonte = a->f->acoes ? a->f->acoes : WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
+	a->acao = escolher_acao(fonte, acoes, preferida);
+	if (wl_resource_get_version(r) >= WL_DATA_OFFER_ACTION_SINCE_VERSION)
+		wl_data_offer_send_action(r, a->acao);
+	if (wl_resource_get_version(a->f->res) >= WL_DATA_SOURCE_ACTION_SINCE_VERSION)
+		wl_data_source_send_action(a->f->res, a->acao);
+}
+
+static const struct wl_data_offer_interface dnd_impl = {
+	.accept = dnd_aceitar,
+	.receive = dnd_receber,
+	.destroy = recurso_destruir,
+	.finish = dnd_terminar,
+	.set_actions = dnd_acoes,
+};
+
+static void
+dnd_oferta_morreu(struct wl_resource *r)
+{
+	struct arrasto *a = wl_resource_get_user_data(r);
+	if (a == NULL)
+		return;
+	a->oferta = NULL;
+	/* Soltou e o alvo largou a oferta sem terminar: acabou. */
+	if (a->soltou)
+		arrasto_fim(a);
+}
+
+static void
+arrasto_sair(struct arrasto *a)
+{
+	if (a->alvo != NULL && a->disp != NULL)
+		wl_data_device_send_leave(a->disp);
+	if (a->oferta != NULL) {
+		wl_resource_set_user_data(a->oferta, NULL);
+		a->oferta = NULL;
+	}
+	a->alvo = NULL;
+	a->disp = NULL;
+	a->aceito = false;
+	a->acao = 0;
+}
+
+static void
+arrasto_entrar(struct moldura *m, struct arrasto *a, struct sup *s, double ox, double oy)
+{
+	struct wl_client *c = wl_resource_get_client(s->res);
+	struct wl_resource *d;
+
+	if (a->f == NULL && c != a->origem)
+		return;
+	wl_resource_for_each(d, &m->disp_dados) {
+		if (wl_resource_get_client(d) != c)
+			continue;
+		struct wl_resource *o = NULL;
+		if (a->f != NULL) {
+			o = wl_resource_create(c, &wl_data_offer_interface, wl_resource_get_version(d), 0);
+			if (o == NULL)
+				return;
+			wl_resource_set_implementation(o, &dnd_impl, a, dnd_oferta_morreu);
+			wl_data_device_send_data_offer(d, o);
+			for (int i = 0; i < a->f->ntipos; i++)
+				wl_data_offer_send_offer(o, a->f->tipos[i]);
+			if (wl_resource_get_version(o) >= WL_DATA_OFFER_SOURCE_ACTIONS_SINCE_VERSION)
+				wl_data_offer_send_source_actions(o, a->f->acoes ? a->f->acoes :
+				    WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
+		}
+		wl_data_device_send_enter(d, wl_display_next_serial(m->d), s->res,
+		    wl_fixed_from_double(m->px - ox), wl_fixed_from_double(m->py - oy), o);
+		a->alvo = s;
+		a->disp = d;
+		a->oferta = o;
+		return;	/* um wl_data_device por programa basta */
+	}
+}
+
+/* O ponteiro andou durante um arrasto (devolve false se não há arrasto). */
+bool
+assento_arrasto_mover(struct moldura *m, uint32_t ms)
+{
+	struct arrasto *a = m->arrasto;
+	double ox = 0, oy = 0;
+	if (a == NULL || a->soltou)
+		return false;
+	struct sup *s = janelas_sup_em(m, m->px, m->py, &ox, &oy);
+	if (s != a->alvo) {
+		arrasto_sair(a);
+		if (s != NULL)
+			arrasto_entrar(m, a, s, ox, oy);
+	} else if (a->disp != NULL) {
+		wl_data_device_send_motion(a->disp, ms, wl_fixed_from_double(m->px - ox),
+		    wl_fixed_from_double(m->py - oy));
+	}
+	m->fx = ox;
+	m->fy = oy;
+	desenho_mudou(m);	/* o ícone */
+	return true;
+}
+
+/* O botão soltou: drop ou cancelar. */
+bool
+assento_arrasto_soltar(struct moldura *m)
+{
+	struct arrasto *a = m->arrasto;
+	if (a == NULL || a->soltou)
+		return false;
+	m->arrasto = NULL;
+	if (a->alvo != NULL && a->disp != NULL && (a->f == NULL || (a->aceito &&
+	    (a->acao != 0 || wl_resource_get_version(a->f->res) <
+	    WL_DATA_SOURCE_DND_DROP_PERFORMED_SINCE_VERSION)))) {
+		wl_data_device_send_drop(a->disp);
+		if (a->f != NULL && wl_resource_get_version(a->f->res) >=
+		    WL_DATA_SOURCE_DND_DROP_PERFORMED_SINCE_VERSION)
+			wl_data_source_send_dnd_drop_performed(a->f->res);
+		wl_data_device_send_leave(a->disp);
+		a->soltou = true;
+		m->soltos++;
+		if (a->oferta == NULL)
+			arrasto_fim(a);
+	} else {
+		arrasto_sair(a);
+		if (a->f != NULL)
+			wl_data_source_send_cancelled(a->f->res);
+		arrasto_fim(a);
+	}
+	desenho_mudou(m);
+	return true;
 }
 
 static void
 disp_arrastar(struct wl_client *c, struct wl_resource *r, struct wl_resource *fonte,
     struct wl_resource *origem, struct wl_resource *icone, uint32_t ser)
 {
-	(void)c; (void)r; (void)origem; (void)icone; (void)ser;
-	if (fonte != NULL)
-		wl_data_source_send_cancelled(fonte);
+	struct moldura *m = wl_resource_get_user_data(r);
+	struct fonte_dados *f = fonte ? wl_resource_get_user_data(fonte) : NULL;
+	(void)origem; (void)ser;
+
+	/* Só com o botão apertado e sem outro arrasto. */
+	if (m->botoes == 0 || m->arrasto != NULL || (f != NULL && f->arrasto != NULL)) {
+		if (fonte != NULL)
+			wl_data_source_send_cancelled(fonte);
+		return;
+	}
+	struct arrasto *a = calloc(1, sizeof(*a));
+	if (a == NULL) {
+		if (fonte != NULL)
+			wl_data_source_send_cancelled(fonte);
+		return;
+	}
+	a->m = m;
+	a->f = f;
+	a->origem = c;
+	a->icone = sup_de(icone);
+	if (a->icone != NULL && a->icone->papel == P_NENHUM)
+		a->icone->papel = P_CURSOR;
+	if (f != NULL)
+		f->arrasto = a;
+	m->arrasto = a;
+	/* O ponteiro sai do programa enquanto arrasta. */
+	if (m->foco_p != NULL) {
+		struct wl_resource *p;
+		struct wl_client *fc = wl_resource_get_client(m->foco_p->res);
+		wl_resource_for_each(p, &m->ponteiros)
+			if (wl_resource_get_client(p) == fc) {
+				wl_pointer_send_leave(p, serial(m), m->foco_p->res);
+				ponteiro_quadro(p);
+			}
+		m->foco_p = NULL;
+	}
+	m->inter = I_NADA;
+	assento_arrasto_mover(m, moldura_agora_ms());
 }
 
 static void
@@ -633,12 +916,24 @@ disp_selecao(struct wl_client *c, struct wl_resource *r, struct wl_resource *fon
     uint32_t ser)
 {
 	struct moldura *m = wl_resource_get_user_data(r);
-	struct fonte_dados *f = fonte ? wl_resource_get_user_data(fonte) : NULL;
 	(void)c; (void)ser;
+	assento_selecao(m, fonte ? wl_resource_get_user_data(fonte) : NULL);
+	xwm_selecao_mudou(m);
+}
+
+/* A seleção nova (de um programa Wayland ou do X11): a anterior é
+ * cancelada, e o programa com o teclado recebe a oferta. */
+void
+assento_selecao(struct moldura *m, struct fonte_dados *f)
+{
 	if (m->selecao == f)
 		return;
-	if (m->selecao != NULL)
-		wl_data_source_send_cancelled(m->selecao->res);
+	if (m->selecao != NULL) {
+		if (m->selecao->res != NULL)
+			wl_data_source_send_cancelled(m->selecao->res);
+		else if (m->selecao->cancelar != NULL)
+			m->selecao->cancelar(m->selecao);
+	}
 	m->selecao = f;
 	if (m->foco_t != NULL)
 		mandar_selecao(m, wl_resource_get_client(m->foco_t->res));

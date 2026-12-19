@@ -136,6 +136,31 @@ sup_deslocar(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y)
 	s->p_dy = y;
 }
 
+static void
+gpu_morreu(struct wl_listener *l, void *dados)
+{
+	struct sup *s = wl_container_of(l, s, buf_gpu_morreu);
+	(void)dados;
+	s->buf_gpu = NULL;
+	wl_list_remove(&s->buf_gpu_morreu.link);
+	wl_list_init(&s->buf_gpu_morreu.link);
+}
+
+/* Segura o dmabuf em uso (ou nenhum). */
+static void
+gpu_segurar(struct sup *s, struct wl_resource *buf)
+{
+	if (s->buf_gpu == buf)
+		return;
+	if (s->buf_gpu != NULL) {
+		wl_list_remove(&s->buf_gpu_morreu.link);
+		wl_list_init(&s->buf_gpu_morreu.link);
+	}
+	s->buf_gpu = buf;
+	if (buf != NULL)
+		wl_resource_add_destroy_listener(buf, &s->buf_gpu_morreu);
+}
+
 static void sub_aplicar(struct sup *s);
 static void xsup_confirmou_commit(struct xsup *x);
 
@@ -149,16 +174,26 @@ sup_confirmar(struct wl_client *c, struct wl_resource *r)
 	if (s->p_escala > 0)
 		s->escala = s->p_escala;
 	if (s->p_anexou) {
+		struct wl_resource *antes = s->buf_gpu;
 		if (s->p_buf != NULL) {
-			desenho_enviar(s, s->p_buf);
-			wl_buffer_send_release(s->p_buf);
 			wl_list_remove(&s->p_buf_morreu.link);
 			wl_list_init(&s->p_buf_morreu.link);
+			if (dmabuf_textura(s, s->p_buf)) {
+				/* Um dmabuf: a textura lê dele até o próximo. */
+				gpu_segurar(s, s->p_buf);
+			} else {
+				desenho_enviar(s, s->p_buf);
+				wl_buffer_send_release(s->p_buf);
+				gpu_segurar(s, NULL);
+			}
 			s->tem_buffer = true;
 		} else {
+			gpu_segurar(s, NULL);
 			s->tem_buffer = false;
 			s->w = s->h = 0;
 		}
+		if (antes != NULL && antes != s->buf_gpu)
+			wl_buffer_send_release(antes);
 		s->p_buf = NULL;
 		s->p_anexou = false;
 		if (s->papel == P_CURSOR) {
@@ -181,6 +216,8 @@ sup_confirmar(struct wl_client *c, struct wl_resource *r)
 		sub_aplicar(f->s);
 	if (s->papel == P_XDG && s->xdg != NULL)
 		xsup_confirmou_commit(s->xdg);
+	else if (s->papel == P_XWAYLAND)
+		xwm_commit(m, s);
 	desenho_mudou(m);
 }
 
@@ -208,8 +245,12 @@ sup_morreu(struct wl_resource *r)
 	struct wl_resource *cb, *tmp;
 
 	assento_sup_morreu(m, s);
+	if (s->xw != NULL)
+		xwm_sup_morreu(m, s);
 	if (s->p_buf != NULL)
 		wl_list_remove(&s->p_buf_morreu.link);
+	if (s->buf_gpu != NULL)
+		wl_list_remove(&s->buf_gpu_morreu.link);
 	wl_resource_for_each_safe(cb, tmp, &s->p_quadros)
 		wl_resource_destroy(cb);
 	wl_resource_for_each_safe(cb, tmp, &s->quadros)
@@ -257,8 +298,11 @@ compositor_sup(struct wl_client *c, struct wl_resource *r, uint32_t id)
 	wl_list_init(&s->subs);
 	wl_list_init(&s->p_buf_morreu.link);
 	s->p_buf_morreu.notify = buf_morreu;
+	wl_list_init(&s->buf_gpu_morreu.link);
+	s->buf_gpu_morreu.notify = gpu_morreu;
 	wl_list_insert(m->sups.prev, &s->link);
 	wl_resource_set_implementation(s->res, &sup_impl, s, sup_morreu);
+	xwm_sup_nova(m, s);
 }
 
 static void
@@ -437,13 +481,13 @@ static const struct wl_output_interface saida_impl = {
 static void
 saida_mandar(struct moldura *m, struct wl_resource *r)
 {
-	int mm_w = m->w * 254 / 960, mm_h = m->h * 254 / 960;	/* 96 dpi */
+	int mm_w = m->pw * 254 / (960 * m->escala), mm_h = m->ph * 254 / (960 * m->escala);
 	wl_output_send_geometry(r, 0, 0, mm_w, mm_h, WL_OUTPUT_SUBPIXEL_UNKNOWN,
 	    "LumeBSD", m->drm ? "monitor" : "sem tela", WL_OUTPUT_TRANSFORM_NORMAL);
 	wl_output_send_mode(r, WL_OUTPUT_MODE_CURRENT | WL_OUTPUT_MODE_PREFERRED,
-	    m->w, m->h, (int32_t)(m->hz * 1000));
+	    m->pw, m->ph, (int32_t)(m->hz * 1000));
 	if (wl_resource_get_version(r) >= WL_OUTPUT_SCALE_SINCE_VERSION)
-		wl_output_send_scale(r, 1);
+		wl_output_send_scale(r, m->escala);
 	if (wl_resource_get_version(r) >= WL_OUTPUT_DONE_SINCE_VERSION)
 		wl_output_send_done(r);
 }
@@ -647,6 +691,10 @@ janela_configurar(struct janela *j)
 	struct wl_array estados;
 	uint32_t *e;
 
+	if (j->xw != NULL) {
+		xwm_configurar(j);
+		return;
+	}
 	if (j->res == NULL || j->xs == NULL)
 		return;
 	wl_array_init(&estados);
@@ -800,8 +848,8 @@ static const struct xdg_toplevel_interface top_impl = {
 	.set_minimized = top_minimizar,
 };
 
-static void
-janela_apagar(struct janela *j)
+void
+janela_remover(struct janela *j)
 {
 	struct moldura *m = j->m;
 	struct janela *o;
@@ -818,6 +866,12 @@ janela_apagar(struct janela *j)
 	wl_list_remove(&j->link);
 	if (j->xs != NULL)
 		j->xs->j = NULL;
+	if (j->xw != NULL)
+		j->xw->j = NULL;
+	if (m->ativa == j)
+		m->ativa = NULL;
+	if (m->anterior == j)
+		m->anterior = NULL;
 	free(j);
 	desenho_mudou(m);
 }
@@ -827,7 +881,21 @@ top_morreu(struct wl_resource *r)
 {
 	struct janela *j = janela_de(r);
 	j->res = NULL;
-	janela_apagar(j);
+	janela_remover(j);
+}
+
+struct janela *
+janela_nova(struct moldura *m)
+{
+	struct janela *j = calloc(1, sizeof(*j));
+	if (j == NULL)
+		return NULL;
+	j->m = m;
+	j->id = ++m->proximo_id;
+	j->tinta = 1.0f;
+	j->barra_suja = true;
+	wl_list_insert(m->janelas.prev, &j->link);
+	return j;
 }
 
 /* --- xdg_popup ------------------------------------------------------------ */
@@ -928,24 +996,19 @@ xsup_top(struct wl_client *c, struct wl_resource *r, uint32_t id)
 {
 	struct xsup *x = xsup_de(r);
 	struct moldura *m = x->s->m;
-	struct janela *j = calloc(1, sizeof(*j));
+	struct janela *j = janela_nova(m);
 	if (j == NULL) {
 		wl_client_post_no_memory(c);
 		return;
 	}
 	j->res = wl_resource_create(c, &xdg_toplevel_interface, wl_resource_get_version(r), id);
 	if (j->res == NULL) {
-		free(j);
+		janela_remover(j);
 		wl_client_post_no_memory(c);
 		return;
 	}
 	j->xs = x;
-	j->m = m;
-	j->id = ++m->proximo_id;
-	j->tinta = 1.0f;
-	j->barra_suja = true;
 	x->j = j;
-	wl_list_insert(m->janelas.prev, &j->link);
 	wl_resource_set_implementation(j->res, &top_impl, j, top_morreu);
 }
 
@@ -1219,6 +1282,7 @@ protocolo_iniciar(struct moldura *m)
 	wl_list_init(&m->sups);
 	wl_list_init(&m->janelas);
 	wl_list_init(&m->popups);
+	wl_list_init(&m->xjans);
 	if (wl_display_init_shm(m->d) != 0)
 		return false;
 	return wl_global_create(m->d, &wl_compositor_interface, 4, m, compositor_ligar) &&

@@ -1,3 +1,14 @@
+# LumeBSD 2.9 "Farol"
+
+A sessão **LumeBSD (experimental)**, com o compositor do LumeBSD, fica pronta para o dia a dia.
+
+- **Os programas do X11 abrem nela.** Pelo Xwayland, com a mesma moldura, as abas, Alt+F4, maximizar e tela cheia. Os menus deles aparecem onde devem.
+- **Copiar e colar** passa entre os programas do X11 e os outros (texto).
+- **Arrastar e soltar** entre os programas: um texto de um documento para outro, um arquivo para uma janela.
+- **Telas de alta densidade:** com a escala 2, os programas desenham em dobro e as molduras, o painel e as letras ficam nítidos. É automática a partir de 3200 pixels de largura; para escolher, ponha `escala = 2` (ou `1`) em `~/.config/lume/moldura`.
+- **A placa de vídeo para quem desenha por ela:** o Firefox, os jogos e os programas com animação mandam o quadro direto da placa, sem cópia.
+- Ainda não: mais de um monitor, a escala de 1,5, e arrastar e soltar entre um programa do X11 e um dos outros.
+
 # LumeBSD 2.8 "Farol"
 
 O compositor do LumeBSD, uma sessão nova na tela de login, e duas ideias do sistema do Nintendo 3DS: pedir serviços pelo nome e um modo de recuperação.
