@@ -14,6 +14,20 @@
 .Nm
 .Cm enviar Ar pin texto ...
 .Nm
+.Cm enviar-arquivo Ar pin arquivo
+.Nm
+.Cm grupo-criar Ar nome pin ...
+.Nm
+.Cm grupo-adicionar | grupo-tirar Ar grupo pin ...
+.Nm
+.Cm grupo-nome Ar grupo nome
+.Nm
+.Cm grupo-sair Ar grupo
+.Nm
+.Cm grupos
+.Nm
+.Cm qr Op Ar arquivo.png
+.Nm
 .Cm adicionar Ar cartão
 .Nm
 .Cm perto Op Ar segundos
@@ -90,6 +104,37 @@ Um recado de alguém que não está nos contatos chega como
 aceite, ou recuse e apague.
 Quem não é contato não conversa com a sua máquina pela rede local e não
 leva os seus envelopes.
+.Ss \&Os arquivos
+Fotos, documentos e o que mais for, até 20 MB, vão pelos mesmos caminhos
+das mensagens, em pedaços de 48 KB, cada um no seu envelope (e cifrado
+do mesmo jeito).
+Quem recebe junta os pedaços, confere o SHA-256 do arquivo inteiro e o
+guarda em
+.Pa ~/Downloads/Recado
+(só o nome do arquivo vale: nada de caminhos).
+Na janela, as imagens aparecem na conversa.
+.Ss \&Os grupos
+Um grupo tem de 2 a 50 pessoas, e o PIN dele começa com
+.Ql G .
+Quem cria o grupo é quem põe e tira as pessoas; qualquer um sai.
+Cada mensagem do grupo vai num envelope para cada membro, cifrado para ele
+(ninguém do lado de fora sabe que é um grupo).
+Quem cria só põe os próprios contatos, mas os membros não precisam ser
+contatos entre si: a informação do grupo leva a chave de entrega de cada
+um, assinada por ele mesmo, e quem não é contato aparece com o nome no
+grupo e não nos contatos.
+O ✓✓ de uma mensagem do grupo aparece quando todos a receberam (antes,
+.Ql ✓ 2 de 3 ) .
+.Ss O QR do cartão
+O cartão também vai em código QR, na janela
+.Pq Dq Meu PIN ,
+num PNG
+.Pq Cm qr Ar arquivo.png
+ou no terminal
+.Pq Cm qr .
+Para ler um QR (pela câmera ou de uma foto), a janela usa o zbar
+.Pq Ic pkg install zbar ,
+quando há.
 .Ss O correio
 Qualquer LumeBSD que a internet alcance (com a porta aberta no roteador)
 pode ser o correio dos seus contatos:
@@ -118,7 +163,17 @@ Os contatos, com
 .Dq perto
 para quem está na rede local agora.
 .It Cm conversa Ar pin , Cm enviar Ar pin texto
-Ler e mandar.
+Ler e mandar (o PIN de um contato ou de um grupo).
+.It Cm enviar-arquivo Ar pin arquivo
+Manda um arquivo (até 20 MB).
+.It Cm grupo-criar Ar nome pin ...
+Cria um grupo com os contatos dados; mostra o PIN do grupo.
+.It Cm grupo-adicionar , grupo-tirar Ar grupo pin ... , Cm grupo-nome Ar grupo nome
+Põe ou tira pessoas, ou muda o nome (só quem criou o grupo).
+.It Cm grupo-sair Ar grupo , Cm grupos
+Sai de um grupo; os grupos.
+.It Cm qr Op Ar arquivo.png
+O seu cartão em QR: no terminal, ou num PNG.
 .It Cm adicionar Ar cartão
 Adiciona pelo cartão; mostra o número de segurança.
 .It Cm perto Op Ar segundos , Cm adicionar-perto Ar pin
@@ -185,6 +240,9 @@ As portas da rede local (47211 em TCP e 47210 em UDP).
 Para onde anunciar
 .Pq Ar endereço:porta,... ;
 o padrão é o broadcast de cada rede.
+.It Ev LUME_RECADO_DOWNLOADS
+Onde guardar os arquivos que chegam (no lugar de
+.Pa ~/Downloads/Recado ) .
 .It Ev LUME_RECADO_DEPURAR
 Conta o que faz, no erro padrão.
 .El
@@ -211,8 +269,7 @@ ana$ lume-recado enviar 7C64D55E Prova amanhã às 8h.
 .Sh HISTORY
 O
 .Nm
-apareceu no LumeBSD 2.11.
+apareceu no LumeBSD 2.11; os arquivos, os grupos e o QR, no 2.12.
 .Sh CAVEATS
-Só texto, por enquanto, e só conversas a dois.
 O correio precisa de uma máquina que a internet alcance; sem ele, o
 Recado anda pela rede local e de mão em mão.

@@ -25,6 +25,7 @@
 //   lume-recado ser-correio [PORTA | nao] | sincronizar | estado
 //   lume-recado --autoteste         confere a criptografia
 
+#include "../comum/qr.h"
 #include "../comum/recado.h"
 
 #include <QApplication>
@@ -35,6 +36,10 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QImage>
+#include <QUrl>
+#include <QDesktopServices>
+#include <QFileDialog>
 #include <QHBoxLayout>
 #include <QHostAddress>
 #include <QInputDialog>
@@ -54,6 +59,7 @@
 #include <QPlainTextEdit>
 #include <QProcess>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QScrollBar>
 #include <QSet>
@@ -228,6 +234,7 @@ struct Contato {
 	QByteArray correioEd;
 	Entrega entrega;
 	bool pendente = false; // chegou sem ser adicionado: falta aceitar
+	bool soGrupo = false;  // não é contato: só está num grupo comigo
 	QString endereco;      // onde foi visto na rede local (ip:porta)
 	qint64 visto = 0;      // quando (s)
 	qint64 sincronizado = 0;
@@ -236,12 +243,92 @@ struct Contato {
 };
 
 struct Linha {
-	QString id; // da mensagem (hex)
+	QString id; // da mensagem (hex; num arquivo, o id do arquivo)
 	bool minha = false;
-	QString texto;
+	QString texto;     // o texto, ou o nome do arquivo
 	qint64 quando = 0; // ms
-	QString estado;    // as minhas: saiu, enviada, entregue; as dele: recebida
-	QString envelope;  // as minhas: o id do envelope (hex)
+	QString estado;    // as minhas: saiu, enviada, entregue; as dos outros:
+			   // recebida, recebendo (um arquivo pela metade); aviso
+	QString autor;     // num grupo: o PIN de quem mandou
+	QString arquivo;   // o caminho do arquivo (mandado ou recebido)
+	qint64 tamanho = 0;
+	int pedacos = 0, chegaram = 0; // um arquivo chegando
+	QStringList envs, pendentes;   // as minhas: os envelopes, e os que ainda não saíram
+	QStringList entreguesA;        // num grupo: quem já recebeu
+	int total = 1;                 // para quantos foi
+
+	QJsonObject json() const
+	{
+		QJsonObject o{{"id", id}, {"minha", minha}, {"texto", texto}, {"quando", double(quando)}, {"estado", estado}};
+		if (!autor.isEmpty())
+			o["autor"] = autor;
+		if (!arquivo.isEmpty())
+			o["arquivo"] = arquivo, o["tamanho"] = double(tamanho);
+		if (pedacos)
+			o["pedacos"] = pedacos, o["chegaram"] = chegaram;
+		if (!envs.isEmpty())
+			o["envs"] = QJsonArray::fromStringList(envs);
+		if (!pendentes.isEmpty())
+			o["pendentes"] = QJsonArray::fromStringList(pendentes);
+		if (!entreguesA.isEmpty())
+			o["entregues_a"] = QJsonArray::fromStringList(entreguesA);
+		if (total != 1)
+			o["total"] = total;
+		return o;
+	}
+	static QStringList lista(const QJsonValue &v)
+	{
+		QStringList l;
+		for (const QJsonValue &x : v.toArray())
+			l.append(x.toString());
+		return l;
+	}
+	static Linha deJson(const QJsonObject &x)
+	{
+		Linha l;
+		l.id = x["id"].toString();
+		l.minha = x["minha"].toBool();
+		l.texto = x["texto"].toString();
+		l.quando = qint64(x["quando"].toDouble());
+		l.estado = x["estado"].toString();
+		l.autor = x["autor"].toString();
+		l.arquivo = x["arquivo"].toString();
+		l.tamanho = qint64(x["tamanho"].toDouble());
+		l.pedacos = x["pedacos"].toInt();
+		l.chegaram = x["chegaram"].toInt();
+		l.envs = lista(x["envs"]);
+		l.pendentes = lista(x["pendentes"]);
+		l.entreguesA = lista(x["entregues_a"]);
+		l.total = x["total"].toInt(1);
+		// As conversas da 2.11: um envelope só.
+		const QString e = x["envelope"].toString();
+		if (!e.isEmpty() && l.envs.isEmpty()) {
+			l.envs = {e};
+			if (l.estado == "saiu")
+				l.pendentes = {e};
+		}
+		return l;
+	}
+};
+
+// Um grupo: o administrador (quem criou) muda os membros; todo mundo
+// manda para todo mundo (um envelope para cada um).
+struct Grupo {
+	QByteArray id, admin; // admin: a Ed
+	QString nome;
+	quint64 versao = 0;
+	QList<QByteArray> membros; // os ids, comigo
+	bool fora = false;         // saí ou fui tirado
+	QString pin() const { return "G" + QString::fromLatin1(id.left(4).toHex().toUpper()); }
+};
+
+// Um arquivo chegando em pedaços.
+struct Chegando {
+	QByteArray arquivo, remetente, grupo, sha;
+	QString nome;
+	qint64 tamanho = 0;
+	quint32 total = 0;
+	QSet<quint32> tem;
 };
 
 // Um envelope que a máquina guarda: os dela esperando entrega e os que
@@ -268,6 +355,9 @@ public:
 	std::map<QByteArray, Contato> contatos; // por id
 	std::map<QByteArray, QList<Linha>> conversas;
 	std::map<QByteArray, Guardado> guardados; // por id do envelope
+	std::map<QByteArray, Grupo> grupos;       // por id (16)
+	std::map<QByteArray, Chegando> chegando;  // os arquivos chegando, por id
+	QList<Mensagem> adiadas; // de grupos que ainda não conheço (esperam a informação)
 	QHash<QByteArray, qint64> vistosMsg, vistosEnv; // id -> até quando lembrar
 	qint64 visivelAte = 0;
 	struct Perto {
@@ -313,6 +403,18 @@ public:
 	qint64 tentouCorreio = 0;
 	void novaSessao(QTcpSocket *s, bool cliente, int papel, const QByteArray &esperado);
 	QString enviar(const QByteArray &destinoId, Tipo tipo, const QByteArray &dados, const QString &texto);
+	QString selarPara(const QByteArray &destinoId, Tipo tipo, const QByteArray &dados, QString *env);
+	QString enviarTexto(const QByteArray &conversa, const QString &texto);
+	QString enviarArquivo(const QByteArray &conversa, const QString &caminho);
+	QList<QByteArray> destinos(const QByteArray &conversa, QString *erro);
+	void mandarInfoGrupo(const Grupo &g, const QList<QByteArray> &para);
+	void salvarGrupos();
+	void avisoNaConversa(const QByteArray &conversa, const QString &texto);
+	void tratarPedaco(const Mensagem &m, const Contato &c);
+	void tratarInfoGrupo(const Mensagem &m);
+	Grupo *grupoPorPin(const QString &pin);
+	QString nomeDe(const QByteArray &id);
+	QString pastaArquivos() const;
 	void receberEnvelope(const QByteArray &env, const QByteArray &deQuem, bool *guardou);
 	void aceitarDeCorreio(const QByteArray &env, const QByteArray &remetenteEd, bool *guardou);
 	void tratarMensagem(const Mensagem &m);
@@ -333,7 +435,7 @@ public:
 		// Um pedido (pendente) ainda não é: não conversa pela rede local
 		// nem carrega os envelopes dos outros.
 		auto i = contatos.find(idDe(ed));
-		return i != contatos.end() && !i->second.pendente;
+		return i != contatos.end() && !i->second.pendente && !i->second.soGrupo;
 	}
 };
 
@@ -572,11 +674,14 @@ public:
 		Guardado &g = i->second;
 		g.comQuem.insert(outroEd);
 		if (g.meu) {
-			// Saiu da máquina: o correio ou um contato tem (✓).
+			// Saiu da máquina: o correio ou um contato tem; quando todos
+			// os envelopes de uma mensagem saíram, ✓.
+			const QString h = hex(id);
 			for (auto &[cid, linhas] : sv->conversas)
 				for (Linha &l : linhas)
-					if (l.minha && l.envelope == hex(id) && l.estado == "saiu") {
-						l.estado = "enviada";
+					if (l.minha && l.pendentes.removeAll(h)) {
+						if (l.pendentes.isEmpty() && l.estado == "saiu")
+							l.estado = "enviada";
 						sv->salvarConversa(cid);
 						sv->avisar({{"evento", "mudou"}});
 					}
@@ -656,20 +761,59 @@ void Servico::carregar()
 		c.correio = o["correio"].toString();
 		c.correioEd = deb64(o["correio_ed"]);
 		c.pendente = o["pendente"].toBool();
+		c.soGrupo = o["so_grupo"].toBool();
 		c.endereco = o["endereco"].toString();
 		bool ok = false;
 		c.entrega = Entrega::ler(deb64(o["entrega"]), 0, c.ed, &ok);
 		if (!ok)
 			continue;
 		contatos[c.id] = c;
-		QList<Linha> &ls = conversas[c.id];
-		for (const QByteArray &l : ler(eu.pasta + "/conversas/" + hex(c.id) + ".jsonl").split('\n')) {
+	}
+	for (const QJsonValue &v : QJsonDocument::fromJson(ler(eu.pasta + "/grupos.json")).array()) {
+		const QJsonObject o = v.toObject();
+		Grupo g;
+		g.id = deb64(o["id"]);
+		if (g.id.size() != 16)
+			continue;
+		g.admin = deb64(o["admin"]);
+		g.nome = o["nome"].toString();
+		g.versao = quint64(o["versao"].toDouble());
+		g.fora = o["fora"].toBool();
+		for (const QJsonValue &m : o["membros"].toArray())
+			g.membros.append(deb64(m));
+		grupos[g.id] = g;
+	}
+	// As conversas: uma por contato e uma por grupo.
+	QList<QByteArray> ids;
+	for (auto &[id, c] : contatos)
+		ids.append(id);
+	for (auto &[id, g] : grupos)
+		ids.append(id);
+	for (const QByteArray &id : ids) {
+		QList<Linha> &ls = conversas[id];
+		for (const QByteArray &l : ler(eu.pasta + "/conversas/" + hex(id) + ".jsonl").split('\n')) {
 			const QJsonObject x = QJsonDocument::fromJson(l).object();
-			if (x.isEmpty())
-				continue;
-			ls.append({x["id"].toString(), x["minha"].toBool(), x["texto"].toString(),
-				   qint64(x["quando"].toDouble()), x["estado"].toString(), x["envelope"].toString()});
+			if (!x.isEmpty())
+				ls.append(Linha::deJson(x));
 		}
+	}
+	// Os arquivos chegando.
+	QDir ch(eu.pasta + "/chegando");
+	for (const QString &n : ch.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+		const QJsonObject o = QJsonDocument::fromJson(ler(ch.filePath(n) + "/meta.json")).object();
+		Chegando c;
+		c.arquivo = dehex(n);
+		c.remetente = deb64(o["remetente"]);
+		c.grupo = deb64(o["grupo"]);
+		c.sha = deb64(o["sha"]);
+		c.nome = o["nome"].toString();
+		c.tamanho = qint64(o["tamanho"].toDouble());
+		c.total = quint32(o["total"].toInt());
+		for (const QString &f : QDir(ch.filePath(n)).entryList(QDir::Files))
+			if (f != "meta.json")
+				c.tem.insert(f.toUInt());
+		if (c.arquivo.size() == 16 && c.total)
+			chegando[c.arquivo] = c;
 	}
 	const QJsonObject vis = QJsonDocument::fromJson(ler(eu.pasta + "/vistos.json")).object();
 	const QJsonObject vm = vis["msg"].toObject();
@@ -716,7 +860,7 @@ void Servico::salvarContatos()
 	QJsonArray a;
 	for (auto &[id, c] : contatos)
 		a.append(QJsonObject{{"ed", b64(c.ed)}, {"nome", c.nome}, {"correio", c.correio},
-				     {"correio_ed", b64(c.correioEd)}, {"pendente", c.pendente},
+				     {"correio_ed", b64(c.correioEd)}, {"pendente", c.pendente}, {"so_grupo", c.soGrupo},
 				     {"endereco", c.endereco}, {"entrega", b64(c.entrega.bytes())}});
 	gravar(eu.pasta + "/contatos.json", QJsonDocument(a).toJson(), true);
 	QJsonObject p{{"nome", nome}, {"correio", meuCorreio}, {"correio_ed", b64(meuCorreioEd)},
@@ -729,11 +873,21 @@ void Servico::salvarConversa(const QByteArray &id)
 	QDir().mkpath(eu.pasta + "/conversas");
 	QByteArray b;
 	for (const Linha &l : conversas[id])
-		b += QJsonDocument(QJsonObject{{"id", l.id}, {"minha", l.minha}, {"texto", l.texto},
-					       {"quando", double(l.quando)}, {"estado", l.estado},
-					       {"envelope", l.envelope}})
-			     .toJson(QJsonDocument::Compact) + '\n';
+		b += QJsonDocument(l.json()).toJson(QJsonDocument::Compact) + '\n';
 	gravar(eu.pasta + "/conversas/" + hex(id) + ".jsonl", b, true);
+}
+
+void Servico::salvarGrupos()
+{
+	QJsonArray a;
+	for (auto &[id, g] : grupos) {
+		QJsonArray m;
+		for (const QByteArray &x : g.membros)
+			m.append(b64(x));
+		a.append(QJsonObject{{"id", b64(g.id)}, {"admin", b64(g.admin)}, {"nome", g.nome},
+				     {"versao", double(g.versao)}, {"fora", g.fora}, {"membros", m}});
+	}
+	gravar(eu.pasta + "/grupos.json", QJsonDocument(a).toJson(), true);
 }
 
 void Servico::salvarGuardados()
@@ -792,6 +946,9 @@ void Servico::limpar()
 				++i;
 			}
 		}
+	for (int i = adiadas.size() - 1; i >= 0; i--)
+		if (adiadas[i].quando / 1000 < t - 86400)
+			adiadas.removeAt(i);
 	for (auto i = pessoasPerto.begin(); i != pessoasPerto.end();)
 		i = t - i->second.visto > 60 || visivelAte < t ? pessoasPerto.erase(i) : std::next(i);
 	const QByteArray antes = eu.atual().publica;
@@ -820,21 +977,30 @@ Contato *Servico::contatoPorPin(const QString &pin)
 	if (p.isEmpty())
 		return nullptr;
 	for (auto &[id, c] : contatos)
-		if (c.pin() == p || hex(c.id).toUpper() == p)
+		if (!c.soGrupo && (c.pin() == p || hex(c.id).toUpper() == p))
 			return &c;
 	return nullptr;
 }
 
-// Sela e guarda uma mensagem para um contato; tenta mandar já.
-QString Servico::enviar(const QByteArray &destinoId, Tipo tipo, const QByteArray &dados, const QString &texto)
+Grupo *Servico::grupoPorPin(const QString &pin)
+{
+	const QString p = pin.trimmed().toUpper();
+	for (auto &[id, g] : grupos)
+		if (g.pin() == p || "G" + hex(id).toUpper() == p)
+			return &g;
+	return nullptr;
+}
+
+// Sela e guarda uma mensagem para uma pessoa (um contato ou alguém de um
+// grupo); devolve o erro, ou vazio, e o id do envelope.
+QString Servico::selarPara(const QByteArray &destinoId, Tipo tipo, const QByteArray &dados, QString *envId)
 {
 	auto it = contatos.find(destinoId);
 	if (it == contatos.end())
 		return "não é um contato";
 	Contato &c = it->second;
-	const QByteArray idMsg = aleatorio(ID_MSG);
-	const QByteArray env = selarEnvelope(eu.ed.secreta, eu.ed.publica, eu.atual(), c.ed, c.entrega, tipo, idMsg,
-					     dados, agoraMs());
+	const QByteArray env = selarEnvelope(eu.ed.secreta, eu.ed.publica, eu.atual(), c.ed, c.entrega, tipo,
+					     aleatorio(ID_MSG), dados, agoraMs());
 	if (env.isEmpty() || env.size() > MAX_ENVELOPE)
 		return "não selou a mensagem";
 	Guardado g;
@@ -844,14 +1010,368 @@ QString Servico::enviar(const QByteArray &destinoId, Tipo tipo, const QByteArray
 	g.expira = expiraDe(env);
 	g.meu = true;
 	guardados[g.id] = g;
+	if (envId)
+		*envId = hex(g.id);
+	return {};
+}
+
+// As mensagens de controle (ENTREGUE, PERFIL) para uma pessoa.
+QString Servico::enviar(const QByteArray &destinoId, Tipo tipo, const QByteArray &dados, const QString &texto)
+{
+	if (tipo == TEXTO)
+		return enviarTexto(destinoId, texto);
+	const QString e = selarPara(destinoId, tipo, dados, nullptr);
+	if (!e.isEmpty())
+		return e;
 	salvarGuardados();
-	if (tipo == TEXTO) {
-		conversas[c.id].append({hex(idMsg), true, texto, agoraMs(), "saiu", hex(g.id)});
-		salvarConversa(c.id);
-		avisar({{"evento", "mudou"}});
-	}
 	QTimer::singleShot(0, [this] { sincronizarTudo(true); });
 	return {};
+}
+
+// Para quem vai o que se escreve numa conversa: o contato, ou os outros
+// membros do grupo.
+QList<QByteArray> Servico::destinos(const QByteArray &conversa, QString *erro)
+{
+	if (conversa.size() == 16) {
+		auto g = grupos.find(conversa);
+		if (g == grupos.end()) {
+			*erro = "grupo desconhecido";
+			return {};
+		}
+		if (g->second.fora) {
+			*erro = "você não está mais neste grupo";
+			return {};
+		}
+		QList<QByteArray> l;
+		for (const QByteArray &m : g->second.membros)
+			if (m != eu.id && contatos.count(m))
+				l.append(m);
+		if (l.isEmpty())
+			*erro = "o grupo não tem mais ninguém";
+		return l;
+	}
+	if (!contatos.count(conversa)) {
+		*erro = "não é um contato";
+		return {};
+	}
+	return {conversa};
+}
+
+QString Servico::enviarTexto(const QByteArray &conversa, const QString &texto)
+{
+	QString e;
+	const QList<QByteArray> para = destinos(conversa, &e);
+	if (para.isEmpty())
+		return e;
+	const QByteArray idMsg = aleatorio(ID_MSG);
+	const bool grupo = conversa.size() == 16;
+	Linha l;
+	l.id = hex(idMsg);
+	l.minha = true;
+	l.texto = texto;
+	l.quando = agoraMs();
+	l.estado = "saiu";
+	l.total = para.size();
+	for (const QByteArray &d : para) {
+		// O mesmo id da mensagem para todos: o ✓✓ de cada um volta com ele.
+		auto it = contatos.find(d);
+		const QByteArray dados = grupo ? conversa + texto.toUtf8() : texto.toUtf8();
+		const QByteArray env = selarEnvelope(eu.ed.secreta, eu.ed.publica, eu.atual(), it->second.ed,
+						     it->second.entrega, grupo ? GRUPO_TEXTO : TEXTO, idMsg, dados, agoraMs());
+		if (env.isEmpty() || env.size() > MAX_ENVELOPE)
+			return "não selou a mensagem";
+		Guardado g;
+		g.dados = env;
+		g.id = idEnvelope(env);
+		g.destino = d;
+		g.expira = expiraDe(env);
+		g.meu = true;
+		guardados[g.id] = g;
+		l.envs.append(hex(g.id));
+	}
+	l.pendentes = l.envs;
+	conversas[conversa].append(l);
+	salvarGuardados();
+	salvarConversa(conversa);
+	avisar({{"evento", "mudou"}});
+	QTimer::singleShot(0, [this] { sincronizarTudo(true); });
+	return {};
+}
+
+// Um arquivo, em pedaços de 48 KB, um envelope cada (para cada destino).
+QString Servico::enviarArquivo(const QByteArray &conversa, const QString &caminho)
+{
+	QString e;
+	const QList<QByteArray> para = destinos(conversa, &e);
+	if (para.isEmpty())
+		return e;
+	QFile f(caminho);
+	if (!f.open(QIODevice::ReadOnly))
+		return "não abriu " + caminho;
+	if (f.size() > MAX_ARQUIVO)
+		return "o arquivo passa de 20 MB";
+	if (f.size() * para.size() > 60LL * 1024 * 1024)
+		return "grande demais para tantas pessoas (até 60 MB no total)";
+	const QByteArray tudo = f.readAll();
+	Pedaco p;
+	p.grupo = conversa.size() == 16 ? conversa : QByteArray(16, '\0');
+	p.arquivo = aleatorio(16);
+	p.tamanho = tudo.size();
+	p.sha = sha256(tudo);
+	p.nome = QFileInfo(caminho).fileName();
+	p.total = quint32(qMax<qint64>(1, (p.tamanho + PEDACO - 1) / PEDACO));
+	Linha l;
+	l.id = hex(p.arquivo);
+	l.minha = true;
+	l.texto = p.nome;
+	l.arquivo = QFileInfo(caminho).absoluteFilePath();
+	l.tamanho = p.tamanho;
+	l.quando = agoraMs();
+	l.estado = "saiu";
+	l.total = para.size();
+	for (const QByteArray &d : para)
+		for (quint32 i = 0; i < p.total; i++) {
+			p.indice = i;
+			p.bytes = tudo.mid(int(i) * PEDACO, PEDACO);
+			QString env;
+			const QString erro = selarPara(d, ARQUIVO, p.serializar(), &env);
+			if (!erro.isEmpty())
+				return erro;
+			l.envs.append(env);
+		}
+	l.pendentes = l.envs;
+	conversas[conversa].append(l);
+	salvarGuardados();
+	salvarConversa(conversa);
+	avisar({{"evento", "mudou"}});
+	QTimer::singleShot(0, [this] { sincronizarTudo(true); });
+	return {};
+}
+
+QString Servico::nomeDe(const QByteArray &id)
+{
+	if (id == eu.id)
+		return nome;
+	auto c = contatos.find(id);
+	return c != contatos.end() ? c->second.nome : pinDe(id);
+}
+
+QString Servico::pastaArquivos() const
+{
+	QString p = qEnvironmentVariable("LUME_RECADO_DOWNLOADS");
+	if (p.isEmpty()) {
+		p = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+		if (p.isEmpty())
+			p = QDir::homePath() + "/Downloads";
+		p += "/Recado";
+	}
+	return p;
+}
+
+void Servico::avisoNaConversa(const QByteArray &conversa, const QString &texto)
+{
+	Linha l;
+	l.id = hex(aleatorio(16));
+	l.texto = texto;
+	l.quando = agoraMs();
+	l.estado = "aviso";
+	conversas[conversa].append(l);
+	salvarConversa(conversa);
+}
+
+void Servico::mandarInfoGrupo(const Grupo &g, const QList<QByteArray> &para)
+{
+	InfoGrupo info;
+	info.id = g.id;
+	info.admin = g.admin;
+	info.versao = g.versao;
+	info.nome = g.nome;
+	for (const QByteArray &m : g.membros) {
+		Membro x;
+		if (m == eu.id) {
+			x.ed = eu.ed.publica;
+			x.entrega = eu.atual();
+			x.nome = nome;
+			x.correio = meuCorreio;
+			x.correioEd = meuCorreioEd;
+		} else {
+			auto c = contatos.find(m);
+			if (c == contatos.end())
+				continue;
+			x.ed = c->second.ed;
+			x.entrega = c->second.entrega;
+			x.nome = c->second.nome;
+			x.correio = c->second.correio;
+			x.correioEd = c->second.correioEd;
+		}
+		info.membros.append(x);
+	}
+	const QByteArray dados = info.serializar();
+	for (const QByteArray &d : para)
+		if (d != eu.id)
+			selarPara(d, GRUPO, dados, nullptr);
+	salvarGuardados();
+	QTimer::singleShot(0, [this] { sincronizarTudo(true); });
+}
+
+// A informação de um grupo: só vale a do administrador, e só se for mais
+// nova; um grupo novo só de quem é contato.
+void Servico::tratarInfoGrupo(const Mensagem &m)
+{
+	bool ok = false;
+	const InfoGrupo info = InfoGrupo::ler(m.dados, &ok);
+	if (!ok || !iguais(info.admin, m.remetente))
+		return;
+	auto it = grupos.find(info.id);
+	const bool novo = it == grupos.end();
+	if (novo && !ehContato(m.remetente))
+		return;
+	if (!novo && (!iguais(it->second.admin, info.admin) || info.versao <= it->second.versao))
+		return;
+	bool euDentro = false;
+	QList<QByteArray> ids;
+	for (const Membro &x : info.membros) {
+		const QByteArray id = idDe(x.ed);
+		ids.append(id);
+		if (id == eu.id) {
+			euDentro = true;
+			continue;
+		}
+		Contato &c = contatos[id];
+		if (c.ed.isEmpty()) {
+			c.ed = x.ed;
+			c.id = id;
+			c.soGrupo = true;
+		}
+		if (c.soGrupo) {
+			c.nome = x.nome.isEmpty() ? pinDe(id) : x.nome;
+			c.correio = x.correio;
+			c.correioEd = x.correioEd;
+		}
+		if (x.entrega.desde > c.entrega.desde || c.entrega.publica.isEmpty())
+			c.entrega = x.entrega;
+	}
+	if (novo && !euDentro)
+		return;
+	Grupo antes = novo ? Grupo() : it->second;
+	Grupo &g = grupos[info.id];
+	g.id = info.id;
+	g.admin = info.admin;
+	g.nome = info.nome;
+	g.versao = info.versao;
+	g.membros = ids;
+	const QString quem = nomeDe(idDe(m.remetente));
+	if (novo) {
+		avisoNaConversa(g.id, quem + " criou o grupo " + g.nome);
+	} else if (!euDentro) {
+		g.fora = true;
+		avisoNaConversa(g.id, quem + " tirou você do grupo");
+	} else {
+		for (const QByteArray &x : ids)
+			if (!antes.membros.contains(x))
+				avisoNaConversa(g.id, quem + " pôs " + nomeDe(x) + " no grupo");
+		for (const QByteArray &x : antes.membros)
+			if (!ids.contains(x))
+				avisoNaConversa(g.id, quem + " tirou " + nomeDe(x) + " do grupo");
+		if (antes.nome != g.nome)
+			avisoNaConversa(g.id, quem + " mudou o nome do grupo para " + g.nome);
+	}
+	salvarGrupos();
+	salvarContatos();
+	avisar({{"evento", "mudou"}});
+	// As mensagens que chegaram antes da informação.
+	const QList<Mensagem> ad = adiadas;
+	adiadas.clear();
+	for (const Mensagem &a : ad)
+		tratarMensagem(a);
+}
+
+// Um pedaço de arquivo: guarda; com todos, junta, confere e põe na pasta.
+void Servico::tratarPedaco(const Mensagem &m, const Contato &c)
+{
+	bool ok = false;
+	const Pedaco p = Pedaco::ler(m.dados, &ok);
+	if (!ok)
+		return;
+	const bool grupo = !iguais(p.grupo, QByteArray(16, '\0'));
+	const QByteArray conversa = grupo ? p.grupo : c.id;
+	if (grupo) {
+		auto g = grupos.find(p.grupo);
+		if (g == grupos.end() || !g->second.membros.contains(c.id) || g->second.fora)
+			return;
+	}
+	Chegando &ch = chegando[p.arquivo];
+	const QString pasta = eu.pasta + "/chegando/" + hex(p.arquivo);
+	if (ch.total == 0) {
+		ch.arquivo = p.arquivo;
+		ch.remetente = c.id;
+		ch.grupo = grupo ? p.grupo : QByteArray();
+		ch.sha = p.sha;
+		ch.nome = p.nome;
+		ch.tamanho = p.tamanho;
+		ch.total = p.total;
+		QDir().mkpath(pasta);
+		gravar(pasta + "/meta.json",
+		       QJsonDocument(QJsonObject{{"remetente", b64(ch.remetente)}, {"grupo", b64(ch.grupo)},
+						 {"sha", b64(ch.sha)}, {"nome", ch.nome}, {"tamanho", double(ch.tamanho)},
+						 {"total", int(ch.total)}}).toJson(), true);
+		Linha l;
+		l.id = hex(p.arquivo);
+		l.texto = p.nome;
+		l.tamanho = p.tamanho;
+		l.quando = m.quando;
+		l.estado = "recebendo";
+		l.pedacos = int(p.total);
+		if (grupo)
+			l.autor = c.pin();
+		conversas[conversa].append(l);
+	}
+	if (ch.remetente != c.id || ch.sha != p.sha || ch.total != p.total || ch.tem.contains(p.indice))
+		return;
+	gravar(pasta + "/" + QString::number(p.indice), p.bytes, true);
+	ch.tem.insert(p.indice);
+	Linha *linha = nullptr;
+	for (Linha &l : conversas[conversa])
+		if (l.id == hex(p.arquivo) && !l.minha)
+			linha = &l;
+	if (linha)
+		linha->chegaram = ch.tem.size();
+	if (quint32(ch.tem.size()) == ch.total) {
+		QByteArray tudo;
+		for (quint32 i = 0; i < ch.total; i++)
+			tudo += ler(pasta + "/" + QString::number(i));
+		QDir(pasta).removeRecursively();
+		const Chegando fim = ch;
+		chegando.erase(p.arquivo);
+		if (tudo.size() != fim.tamanho || sha256(tudo) != fim.sha) {
+			if (linha)
+				linha->estado = "defeito";
+		} else {
+			// O nome, sem caminho nem truques, numa pasta só dos recados.
+			QString n = QFileInfo(fim.nome).fileName();
+			n.remove(QRegularExpression("[\\x00-\\x1f/\\\\]"));
+			while (n.startsWith('.'))
+				n.remove(0, 1);
+			if (n.isEmpty())
+				n = "arquivo";
+			n = n.left(120);
+			QDir().mkpath(pastaArquivos());
+			QString destino = pastaArquivos() + "/" + n;
+			const QFileInfo fi(n);
+			for (int i = 2; QFile::exists(destino); i++)
+				destino = pastaArquivos() + "/" + fi.completeBaseName() + QString(" (%1)").arg(i) +
+					  (fi.suffix().isEmpty() ? QString() : "." + fi.suffix());
+			gravar(destino, tudo);
+			if (linha) {
+				linha->estado = "recebida";
+				linha->arquivo = destino;
+			}
+			enviar(c.id, ENTREGUE, p.arquivo, {});
+			avisar({{"evento", "mensagem"}, {"pin", c.pin()}, {"nome", c.nome}, {"texto", "📎 " + n}});
+		}
+	}
+	salvarConversa(conversa);
+	avisar({{"evento", "mudou"}});
 }
 
 void Servico::tratarMensagem(const Mensagem &m)
@@ -859,8 +1379,18 @@ void Servico::tratarMensagem(const Mensagem &m)
 	const QByteArray rid = idDe(m.remetente);
 	if (vistosMsg.contains(m.id))
 		return;
-	vistosMsg[m.id] = agora() + VALIDADE + 86400;
 	auto it = contatos.find(rid);
+	QByteArray gid; // o grupo da mensagem, se for de um
+	if (m.tipo == GRUPO_TEXTO || m.tipo == GRUPO_SAIR ||
+	    (m.tipo == ARQUIVO && !iguais(m.dados.left(16), QByteArray(16, '\0'))))
+		gid = m.dados.left(16);
+	if (!gid.isEmpty() && (it == contatos.end() || !grupos.count(gid))) {
+		// De um grupo (ou de alguém dele) que ainda não conheço: a
+		// informação vem por outro caminho; espera um dia.
+		if (adiadas.size() < 500)
+			adiadas.append(m);
+		return;
+	}
 	if (it == contatos.end()) {
 		// Alguém que ainda não está nos contatos: entra como pedido
 		// (pendente), e a pessoa decide.
@@ -874,39 +1404,85 @@ void Servico::tratarMensagem(const Mensagem &m)
 		c.entrega = m.entregaRemetente;
 		it = contatos.emplace(rid, c).first;
 	}
+	vistosMsg[m.id] = agora() + VALIDADE + 86400;
 	Contato &c = it->second;
 	if (m.entregaRemetente.desde > c.entrega.desde)
 		c.entrega = m.entregaRemetente;
-	if (m.tipo == TEXTO) {
-		const QString t = QString::fromUtf8(m.dados.left(MAX_TEXTO));
-		conversas[rid].append({hex(m.id), false, t, m.quando, "recebida", {}});
-		salvarConversa(rid);
+	if (c.soGrupo && m.tipo == TEXTO) {
+		// Alguém de um grupo falando a dois: vira um pedido.
+		c.soGrupo = false;
+		c.pendente = true;
+	}
+	auto notificar = [&](const QString &titulo, const QString &t) {
+		if (!qEnvironmentVariableIsSet("LUME_RECADO_SEM_AVISO") && !QStandardPaths::findExecutable("notify-send").isEmpty())
+			QProcess::startDetached("notify-send", {"-a", "Recado", "-i", "lume-recado", titulo, t.left(200)});
+	};
+	if (m.tipo == TEXTO || m.tipo == GRUPO_TEXTO) {
+		const bool grupo = m.tipo == GRUPO_TEXTO;
+		const QByteArray conversa = grupo ? m.dados.left(16) : rid;
+		if (grupo) {
+			const Grupo &g = grupos[conversa];
+			if (!g.membros.contains(rid) || g.fora)
+				return;
+		}
+		const QString t = QString::fromUtf8(m.dados.mid(grupo ? 16 : 0).left(MAX_TEXTO));
+		Linha l;
+		l.id = hex(m.id);
+		l.texto = t;
+		l.quando = m.quando;
+		l.estado = "recebida";
+		if (grupo)
+			l.autor = c.pin();
+		conversas[conversa].append(l);
+		salvarConversa(conversa);
 		// Diz que chegou (✓✓ do outro lado).
 		enviar(rid, ENTREGUE, m.id, {});
-		avisar({{"evento", "mensagem"}, {"pin", c.pin()}, {"nome", c.nome}, {"texto", t}});
-		if (!qEnvironmentVariableIsSet("LUME_RECADO_SEM_AVISO") && !QStandardPaths::findExecutable("notify-send").isEmpty())
-			QProcess::startDetached("notify-send", {"-a", "Recado", "-i", "lume-recado", c.nome, t.left(200)});
+		const QString titulo = grupo ? c.nome + " em " + grupos[conversa].nome : c.nome;
+		avisar({{"evento", "mensagem"}, {"pin", grupo ? grupos[conversa].pin() : c.pin()}, {"nome", titulo}, {"texto", t}});
+		notificar(titulo, t);
+	} else if (m.tipo == ARQUIVO) {
+		tratarPedaco(m, c);
+	} else if (m.tipo == GRUPO) {
+		tratarInfoGrupo(m);
+	} else if (m.tipo == GRUPO_SAIR) {
+		auto g = grupos.find(m.dados.left(16));
+		if (g != grupos.end() && g->second.membros.removeAll(rid)) {
+			avisoNaConversa(g->first, c.nome + " saiu do grupo");
+			salvarGrupos();
+			avisar({{"evento", "mudou"}});
+		}
 	} else if (m.tipo == ENTREGUE) {
-		bool mudou = false;
 		for (int p = 0; p + 16 <= m.dados.size(); p += 16) {
 			const QString id = hex(m.dados.mid(p, 16));
-			for (Linha &l : conversas[rid])
-				if (l.minha && l.id == id && l.estado != "entregue") {
-					l.estado = "entregue";
+			for (auto &[cid, linhas] : conversas) {
+				if (cid != rid && !(cid.size() == 16 && grupos.count(cid) && grupos[cid].membros.contains(rid)))
+					continue;
+				bool mudou = false;
+				for (Linha &l : linhas) {
+					if (!l.minha || l.id != id || l.entreguesA.contains(c.pin()))
+						continue;
+					l.entreguesA.append(c.pin());
+					if (l.entreguesA.size() >= l.total)
+						l.estado = "entregue";
 					mudou = true;
-					// Chegou: o envelope não precisa mais andar.
-					const QByteArray env = dehex(l.envelope);
-					auto g = guardados.find(env);
-					if (g != guardados.end()) {
-						vistosEnv[env] = g->second.expira;
-						guardados.erase(g);
-						salvarGuardados();
+					// Chegou: os envelopes dele não precisam mais andar.
+					for (const QString &e : l.envs) {
+						auto g = guardados.find(dehex(e));
+						if (g != guardados.end() && g->second.destino == rid) {
+							vistosEnv[g->first] = g->second.expira;
+							l.pendentes.removeAll(e);
+							guardados.erase(g);
+						}
 					}
+					if (l.pendentes.isEmpty() && l.estado == "saiu")
+						l.estado = "enviada";
 				}
-		}
-		if (mudou) {
-			salvarConversa(rid);
-			avisar({{"evento", "mudou"}});
+				if (mudou) {
+					salvarGuardados();
+					salvarConversa(cid);
+					avisar({{"evento", "mudou"}});
+				}
+			}
 		}
 	} else if (m.tipo == PERFIL) {
 		bool ok = false;
@@ -1053,7 +1629,7 @@ void Servico::sincronizarTudo(bool forcado)
 		if (g.expira > t)
 			temCarga = true;
 	for (auto &[id, c] : contatos) {
-		if (!c.perto() || c.pendente)
+		if (!c.perto() || c.pendente || c.soGrupo)
 			continue;
 		// Com quem está perto: logo que tem algo, e de minuto em minuto.
 		if (forcado || t - c.sincronizado >= 60 || (temCarga && t - c.sincronizado >= 5))
@@ -1144,7 +1720,7 @@ void Servico::lerAnuncios()
 		if (marca == marcaDoDia(eu.id, dia))
 			continue; // eu mesmo
 		for (auto &[id, c] : contatos) {
-			if (c.pendente || (marca != marcaDoDia(id, dia) && marca != marcaDoDia(id, dia - 1)))
+			if (c.pendente || c.soGrupo || (marca != marcaDoDia(id, dia) && marca != marcaDoDia(id, dia - 1)))
 				continue;
 			const bool novo = !c.perto() || c.endereco != endereco;
 			c.endereco = endereco;
@@ -1274,39 +1850,182 @@ QJsonObject Servico::comando(const QJsonObject &c)
 	}
 	if (cmd == "contatos") {
 		QJsonArray a;
+		auto ultima = [](const QList<Linha> &ls) {
+			for (int i = ls.size() - 1; i >= 0; i--)
+				if (ls[i].estado != "aviso")
+					return ls[i].arquivo.isEmpty() && ls[i].estado != "recebendo" ? ls[i].texto : "📎 " + ls[i].texto;
+			return QString();
+		};
+		auto quando = [](const QList<Linha> &ls) { return ls.isEmpty() ? 0.0 : double(ls.last().quando); };
 		for (auto &[id, k] : contatos) {
+			if (k.soGrupo)
+				continue;
 			const QList<Linha> &ls = conversas[id];
 			a.append(QJsonObject{{"pin", k.pin()}, {"nome", k.nome}, {"pendente", k.pendente}, {"perto", k.perto()},
 					     {"correio", k.correio}, {"numero", numeroSeguranca(eu.id, id)},
-					     {"ultima", ls.isEmpty() ? QString() : ls.last().texto},
-					     {"quando", ls.isEmpty() ? 0.0 : double(ls.last().quando)}});
+					     {"ultima", ultima(ls)}, {"quando", quando(ls)}});
+		}
+		for (auto &[id, g] : grupos) {
+			const QList<Linha> &ls = conversas[id];
+			a.append(QJsonObject{{"pin", g.pin()}, {"nome", g.nome}, {"grupo", true}, {"fora", g.fora},
+					     {"membros", int(g.membros.size())}, {"ultima", ultima(ls)}, {"quando", quando(ls)}});
 		}
 		return {{"ok", true}, {"contatos", a}};
 	}
 	if (cmd == "conversa") {
-		Contato *k = contatoPorPin(c["pin"].toString());
-		if (!k)
+		const QString pin = c["pin"].toString();
+		QByteArray cid;
+		QJsonObject r{{"ok", true}};
+		if (Grupo *g = grupoPorPin(pin)) {
+			cid = g->id;
+			QJsonArray ms;
+			for (const QByteArray &m : g->membros)
+				ms.append(QJsonObject{{"pin", pinDe(m)}, {"nome", nomeDe(m)}, {"eu", m == eu.id},
+						      {"admin", m == idDe(g->admin)}, {"contato", m != eu.id && ehContato(contatos[m].ed)}});
+			r["grupo"] = true;
+			r["nome"] = g->nome;
+			r["pin"] = g->pin();
+			r["membros"] = ms;
+			r["admin"] = iguais(g->admin, eu.ed.publica);
+			r["fora"] = g->fora;
+		} else if (Contato *k = contatoPorPin(pin)) {
+			cid = k->id;
+			r["nome"] = k->nome;
+			r["pin"] = k->pin();
+			r["pendente"] = k->pendente;
+			r["numero"] = numeroSeguranca(eu.id, k->id);
+		} else {
 			return erro("PIN desconhecido");
-		QJsonArray a;
-		for (const Linha &l : conversas[k->id])
-			a.append(QJsonObject{{"minha", l.minha}, {"texto", l.texto}, {"quando", double(l.quando)},
-					     {"estado", l.estado}});
-		return {{"ok", true}, {"nome", k->nome}, {"pin", k->pin()}, {"pendente", k->pendente},
-			{"numero", numeroSeguranca(eu.id, k->id)}, {"mensagens", a}};
-	}
-	if (cmd == "enviar") {
-		Contato *k = contatoPorPin(c["pin"].toString());
-		const QString t = c["texto"].toString();
-		if (!k)
-			return erro("PIN desconhecido");
-		if (t.trimmed().isEmpty() || t.toUtf8().size() > MAX_TEXTO)
-			return erro("mensagem vazia ou grande demais");
-		if (k->pendente) {
-			k->pendente = false; // responder é aceitar
-			salvarContatos();
 		}
-		const QString e = enviar(k->id, TEXTO, t.toUtf8(), t);
+		QJsonArray a;
+		for (const Linha &l : conversas[cid]) {
+			QJsonObject o = l.json();
+			o.remove("envs");
+			o.remove("pendentes");
+			if (!l.autor.isEmpty()) {
+				QString n = l.autor;
+				for (auto &[id, k] : contatos)
+					if (k.pin() == l.autor)
+						n = k.nome;
+				o["autor_nome"] = n;
+			}
+			o["entregues"] = int(l.entreguesA.size());
+			a.append(o);
+		}
+		r["mensagens"] = a;
+		return r;
+	}
+	if (cmd == "enviar" || cmd == "enviar-arquivo") {
+		const QString pin = c["pin"].toString();
+		QByteArray cid;
+		if (Grupo *g = grupoPorPin(pin)) {
+			cid = g->id;
+		} else if (Contato *k = contatoPorPin(pin)) {
+			cid = k->id;
+			if (k->pendente) {
+				k->pendente = false; // responder é aceitar
+				salvarContatos();
+			}
+		} else {
+			return erro("PIN desconhecido");
+		}
+		QString e;
+		if (cmd == "enviar") {
+			const QString t = c["texto"].toString();
+			if (t.trimmed().isEmpty() || t.toUtf8().size() > MAX_TEXTO)
+				return erro("mensagem vazia ou grande demais");
+			e = enviarTexto(cid, t);
+		} else {
+			e = enviarArquivo(cid, c["caminho"].toString());
+		}
 		return e.isEmpty() ? QJsonObject{{"ok", true}} : erro(e);
+	}
+	if (cmd == "grupo-criar") {
+		const QString n = c["nome"].toString().trimmed();
+		if (n.isEmpty() || n.toUtf8().size() > 64)
+			return erro("o grupo precisa de um nome (até 64 letras)");
+		Grupo g;
+		g.id = aleatorio(16);
+		g.admin = eu.ed.publica;
+		g.nome = n;
+		g.versao = 1;
+		g.membros.append(eu.id);
+		for (const QJsonValue &v : c["pins"].toArray()) {
+			Contato *k = contatoPorPin(v.toString());
+			if (!k || k->pendente)
+				return erro("não é um contato: " + v.toString());
+			if (!g.membros.contains(k->id))
+				g.membros.append(k->id);
+		}
+		if (g.membros.size() < 2 || g.membros.size() > MAX_MEMBROS)
+			return erro("um grupo tem de 2 a 50 pessoas");
+		grupos[g.id] = g;
+		avisoNaConversa(g.id, "Você criou o grupo " + n);
+		salvarGrupos();
+		mandarInfoGrupo(g, g.membros);
+		avisar({{"evento", "mudou"}});
+		return {{"ok", true}, {"pin", g.pin()}};
+	}
+	if (cmd == "grupo-mudar" || cmd == "grupo-sair") {
+		Grupo *g = grupoPorPin(c["pin"].toString());
+		if (!g)
+			return erro("grupo desconhecido");
+		if (g->fora)
+			return erro("você não está mais neste grupo");
+		if (cmd == "grupo-sair") {
+			for (const QByteArray &m : g->membros)
+				if (m != eu.id)
+					selarPara(m, GRUPO_SAIR, g->id, nullptr);
+			g->membros.removeAll(eu.id);
+			g->fora = true;
+			avisoNaConversa(g->id, "Você saiu do grupo");
+		} else {
+			if (!iguais(g->admin, eu.ed.publica))
+				return erro("só quem criou o grupo muda os membros");
+			const QList<QByteArray> antes = g->membros;
+			for (const QJsonValue &v : c["adicionar"].toArray()) {
+				Contato *k = contatoPorPin(v.toString());
+				if (!k || k->pendente)
+					return erro("não é um contato: " + v.toString());
+				if (!g->membros.contains(k->id)) {
+					g->membros.append(k->id);
+					avisoNaConversa(g->id, "Você pôs " + k->nome + " no grupo");
+				}
+			}
+			for (const QJsonValue &v : c["tirar"].toArray()) {
+				QByteArray alvo;
+				for (const QByteArray &m : g->membros)
+					if (pinDe(m) == v.toString().trimmed().toUpper() && m != eu.id)
+						alvo = m;
+				if (alvo.isEmpty())
+					return erro("não está no grupo: " + v.toString());
+				g->membros.removeAll(alvo);
+				avisoNaConversa(g->id, "Você tirou " + nomeDe(alvo) + " do grupo");
+			}
+			if (!c["nome"].toString().trimmed().isEmpty())
+				g->nome = c["nome"].toString().trimmed().left(64);
+			if (g->membros.size() > MAX_MEMBROS)
+				return erro("um grupo tem até 50 pessoas");
+			g->versao++;
+			// Os de antes e os de agora (quem saiu fica sabendo).
+			QList<QByteArray> para = g->membros;
+			for (const QByteArray &m : antes)
+				if (!para.contains(m))
+					para.append(m);
+			mandarInfoGrupo(*g, para);
+		}
+		salvarGrupos();
+		salvarGuardados();
+		avisar({{"evento", "mudou"}});
+		QTimer::singleShot(0, [this] { sincronizarTudo(true); });
+		return {{"ok", true}};
+	}
+	if (cmd == "grupos") {
+		QJsonArray a;
+		for (auto &[id, g] : grupos)
+			a.append(QJsonObject{{"pin", g.pin()}, {"nome", g.nome}, {"membros", int(g.membros.size())},
+					     {"admin", iguais(g.admin, eu.ed.publica)}, {"fora", g.fora}});
+		return {{"ok", true}, {"grupos", a}};
 	}
 	if (cmd == "adicionar" || cmd == "adicionar-perto") {
 		QByteArray cb;
@@ -1325,7 +2044,8 @@ QJsonObject Servico::comando(const QJsonObject &c)
 		if (k.id() == eu.id)
 			return erro("é o seu próprio cartão");
 		Contato &n = contatos[k.id()];
-		const bool novo = n.ed.isEmpty();
+		const bool novo = n.ed.isEmpty() || n.soGrupo; // alguém de um grupo vira contato
+		n.soGrupo = false;
 		n.ed = k.ed;
 		n.id = k.id();
 		n.nome = k.nome.isEmpty() ? pinDe(n.id) : k.nome;
@@ -1491,6 +2211,45 @@ public:
 	}
 };
 
+// --- o QR do cartão ------------------------------------------------------------------
+
+QImage qrImagem(const qr::Codigo &q, int escala)
+{
+	const int borda = 4, lado = (q.tamanho + 2 * borda) * escala;
+	QImage img(lado, lado, QImage::Format_RGB32);
+	img.fill(Qt::white);
+	QPainter p(&img);
+	p.setPen(Qt::NoPen);
+	p.setBrush(Qt::black);
+	for (int y = 0; y < q.tamanho; y++)
+		for (int x = 0; x < q.tamanho; x++)
+			if (q.escuro(x, y))
+				p.drawRect((x + borda) * escala, (y + borda) * escala, escala, escala);
+	return img;
+}
+
+// Meio bloco por módulo na vertical (▀ ▄ █): cabe num terminal comum.
+QString qrTerminal(const qr::Codigo &q)
+{
+	const int b = 2, n = q.tamanho + 2 * b;
+	auto e = [&](int x, int y) {
+		x -= b;
+		y -= b;
+		return x >= 0 && y >= 0 && x < q.tamanho && y < q.tamanho && q.escuro(x, y);
+	};
+	QString s;
+	for (int y = 0; y < n; y += 2) {
+		for (int x = 0; x < n; x++) {
+			// Claro no escuro do terminal: o "escuro" do QR sai em branco
+			// de fundo invertido, então desenhamos o claro.
+			const bool c = !e(x, y), d = !e(x, y + 1) && y + 1 < n;
+			s += c && d ? QChar(0x2588) : c ? QChar(0x2580) : d ? QChar(0x2584) : QChar(' ');
+		}
+		s += '\n';
+	}
+	return s;
+}
+
 // --- a janela ---------------------------------------------------------------------
 
 struct Cores {
@@ -1539,7 +2298,8 @@ public:
 	QListWidget lista;
 	QTextBrowser conversa;
 	QLineEdit campo;
-	QPushButton enviar{"Enviar"}, adicionar{"Adicionar"}, meu{"Meu PIN"};
+	QPushButton enviar{"Enviar"}, adicionar{"Adicionar"}, meu{"Meu PIN"}, anexar{"Anexar…"},
+		grupoNovo{"Novo grupo"}, membrosB{"Membros…"};
 	QWidget pedido; // antes dos filhos dele (que morrem primeiro)
 	QLabel titulo, rodape, pedidoTexto;
 	QPushButton aceitar{"Aceitar"}, recusar{"Recusar"};
@@ -1559,6 +2319,7 @@ public:
 		auto *topo = new QHBoxLayout;
 		topo->addWidget(&meu);
 		topo->addWidget(&adicionar);
+		topo->addWidget(&grupoNovo);
 		le->addLayout(topo);
 		le->addWidget(&lista);
 		rodape.setWordWrap(true);
@@ -1567,7 +2328,11 @@ public:
 		auto *dir = new QWidget;
 		auto *ld = new QVBoxLayout(dir);
 		titulo.setTextFormat(Qt::RichText);
-		ld->addWidget(&titulo);
+		auto *lt = new QHBoxLayout;
+		lt->addWidget(&titulo, 1);
+		lt->addWidget(&membrosB, 0, Qt::AlignTop);
+		membrosB.hide();
+		ld->addLayout(lt);
 		// Um pedido: alguém que não está nos contatos mandou um recado.
 		auto *lp = new QHBoxLayout(&pedido);
 		lp->setContentsMargins(0, 0, 0, 0);
@@ -1592,6 +2357,7 @@ public:
 		ld->addWidget(&conversa, 1);
 		auto *baixo = new QHBoxLayout;
 		campo.setPlaceholderText("Escreva um recado");
+		baixo->addWidget(&anexar);
 		baixo->addWidget(&campo, 1);
 		baixo->addWidget(&enviar);
 		ld->addLayout(baixo);
@@ -1608,6 +2374,12 @@ public:
 		QObject::connect(&campo, &QLineEdit::returnPressed, &campo, [this] { mandar(); });
 		QObject::connect(&adicionar, &QPushButton::clicked, &adicionar, [this] { dialogoAdicionar(); });
 		QObject::connect(&meu, &QPushButton::clicked, &meu, [this] { dialogoMeu(); });
+		QObject::connect(&anexar, &QPushButton::clicked, &anexar, [this] { mandarArquivo(); });
+		QObject::connect(&grupoNovo, &QPushButton::clicked, &grupoNovo, [this] { dialogoGrupo(); });
+		QObject::connect(&membrosB, &QPushButton::clicked, &membrosB, [this] { dialogoMembros(); });
+		// Os arquivos da conversa abrem com o programa de cada um.
+		QObject::connect(&conversa, &QTextBrowser::anchorClicked, &conversa,
+				 [](const QUrl &u) { QDesktopServices::openUrl(u); });
 		ctl.aoEvento = [this](const QJsonObject &) { QTimer::singleShot(0, this, [this] { atualizar(); }); };
 	}
 
@@ -1645,14 +2417,19 @@ public:
 				t += "\n" + ult;
 			auto *it = new QListWidgetItem(t);
 			it->setData(Qt::UserRole, o["pin"].toString());
-			it->setToolTip("PIN " + o["pin"].toString() + "\nNúmero de segurança: " + o["numero"].toString());
+			const bool grupo = o["grupo"].toBool();
+			it->setToolTip(grupo ? QString("Grupo %1 · %2 pessoas").arg(o["pin"].toString()).arg(o["membros"].toInt())
+					     : "PIN " + o["pin"].toString() + "\nNúmero de segurança: " + o["numero"].toString());
 			QPixmap px(12, 12);
 			px.fill(Qt::transparent);
 			QPainter p(&px);
 			p.setRenderHint(QPainter::Antialiasing);
 			p.setPen(Qt::NoPen);
-			p.setBrush(o["perto"].toBool() ? QColor(0x3d, 0x8b, 0x4f) : cores_.fio);
-			p.drawEllipse(2, 2, 8, 8);
+			p.setBrush(grupo ? cores_.acento : o["perto"].toBool() ? QColor(0x3d, 0x8b, 0x4f) : cores_.fio);
+			if (grupo)
+				p.drawRect(2, 2, 8, 8); // um grupo: um quadrado
+			else
+				p.drawEllipse(2, 2, 8, 8);
 			p.end();
 			it->setIcon(QIcon(px));
 			lista.addItem(it);
@@ -1681,28 +2458,194 @@ public:
 			return;
 		}
 		const QJsonObject c = ctl.pedir({{"cmd", "conversa"}, {"pin", atual}});
+		const bool grupo = c["grupo"].toBool();
 		pedido.setVisible(c["pendente"].toBool());
 		pedidoTexto.setText("Esta pessoa ainda não está nos seus contatos. Se a conhece, aceite (e confiram o "
 				    "número de segurança: " + c["numero"].toString() + ").");
+		membrosB.setVisible(grupo);
+		QString sub = "PIN " + c["pin"].toString();
+		if (grupo) {
+			QStringList ms;
+			for (const QJsonValue &v : c["membros"].toArray())
+				ms.append(v.toObject()["eu"].toBool() ? QString("você") : v.toObject()["nome"].toString());
+			sub = ms.join(", ").toHtmlEscaped();
+		}
 		titulo.setText("<h3>" + c["nome"].toString().toHtmlEscaped() + "</h3><span style='color:" +
-			       cores_.apagado.name() + "'>PIN " + c["pin"].toString() + "</span>");
+			       cores_.apagado.name() + "'>" + sub + "</span>");
 		QString h = "<table width='100%' cellspacing='6'>";
 		for (const QJsonValue &v : c["mensagens"].toArray()) {
 			const QJsonObject m = v.toObject();
 			const bool minha = m["minha"].toBool();
-			QString marca;
 			const QString e = m["estado"].toString();
-			if (minha)
+			if (e == "aviso") {
+				h += QString("<tr><td align='center'><span style='color:%1; font-size:small'>%2</span></td></tr>")
+					     .arg(cores_.apagado.name(), escapar(m["texto"].toString()));
+				continue;
+			}
+			QString marca;
+			if (minha) {
 				marca = e == "entregue" ? " ✓✓" : e == "enviada" ? " ✓" : " ◷";
+				if (m["total"].toInt(1) > 1 && e != "entregue")
+					marca += QString(" %1 de %2").arg(m["entregues"].toInt()).arg(m["total"].toInt());
+			}
+			QString corpo = escapar(m["texto"].toString());
+			const QString arq = m["arquivo"].toString();
+			const qint64 tam = qint64(m["tamanho"].toDouble());
+			if (!arq.isEmpty() || e == "recebendo" || e == "defeito") {
+				const QString kb = tam >= 1024 * 1024 ? QString::number(tam / 1048576.0, 'f', 1) + " MB"
+								      : QString::number((tam + 1023) / 1024) + " KB";
+				if (e == "recebendo") {
+					corpo = "📎 " + corpo + " · " + kb + QString(" · chegando (%1%)")
+						.arg(m["pedacos"].toInt() ? 100 * m["chegaram"].toInt() / m["pedacos"].toInt() : 0);
+				} else if (e == "defeito") {
+					corpo = "📎 " + corpo + " · chegou com defeito";
+				} else {
+					const QString url = QUrl::fromLocalFile(arq).toString().toHtmlEscaped();
+					const QString suf = QFileInfo(arq).suffix().toLower();
+					corpo = QString("<a href='%1'>📎 %2</a> · %3").arg(url, corpo, kb);
+					if (QStringList{"png", "jpg", "jpeg", "gif", "webp", "bmp"}.contains(suf) && QFile::exists(arq))
+						corpo = QString("<a href='%1'><img src='%1' width='240'></a><br>").arg(url) + corpo;
+				}
+			}
+			if (grupo && !minha && !m["autor_nome"].toString().isEmpty())
+				corpo = "<b>" + m["autor_nome"].toString().toHtmlEscaped() + "</b><br>" + corpo;
 			h += QString("<tr><td align='%1'><table cellpadding='8' style='background:%2'><tr><td>%3"
 				     "<br><span style='color:%4; font-size:small'>%5%6</span></td></tr></table></td></tr>")
-				     .arg(minha ? "right" : "left", minha ? cores_.minha.name() : cores_.cartao.name(),
-					  escapar(m["texto"].toString()), cores_.apagado.name(), hora(qint64(m["quando"].toDouble())), marca);
+				     .arg(minha ? "right" : "left", minha ? cores_.minha.name() : cores_.cartao.name(), corpo,
+					  cores_.apagado.name(), hora(qint64(m["quando"].toDouble())), marca);
 		}
 		h += "</table>";
 		conversa.setHtml(h);
+		// (De novo depois que as imagens entram no desenho.)
 		conversa.verticalScrollBar()->setValue(conversa.verticalScrollBar()->maximum());
-		campo.setEnabled(true);
+		QTimer::singleShot(50, &conversa, [this] { conversa.verticalScrollBar()->setValue(conversa.verticalScrollBar()->maximum()); });
+		const bool fora = c["fora"].toBool();
+		campo.setEnabled(!fora);
+		anexar.setEnabled(!fora);
+		campo.setPlaceholderText(fora ? "Você não está mais neste grupo" : "Escreva um recado");
+	}
+
+	void mandarArquivo()
+	{
+		if (atual.isEmpty())
+			return;
+		const QString f = QFileDialog::getOpenFileName(this, "Mandar um arquivo (até 20 MB)");
+		if (f.isEmpty())
+			return;
+		const QJsonObject r = ctl.pedir({{"cmd", "enviar-arquivo"}, {"pin", atual}, {"caminho", f}});
+		if (r.contains("erro"))
+			QMessageBox::warning(this, "Recado", r["erro"].toString());
+		atualizar();
+	}
+
+	// Escolher contatos (para um grupo novo ou para pôr num grupo).
+	QStringList escolherContatos(const QString &titulo, QLineEdit *nome, const QSet<QString> &fora)
+	{
+		QDialog d(this);
+		d.setWindowTitle(titulo);
+		auto *l = new QVBoxLayout(&d);
+		if (nome) {
+			l->addWidget(new QLabel("O nome do grupo:"));
+			nome->setParent(&d);
+			l->addWidget(nome);
+		}
+		l->addWidget(new QLabel("Quem entra (só os seus contatos):"));
+		auto *lista2 = new QListWidget;
+		for (const QJsonValue &v : ctl.pedir({{"cmd", "contatos"}})["contatos"].toArray()) {
+			const QJsonObject o = v.toObject();
+			if (o["grupo"].toBool() || o["pendente"].toBool() || fora.contains(o["pin"].toString()))
+				continue;
+			auto *it = new QListWidgetItem(o["nome"].toString() + "  (PIN " + o["pin"].toString() + ")");
+			it->setData(Qt::UserRole, o["pin"].toString());
+			it->setFlags(it->flags() | Qt::ItemIsUserCheckable);
+			it->setCheckState(Qt::Unchecked);
+			lista2->addItem(it);
+		}
+		l->addWidget(lista2);
+		auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+		QObject::connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept);
+		QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+		l->addWidget(bb);
+		QStringList pins;
+		if (d.exec() == QDialog::Accepted)
+			for (int i = 0; i < lista2->count(); i++)
+				if (lista2->item(i)->checkState() == Qt::Checked)
+					pins.append(lista2->item(i)->data(Qt::UserRole).toString());
+		if (nome)
+			nome->setParent(nullptr);
+		return pins;
+	}
+
+	void dialogoGrupo()
+	{
+		QLineEdit nome;
+		nome.setPlaceholderText("por exemplo, 3º ano B");
+		const QStringList pins = escolherContatos("Novo grupo", &nome, {});
+		if (pins.isEmpty())
+			return;
+		const QJsonObject r = ctl.pedir({{"cmd", "grupo-criar"}, {"nome", nome.text()}, {"pins", QJsonArray::fromStringList(pins)}});
+		if (r.contains("erro")) {
+			QMessageBox::warning(this, "Recado", r["erro"].toString());
+			return;
+		}
+		atual = r["pin"].toString();
+		atualizar();
+	}
+
+	void dialogoMembros()
+	{
+		const QJsonObject c = ctl.pedir({{"cmd", "conversa"}, {"pin", atual}});
+		const bool admin = c["admin"].toBool(), fora = c["fora"].toBool();
+		QDialog d(this);
+		d.setWindowTitle("Membros de " + c["nome"].toString());
+		auto *l = new QVBoxLayout(&d);
+		auto *ms = new QListWidget;
+		QSet<QString> dentro;
+		for (const QJsonValue &v : c["membros"].toArray()) {
+			const QJsonObject o = v.toObject();
+			dentro.insert(o["pin"].toString());
+			auto *it = new QListWidgetItem((o["eu"].toBool() ? QString("Você") : o["nome"].toString()) + "  (PIN " +
+						       o["pin"].toString() + ")" + (o["admin"].toBool() ? "  · criou o grupo" : ""));
+			it->setData(Qt::UserRole, o["pin"].toString());
+			ms->addItem(it);
+		}
+		l->addWidget(ms);
+		auto *bts = new QHBoxLayout;
+		auto *por = new QPushButton("Pôr pessoas…"), *tirar = new QPushButton("Tirar quem está selecionado"),
+		     *sair = new QPushButton("Sair do grupo");
+		por->setEnabled(admin && !fora);
+		tirar->setEnabled(admin && !fora);
+		sair->setEnabled(!fora);
+		bts->addWidget(por);
+		bts->addWidget(tirar);
+		bts->addWidget(sair);
+		l->addLayout(bts);
+		if (!admin)
+			l->addWidget(new QLabel("Só quem criou o grupo põe e tira pessoas."));
+		auto *bb = new QDialogButtonBox(QDialogButtonBox::Close);
+		QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+		l->addWidget(bb);
+		auto feito = [&](const QJsonObject &r) {
+			if (r.contains("erro"))
+				QMessageBox::warning(&d, "Recado", r["erro"].toString());
+			d.accept();
+		};
+		QObject::connect(por, &QPushButton::clicked, &d, [&] {
+			const QStringList p = escolherContatos("Pôr no grupo", nullptr, dentro);
+			if (!p.isEmpty())
+				feito(ctl.pedir({{"cmd", "grupo-mudar"}, {"pin", atual}, {"adicionar", QJsonArray::fromStringList(p)}}));
+		});
+		QObject::connect(tirar, &QPushButton::clicked, &d, [&] {
+			if (ms->currentItem())
+				feito(ctl.pedir({{"cmd", "grupo-mudar"}, {"pin", atual},
+						 {"tirar", QJsonArray{ms->currentItem()->data(Qt::UserRole).toString()}}}));
+		});
+		QObject::connect(sair, &QPushButton::clicked, &d, [&] {
+			if (QMessageBox::question(&d, "Recado", "Sair do grupo?") == QMessageBox::Yes)
+				feito(ctl.pedir({{"cmd", "grupo-sair"}, {"pin", atual}}));
+		});
+		d.exec();
+		atualizar();
 	}
 
 	void mandar()
@@ -1731,8 +2674,25 @@ public:
 					"segurança):"));
 		auto *cart = new QPlainTextEdit(e["cartao"].toString());
 		cart->setReadOnly(true);
+		cart->setMaximumHeight(70);
+		// O cartão em QR: para outro computador ler pela câmera, ou para
+		// imprimir.
+		const qr::Codigo q = qr::Codigo::gerar(e["cartao"].toString().toLatin1());
+		const QImage img = qrImagem(q, 4);
+		auto *qrl = new QLabel;
+		qrl->setPixmap(QPixmap::fromImage(img));
+		qrl->setAlignment(Qt::AlignCenter);
+		l->addWidget(qrl);
 		l->addWidget(cart);
 		auto *bts = new QHBoxLayout;
+		auto *salvarQr = new QPushButton("Salvar o QR…");
+		bts->addWidget(salvarQr);
+		QObject::connect(salvarQr, &QPushButton::clicked, &d, [&] {
+			const QString f = QFileDialog::getSaveFileName(&d, "Salvar o QR do cartão", QDir::homePath() + "/recado-" +
+								       e["pin"].toString() + ".png", "PNG (*.png)");
+			if (!f.isEmpty())
+				qrImagem(q, 10).save(f);
+		});
 		auto *copiar = new QPushButton("Copiar o cartão");
 		auto *nomeB = new QPushButton("Mudar o nome");
 		auto *correioB = new QPushButton("Correio…");
@@ -1798,7 +2758,40 @@ public:
 		cart->setMaximumHeight(80);
 		l->addWidget(cart);
 		auto *addCart = new QPushButton("Adicionar pelo cartão");
-		l->addWidget(addCart);
+		auto *lerQr = new QPushButton("Ler um QR pela câmera"), *qrFoto = new QPushButton("Ler o QR de uma foto…");
+		auto *lb = new QHBoxLayout;
+		lb->addWidget(addCart, 1);
+		lb->addWidget(lerQr);
+		lb->addWidget(qrFoto);
+		l->addLayout(lb);
+		// Ler o QR é com o zbar (pkg install zbar), quando houver.
+		const QString zcam = QStandardPaths::findExecutable("zbarcam"), zimg = QStandardPaths::findExecutable("zbarimg");
+		lerQr->setEnabled(!zcam.isEmpty());
+		qrFoto->setEnabled(!zimg.isEmpty());
+		if (zcam.isEmpty() || zimg.isEmpty())
+			lerQr->setToolTip("Para ler QR, instale o zbar: doas pkg install zbar");
+		auto lido = [&](QProcess &p) {
+			const QString t = QString::fromLatin1(p.readAllStandardOutput()).trimmed().section('\n', 0, 0);
+			if (t.startsWith("LUME-RECADO:"))
+				cart->setPlainText(t);
+			else
+				QMessageBox::information(&d, "Recado", "Não achei um cartão do Recado no QR.");
+		};
+		QObject::connect(lerQr, &QPushButton::clicked, &d, [&] {
+			QProcess p;
+			p.start(zcam, {"--raw", "-1", "-q"});
+			p.waitForFinished(60000);
+			lido(p);
+		});
+		QObject::connect(qrFoto, &QPushButton::clicked, &d, [&] {
+			const QString f = QFileDialog::getOpenFileName(&d, "A foto do QR", QDir::homePath(), "Imagens (*.png *.jpg *.jpeg)");
+			if (f.isEmpty())
+				return;
+			QProcess p;
+			p.start(zimg, {"--raw", "-q", f});
+			p.waitForFinished(20000);
+			lido(p);
+		});
 		auto *bb = new QDialogButtonBox(QDialogButtonBox::Close);
 		QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
 		l->addWidget(bb);
@@ -1937,6 +2930,40 @@ int autoteste()
 	q[6] = char(q[6] ^ 1);
 	srv.receber(q, &rs);
 	confere(srv.estado() == Canal::FALHOU, "um quadro mexido derruba o canal");
+	// Os pedaços de arquivo e a informação de grupo.
+	{
+		Pedaco pd;
+		pd.grupo = QByteArray(16, '\0');
+		pd.arquivo = aleatorio(16);
+		pd.tamanho = 100000;
+		pd.total = 3;
+		pd.indice = 2;
+		pd.sha = sha256("x");
+		pd.nome = "relatório.pdf";
+		pd.bytes = QByteArray(100000 - 2 * PEDACO, 'a');
+		const Pedaco p2 = Pedaco::ler(pd.serializar(), &ok);
+		confere(ok && p2.nome == pd.nome && p2.bytes == pd.bytes && p2.indice == 2, "o pedaço de arquivo vai e volta");
+		pd.total = 9;
+		Pedaco::ler(pd.serializar(), &ok);
+		confere(!ok, "um pedaço com a conta errada não vale");
+		InfoGrupo g;
+		g.id = aleatorio(16);
+		g.admin = a.publica;
+		g.versao = 3;
+		g.nome = "Turma";
+		g.membros = {{a.publica, entA, "Ana", {}, {}}, {b.publica, entB, "Bia", "correio:47212", b.publica}};
+		const InfoGrupo g2 = InfoGrupo::ler(g.serializar(), &ok);
+		confere(ok && g2.membros.size() == 2 && g2.membros[1].correio == "correio:47212" && g2.versao == 3,
+			"a informação do grupo vai e volta");
+		g.membros[1].entrega = entA; // a chave de outro: o administrador não inventa
+		InfoGrupo::ler(g.serializar(), &ok);
+		confere(!ok, "a chave de entrega de um membro tem de ser assinada por ele");
+	}
+	// O QR: um vetor conhecido não cabe aqui, mas a capacidade e o formato sim.
+	{
+		const qr::Codigo q = qr::Codigo::gerar(QByteArray(400, 'A'));
+		confere(q.valido() && q.tamanho == q.versao * 4 + 17, "o QR de 400 bytes cabe");
+	}
 	printf("%s\n", falhas ? "autoteste: FALHOU" : "autoteste: tudo certo");
 	return falhas ? 1 : 0;
 }
@@ -1958,8 +2985,25 @@ int linhaDeComando(const QStringList &a)
 			exit(2);
 		}
 	};
-	if (cmd == "pin" || cmd == "cartao" || cmd == "estado")
+	auto pins = [&](int de) {
+		QJsonArray l;
+		for (const QString &x : a.mid(de))
+			l.append(x);
+		return l;
+	};
+	if (cmd == "pin" || cmd == "cartao" || cmd == "estado" || cmd == "qr")
 		pedido["cmd"] = "estado";
+	else if (cmd == "enviar-arquivo")
+		falta(4), pedido["pin"] = a[2], pedido["caminho"] = QFileInfo(a[3]).absoluteFilePath();
+	else if (cmd == "grupo-criar")
+		falta(4), pedido["nome"] = a[2], pedido["pins"] = pins(3);
+	else if (cmd == "grupo-adicionar" || cmd == "grupo-tirar")
+		falta(4), pedido["cmd"] = "grupo-mudar", pedido["pin"] = a[2],
+			  pedido[cmd == "grupo-adicionar" ? "adicionar" : "tirar"] = pins(3);
+	else if (cmd == "grupo-nome")
+		falta(4), pedido["cmd"] = "grupo-mudar", pedido["pin"] = a[2], pedido["nome"] = a.mid(3).join(' ');
+	else if (cmd == "grupo-sair")
+		falta(3), pedido["pin"] = a[2];
 	else if (cmd == "conversa" || cmd == "aceitar" || cmd == "remover" || cmd == "adicionar-perto")
 		falta(3), pedido["pin"] = a[2];
 	else if (cmd == "enviar")
@@ -1985,6 +3029,27 @@ int linhaDeComando(const QStringList &a)
 	auto out = [](const QString &s) { printf("%s\n", qPrintable(s)); };
 	if (cmd == "pin")
 		out(r["pin"].toString());
+	else if (cmd == "qr") {
+		// O cartão em QR: num PNG, ou no terminal.
+		const qr::Codigo q = qr::Codigo::gerar(r["cartao"].toString().toLatin1());
+		if (a.size() > 2) {
+			if (!qrImagem(q, 8).save(a[2])) {
+				fprintf(stderr, "lume-recado: não gravou %s\n", qPrintable(a[2]));
+				return 1;
+			}
+		} else {
+			out(qrTerminal(q));
+		}
+	} else if (cmd == "grupo-criar")
+		out(r["pin"].toString());
+	else if (cmd == "grupos") {
+		for (const QJsonValue &v : r["grupos"].toArray()) {
+			const QJsonObject o = v.toObject();
+			out(QString("%1  %2  (%3 pessoas)%4%5").arg(o["pin"].toString(), o["nome"].toString())
+				    .arg(o["membros"].toInt())
+				    .arg(o["admin"].toBool() ? "  (você criou)" : "", o["fora"].toBool() ? "  (fora)" : ""));
+		}
+	}
 	else if (cmd == "cartao")
 		out(r["cartao"].toString());
 	else if (cmd == "correio" && a.size() == 2)
@@ -1999,16 +3064,46 @@ int linhaDeComando(const QStringList &a)
 	} else if (cmd == "contatos") {
 		for (const QJsonValue &v : r["contatos"].toArray()) {
 			const QJsonObject o = v.toObject();
-			out(QString("%1  %2%3%4").arg(o["pin"].toString(), o["nome"].toString(),
-						      o["perto"].toBool() ? "  (perto)" : "", o["pendente"].toBool() ? "  (pedido novo)" : ""));
+			QString extra = o["perto"].toBool() ? "  (perto)" : "";
+			if (o["pendente"].toBool())
+				extra += "  (pedido novo)";
+			if (o["grupo"].toBool())
+				extra += QString("  (grupo, %1 pessoas%2)").arg(o["membros"].toInt()).arg(o["fora"].toBool() ? ", fora" : "");
+			out(QString("%1  %2%3").arg(o["pin"].toString(), o["nome"].toString(), extra));
 		}
 	} else if (cmd == "conversa") {
+		if (r["grupo"].toBool()) {
+			QStringList ms;
+			for (const QJsonValue &v : r["membros"].toArray())
+				ms.append(v.toObject()["nome"].toString() + (v.toObject()["admin"].toBool() ? "*" : ""));
+			out("grupo " + r["nome"].toString() + ": " + ms.join(", "));
+		}
 		for (const QJsonValue &v : r["mensagens"].toArray()) {
 			const QJsonObject o = v.toObject();
 			const QString e = o["estado"].toString();
-			out(QString("%1 %2 %3%4").arg(hora(qint64(o["quando"].toDouble())), o["minha"].toBool() ? ">" : "<",
-						       o["texto"].toString(),
-						       o["minha"].toBool() ? (e == "entregue" ? " ✓✓" : e == "enviada" ? " ✓" : " ◷") : QString()));
+			if (e == "aviso") {
+				out(QString("%1 -- %2").arg(hora(qint64(o["quando"].toDouble())), o["texto"].toString()));
+				continue;
+			}
+			QString t = o["texto"].toString();
+			if (o.contains("arquivo") || e == "recebendo" || e == "defeito") {
+				t = "📎 " + t + QString(" (%1 KB)").arg((qint64(o["tamanho"].toDouble()) + 1023) / 1024);
+				if (e == "recebendo")
+					t += QString(" chegando: %1 de %2").arg(o["chegaram"].toInt()).arg(o["pedacos"].toInt());
+				else if (e == "defeito")
+					t += " (chegou com defeito)";
+				else
+					t += " " + o["arquivo"].toString();
+			}
+			if (!o["autor_nome"].toString().isEmpty())
+				t = o["autor_nome"].toString() + ": " + t;
+			QString marca;
+			if (o["minha"].toBool()) {
+				marca = e == "entregue" ? " ✓✓" : e == "enviada" ? " ✓" : " ◷";
+				if (o["total"].toInt(1) > 1 && e != "entregue")
+					marca += QString(" %1/%2").arg(o["entregues"].toInt()).arg(o["total"].toInt());
+			}
+			out(QString("%1 %2 %3%4").arg(hora(qint64(o["quando"].toDouble())), o["minha"].toBool() ? ">" : "<", t, marca));
 		}
 	} else if (cmd == "adicionar" || cmd == "adicionar-perto") {
 		out(r["nome"].toString() + " (PIN " + r["pin"].toString() + ")");
@@ -2112,7 +3207,7 @@ int main(int argc, char **argv)
 		}
 		j.resize(900, 560);
 		j.show();
-		QTimer::singleShot(500, &app, [&] {
+		QTimer::singleShot(800, &app, [&] {
 			j.grab().save(a.value(2));
 			app.quit();
 		});

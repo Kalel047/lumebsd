@@ -176,11 +176,11 @@ jobs:
       # quatro máquinas de mentira (Ana, Bia, Caio e um correio): por perto,
       # pelo cartão, pela rede local, de mão em mão (a Bia leva sem ler) e
       # pelo correio (que guarda sem o texto), com o ✓✓ voltando; quem não é
-      # contato fica de fora.
+      # contato fica de fora. A fase 2: o QR (lido pelo zbarimg), arquivos e grupos.
       - name: Recado (mensageiro)
         if: matrix.base == 'fixado'
         run: |
-          sudo apt-get install -y -q libssl-dev
+          sudo apt-get install -y -q libssl-dev zbar-tools
           g++ -std=c++17 -O1 -Wall -Wextra -Werror -fPIC \
               $(pkg-config --cflags Qt6Widgets Qt6Network) app/lume-recado/main.cpp \
               -o lume-recado $(pkg-config --libs Qt6Widgets Qt6Network) -lcrypto
