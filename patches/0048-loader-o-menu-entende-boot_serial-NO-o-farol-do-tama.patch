@@ -1,8 +1,8 @@
-From 04bb061fa4b8b1f0e608b00d403a45ff36d98ef9 Mon Sep 17 00:00:00 2001
+From ac31564e84449da4b7ef80459ff4392a1e008e34 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 11 Nov 2026 22:09:22 -0300
-Subject: [PATCH] loader: o menu entende boot_serial="NO"; o farol do tamanho
- do ASCII
+Subject: [PATCH 48/70] loader: o menu entende boot_serial="NO"; o farol do
+ tamanho do ASCII
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
@@ -250,3 +250,6 @@ index 8cb79b6eb..85fe0093b 100644
  		},
  	},
  }
+-- 
+2.43.0
+

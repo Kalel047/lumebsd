@@ -1,8 +1,8 @@
-From 1564a110626e6261c1d64d787bf5228cb8dcda9f Mon Sep 17 00:00:00 2001
+From a977901148c6f16823dbe90182771f8c172c69ac Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Thu, 5 Nov 2026 01:05:11 -0300
-Subject: [PATCH] =?UTF-8?q?lume=20loja=20e=20lume=20compat:=20corre=C3=A7?=
- =?UTF-8?q?=C3=B5es=20dos=20testes=20no=20QEMU?=
+Subject: [PATCH 30/70] =?UTF-8?q?lume=20loja=20e=20lume=20compat:=20corre?=
+ =?UTF-8?q?=C3=A7=C3=B5es=20dos=20testes=20no=20QEMU?=
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
@@ -257,3 +257,6 @@ index 2f4138ca1..89ab2420b 100644
  	f=
  	if [ -n "$a" ] && [ -f "$SISTEMA/lume-$a" ]; then
  		f=$SISTEMA/lume-$a
+-- 
+2.43.0
+

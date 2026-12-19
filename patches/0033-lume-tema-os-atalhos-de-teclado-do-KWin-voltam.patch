@@ -1,7 +1,7 @@
-From fe59d03e74fb76d4c3dba7a1bebb910eb5066546 Mon Sep 17 00:00:00 2001
+From 5e8c698e94e67b408bd034dbd06410738fda6484 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 6 Nov 2026 04:51:43 -0300
-Subject: [PATCH] lume tema: os atalhos de teclado do KWin voltam
+Subject: [PATCH 33/70] lume tema: os atalhos de teclado do KWin voltam
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
@@ -117,3 +117,6 @@ index 000000000..dc4e8124a
 +[D-BUS Service]
 +Name=org.kde.kglobalaccel
 +Exec=/usr/local/lib/libexec/kglobalacceld
+-- 
+2.43.0
+

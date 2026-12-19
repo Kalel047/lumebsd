@@ -1,8 +1,9 @@
-From c47ec18fdea1047006579a6d9f24fcb0fae09b41 Mon Sep 17 00:00:00 2001
+From 57254669b33e8803f3ef35eff330df6a7bd29c8c Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Mon, 2 Nov 2026 16:27:34 -0300
-Subject: [PATCH] =?UTF-8?q?LumeBSD=201.1=20sobre=20FreeBSD=2015.1;=20kerne?=
- =?UTF-8?q?l=20LUME=20completo=20(DTrace,=20todos=20os=20m=C3=B3dulos)?=
+Subject: [PATCH 05/70] =?UTF-8?q?LumeBSD=201.1=20sobre=20FreeBSD=2015.1;?=
+ =?UTF-8?q?=20kernel=20LUME=20completo=20(DTrace,=20todos=20os=20m=C3=B3du?=
+ =?UTF-8?q?los)?=
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
@@ -45,12 +46,12 @@ index fb42bd8d5..688ff44a8 100644
  # Contabilidade de recursos ligada: o vigia(8) mede memória, CPU e
  # processos de cada serviço e aplica os limites com o RCTL.
 diff --git a/sys/conf/newvers.sh b/sys/conf/newvers.sh
-index d12701e81..1b3f1ea17 100644
+index bea3749aa..97376e326 100644
 --- a/sys/conf/newvers.sh
 +++ b/sys/conf/newvers.sh
-@@ -50,7 +50,7 @@
- #
- 
+@@ -62,7 +62,7 @@ fi
+ FREEBSD_REVISION="${REVISION}"
+ FREEBSD_BRANCH="${BRANCH}"
  TYPE="LumeBSD"
 -REVISION="1.0"
 +REVISION="1.1"
@@ -116,3 +117,6 @@ index 7b826a196..49971db47 100644
  	echo "  ============================================================"
  	echo
  }
+-- 
+2.43.0
+

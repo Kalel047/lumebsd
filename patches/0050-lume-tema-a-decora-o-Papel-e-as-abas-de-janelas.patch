@@ -1,8 +1,8 @@
-From e359ceae5d82804d6755890589dc8e4715a4ba6c Mon Sep 17 00:00:00 2001
+From dfbfbc6828abf3e47343a9ee08a8e35b5156dab6 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 11 Nov 2026 22:24:09 -0300
-Subject: [PATCH] =?UTF-8?q?lume=20tema:=20a=20decora=C3=A7=C3=A3o=20Papel?=
- =?UTF-8?q?=20e=20as=20abas=20de=20janelas?=
+Subject: [PATCH 50/70] =?UTF-8?q?lume=20tema:=20a=20decora=C3=A7=C3=A3o=20?=
+ =?UTF-8?q?Papel=20e=20as=20abas=20de=20janelas?=
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
@@ -70,3 +70,6 @@ index 2dee49d11..56255377d 100644
  BorderSize=Tiny
  ButtonsOnLeft=
  ButtonsOnRight=IAX
+-- 
+2.43.0
+

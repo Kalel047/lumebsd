@@ -1,7 +1,7 @@
-From 6ff4f63fbabd5582265fa8d8e46f26df94f2fba5 Mon Sep 17 00:00:00 2001
+From b6bd848172a576a9405ef07ad448e75c7d2d5f89 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 11 Nov 2026 22:39:12 -0300
-Subject: [PATCH] lume atributo: atributos dos arquivos, como no BeOS
+Subject: [PATCH 51/70] lume atributo: atributos dos arquivos, como no BeOS
 
 lume-atributo(1) le, grava e procura os atributos estendidos (extattr,
 espaco user) com os nomes do KDE para etiquetas, nota, comentario e
@@ -784,3 +784,6 @@ index 29ce42c95..d0459e4a8 100644
  	# A Ajuda do LumeBSD, no menu.
  	instalar /usr/share/lume/ajuda/lume-ajuda.desktop \
  	    $P/share/applications/lume-ajuda.desktop 0644
+-- 
+2.43.0
+

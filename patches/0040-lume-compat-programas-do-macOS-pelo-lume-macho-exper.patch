@@ -1,7 +1,7 @@
-From 36664c2d11e681d8bb4fd52876867bd469db4736 Mon Sep 17 00:00:00 2001
+From ee3775b5a01e8e71f238010d3821507982ef2e68 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 6 Nov 2026 10:56:55 -0300
-Subject: [PATCH] lume compat: programas do macOS pelo lume-macho
+Subject: [PATCH 40/70] lume compat: programas do macOS pelo lume-macho
  (experimental)
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
@@ -148,3 +148,6 @@ index 95b0c22d4..6fd1994a5 100644
  abrir)		shift; abrir "$1" ;;
  *)	echo "uso: lume compat [estado | linux [ligar | desligar] | windows | windows32 | abrir ARQUIVO]" >&2
  	exit 1 ;;
+-- 
+2.43.0
+

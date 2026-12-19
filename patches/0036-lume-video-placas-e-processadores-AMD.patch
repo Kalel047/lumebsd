@@ -1,7 +1,7 @@
-From 5a77e57a945078b2744074ad3c96c1a3c111331a Mon Sep 17 00:00:00 2001
+From 67382f982765aefa8d463fa8372f9d2f1673eadd Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 6 Nov 2026 10:09:51 -0300
-Subject: [PATCH] lume video: placas e processadores AMD
+Subject: [PATCH 36/70] lume video: placas e processadores AMD
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
@@ -356,3 +356,6 @@ index b630f9229..21c25a32c 100644
  		sysrc -q lume_video="$1" >/dev/null
  		[ "$1" = auto ] && rm -f "$DB/video-estado"
  		[ "$1" = scfb ] && xorg scfb
+-- 
+2.43.0
+

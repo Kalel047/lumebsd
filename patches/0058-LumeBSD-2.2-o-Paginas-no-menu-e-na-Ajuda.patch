@@ -1,7 +1,7 @@
-From f1faefd600783fc3d6960921972140161f32fac7 Mon Sep 17 00:00:00 2001
+From c9806194e27ab22548d8df9f1b1904c605b791d4 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 14 Nov 2026 14:58:53 -0300
-Subject: [PATCH] LumeBSD 2.2: o Paginas no menu e na Ajuda
+Subject: [PATCH 58/70] LumeBSD 2.2: o Paginas no menu e na Ajuda
 
 lume tema integrar instala o atalho do Paginas e o faz o programa dos
 .odt e .docx (se nenhum outro ja e). A Ajuda fala dele no lugar do Word e
@@ -38,18 +38,18 @@ index d8127020f..0eedf2cea 100644
  # Os símbolos de depuração são gerados (o DTrace precisa deles para o CTF),
  # mas não são instalados (WITHOUT_DEBUG_FILES no src.conf).
 diff --git a/sys/conf/newvers.sh b/sys/conf/newvers.sh
-index f315ab782..047d36cf5 100644
+index 5f3863795..e21099601 100644
 --- a/sys/conf/newvers.sh
 +++ b/sys/conf/newvers.sh
-@@ -50,7 +50,7 @@
- #
- 
+@@ -62,7 +62,7 @@ fi
+ FREEBSD_REVISION="${REVISION}"
+ FREEBSD_BRANCH="${BRANCH}"
  TYPE="LumeBSD"
 -REVISION="2.1"
 +REVISION="2.2"
  BRANCH="FAROL"
- # Versão do FreeBSD por baixo: o compilador mira nela (x86_64-unknown-freebsd15.1).
- FREEBSD_REVISION="15.1"
+ if [ -n "${BRANCH_OVERRIDE}" ]; then
+ 	BRANCH=${BRANCH_OVERRIDE}
 diff --git a/sys/sys/copyright.h b/sys/sys/copyright.h
 index 7f80057a4..f39618f9f 100644
 --- a/sys/sys/copyright.h

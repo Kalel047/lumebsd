@@ -1,7 +1,7 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 5bbdedbde89438315d0b4201adb47513051f90b1 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sat, 14 Nov 2026 14:30:00 -0300
-Subject: [PATCH] lume tema: as Financas do LumeBSD no menu
+Subject: [PATCH 57/70] lume tema: as Financas do LumeBSD no menu
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01CMniwLB9Hzf56G8drEFzwQ
@@ -10,7 +10,7 @@ Claude-Session: https://claude.ai/code/session_01CMniwLB9Hzf56G8drEFzwQ
  1 file changed, 6 insertions(+)
 
 diff --git a/usr.sbin/lume-configurar/lume-tema.sh b/usr.sbin/lume-configurar/lume-tema.sh
-index 53ae1c3..fcd482b 100644
+index 53ae1c31f..fcd482b24 100644
 --- a/usr.sbin/lume-configurar/lume-tema.sh
 +++ b/usr.sbin/lume-configurar/lume-tema.sh
 @@ -297,6 +297,12 @@ integrar()

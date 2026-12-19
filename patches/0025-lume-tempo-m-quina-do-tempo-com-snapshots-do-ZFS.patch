@@ -1,8 +1,8 @@
-From ccfa1db995fdc56c24b7dd287133db4c94b78146 Mon Sep 17 00:00:00 2001
+From 97f838571dec4c1532983a013283a776981be978 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 4 Nov 2026 08:05:20 -0300
-Subject: [PATCH] =?UTF-8?q?lume=20tempo:=20m=C3=A1quina=20do=20tempo=20com?=
- =?UTF-8?q?=20snapshots=20do=20ZFS?=
+Subject: [PATCH 25/70] =?UTF-8?q?lume=20tempo:=20m=C3=A1quina=20do=20tempo?=
+ =?UTF-8?q?=20com=20snapshots=20do=20ZFS?=
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
@@ -1543,3 +1543,6 @@ index 000000000..d8beab9e2
 +Name[pt]=Versões anteriores
 +Icon=document-open-recent
 +Exec=/usr/sbin/lume-tempo gui %f
+-- 
+2.43.0
+

@@ -1,8 +1,8 @@
-From 594ad5089287a13e383d81c051f03efa810eb2fb Mon Sep 17 00:00:00 2001
+From 1178221322855875ba658627ba4ba0601f4a869e Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 4 Nov 2026 16:46:13 -0300
-Subject: [PATCH] =?UTF-8?q?lume=20atualizar:=20qualquer=20vers=C3=A3o,=20d?=
- =?UTF-8?q?ecidida=20pela=20base=20FreeBSD?=
+Subject: [PATCH 26/70] =?UTF-8?q?lume=20atualizar:=20qualquer=20vers=C3=A3?=
+ =?UTF-8?q?o,=20decidida=20pela=20base=20FreeBSD?=
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
@@ -949,3 +949,6 @@ index a2d4bbe27..9a098fbee 100644
  }
  
  cmd_automatico()
+-- 
+2.43.0
+

@@ -1,7 +1,7 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From fd930f5e267a5d050c6f465a1aa3037aa62509f0 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 1 Nov 2026 23:43:51 -0300
-Subject: [PATCH 01/59] LumeBSD 1.0 'Farol': identidade, emblema do loader,
+Subject: [PATCH 01/70] LumeBSD 1.0 'Farol': identidade, emblema do loader,
  lume(1), rc.d/lume_farol, kernel LUME
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
@@ -15,14 +15,14 @@ Claude-Session: https://claude.ai/code/session_01CMniwHHqnsVXVYi22gBRrS
  stand/lua/gfx-lume.lua      |  43 ++++++
  stand/lua/gfx-lumebw.lua    |  42 ++++++
  sys/amd64/conf/LUME         |  15 ++
- sys/conf/newvers.sh         |   6 +-
+ sys/conf/newvers.sh         |  12 ++
  sys/sys/copyright.h         |   2 +-
  usr.bin/Makefile            |   1 +
  usr.bin/login/motd.template |  26 ++--
  usr.bin/lume/Makefile       |   4 +
  usr.bin/lume/lume.1         |  39 ++++++
  usr.bin/lume/lume.c         | 266 ++++++++++++++++++++++++++++++++++++
- 15 files changed, 471 insertions(+), 30 deletions(-)
+ 15 files changed, 480 insertions(+), 27 deletions(-)
  create mode 100644 libexec/rc/rc.d/lume_farol
  create mode 100644 stand/lua/gfx-lume.lua
  create mode 100644 stand/lua/gfx-lumebw.lua
@@ -266,22 +266,28 @@ index 000000000..07001b56c
 +nooptions	KDTRACE_HOOKS
 +nooptions	DDB_CTF
 diff --git a/sys/conf/newvers.sh b/sys/conf/newvers.sh
-index 47beebf54..d12701e81 100644
+index 202959cbb..bea3749aa 100644
 --- a/sys/conf/newvers.sh
 +++ b/sys/conf/newvers.sh
-@@ -49,9 +49,9 @@
- #		like the -V command
- #
- 
--TYPE="FreeBSD"
--REVISION="15.1"
--BRANCH="RELEASE-p7"
-+TYPE="LumeBSD"
-+REVISION="1.0"
-+BRANCH="FAROL"
+@@ -55,6 +55,18 @@ BRANCH="RELEASE-p8"
  if [ -n "${BRANCH_OVERRIDE}" ]; then
  	BRANCH=${BRANCH_OVERRIDE}
  fi
++# LumeBSD: o nome e a versão. O FreeBSD por baixo, com o nível de
++# correções de segurança, fica em FREEBSD_REVISION e FREEBSD_BRANCH (o
++# compilador mira nele: x86_64-unknown-freebsd15.1). As linhas do FreeBSD
++# acima ficam como vieram, e uma correção dele não mexe neste bloco.
++FREEBSD_REVISION="${REVISION}"
++FREEBSD_BRANCH="${BRANCH}"
++TYPE="LumeBSD"
++REVISION="1.0"
++BRANCH="FAROL"
++if [ -n "${BRANCH_OVERRIDE}" ]; then
++	BRANCH=${BRANCH_OVERRIDE}
++fi
+ unset RELEASE
+ unset VERSION
+ 
 diff --git a/sys/sys/copyright.h b/sys/sys/copyright.h
 index 8c89adf7f..2ea12d09c 100644
 --- a/sys/sys/copyright.h
@@ -670,3 +676,6 @@ index 000000000..bda843c34
 +		usage();
 +	return (0);
 +}
+-- 
+2.43.0
+
