@@ -196,12 +196,17 @@ PIDS="$PIDS $!"
 esperar 10 grep -q LUME-CORREIO "$T/correio.log" || falhou "o correio não subiu"
 CC=$(grep LUME-CORREIO "$T/correio.log")
 r ana correio 127.0.0.1:47400 "$CC" >/dev/null
+# (O Caio fica sabendo do correio da Ana antes de ter o seu: a conexão que
+# ele abre para deixar os envelopes dela tem de virar a dele.)
+esperar 20 sh -c "grep -q 47400 $T/caio/contatos.json" || falhou "o Caio não soube do correio da Ana"
+sleep 2
 r caio correio 127.0.0.1:47400 "$CC" >/dev/null
 r ana correio | grep -q 47400 || falhou "a Ana sem correio"
 # O perfil novo do Caio (com o correio) chega à Ana pela Bia.
 esperar 30 sh -c "grep -q 47400 $T/ana/contatos.json" || falhou "a Ana não soube do correio do Caio"
 # Sem a Bia: só o correio liga a Ana ao Caio.
 kill "$PID_bia"
+wait "$PID_bia" 2>/dev/null || :
 r ana enviar "$PC" "Pelo correio: o trabalho é para sexta."
 esperar 30 sh -c "LUME_RECADO_DIR=$T/caio '$BIN' conversa $PA | grep -q 'trabalho é para sexta'" ||
 	falhou "o Caio não recebeu pelo correio"

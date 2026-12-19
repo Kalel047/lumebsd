@@ -490,6 +490,9 @@ public:
 		sock = nullptr;
 		limite.stop();
 		ping.stop();
+		// A conexão com o meu correio caiu: tenta de novo em uns 10 s.
+		if (fica && cliente)
+			sv->tentouCorreio = agora() - 50;
 		s->disconnect();
 		s->close();
 		s->deleteLater();
@@ -557,18 +560,30 @@ public:
 		return l;
 	}
 
-	void mandarTenho()
+	// soNovos: só se houver o que ainda não foi oferecido nesta conexão (a
+	// conexão que fica com o correio não manda um TENHO a cada volta do
+	// relógio; o de 4 em 4 minutos manda tudo de novo).
+	void mandarTenho(bool soNovos = false)
 	{
 		QByteArray b;
+		bool novo = false;
 		if (papel == CORREIO_SERVIDOR) {
 			for (auto &[id, dados] : sv->caixas[outroId].envelopes)
 				b += id + outroId;
 		} else {
-			for (const Guardado *g : paraOferecer())
+			for (const Guardado *g : paraOferecer()) {
 				b += g->id + g->destino;
+				if (!oferecidos.contains(g->id)) {
+					oferecidos.insert(g->id);
+					novo = true;
+				}
+			}
 		}
+		if (soNovos && !novo)
+			return;
 		mandar(Q_TENHO, b);
 	}
+	QSet<QByteArray> oferecidos;
 
 	bool quero(const QByteArray &id, const QByteArray &destino)
 	{
@@ -597,10 +612,16 @@ public:
 		const QByteArray d = m.mid(1);
 		switch (q) {
 		case Q_TENHO: {
-			QByteArray pedido;
-			for (int p = 0; p + 48 <= d.size(); p += 48)
-				if (quero(d.mid(p, 16), d.mid(p + 16, 32)))
-					pedido += d.mid(p, 16);
+			QByteArray pedido, jaTenho;
+			for (int p = 0; p + 48 <= d.size(); p += 48) {
+				const QByteArray id = d.mid(p, 16), destino = d.mid(p + 16, 32);
+				if (quero(id, destino))
+					pedido += id;
+				else if (papel != CORREIO_SERVIDOR && destino == sv->eu.id && sv->vistosEnv.contains(id))
+					jaTenho += id; // já chegou por outro caminho: pode apagar
+			}
+			if (!jaTenho.isEmpty())
+				mandar(Q_RECEBI, jaTenho);
 			mandar(Q_QUERO, pedido);
 			break;
 		}
@@ -662,6 +683,8 @@ public:
 			auto &cx = sv->caixas[outroId];
 			auto i = cx.envelopes.find(id);
 			if (i != cx.envelopes.end()) {
+				// Entregue: quem ainda o carrega não o deixa de novo.
+				sv->vistosEnv[id] = expiraDe(i->second);
 				cx.bytes -= i->second.size();
 				QFile::remove(sv->eu.pasta + "/caixas/" + hex(outroId) + "/" + hex(id));
 				cx.envelopes.erase(i);
@@ -709,7 +732,7 @@ public:
 			sock->flush();
 			QTcpSocket *s = sock;
 			QTimer::singleShot(300, s, [this, s] {
-				if (sock == s)
+				if (sock == s && !fica) // (pode ter virado a que fica)
 					fechar({});
 			});
 		}
@@ -1608,8 +1631,19 @@ void Servico::conectarCorreio(const QString &endereco, const QByteArray &ed, boo
 		return;
 	for (Sessao *x : sessoes)
 		if (x->papel == CORREIO_CLIENTE && x->esperado == ed) {
+			// Uma conexão de passagem com o mesmo correio (aberta para
+			// deixar envelopes de um contato, antes de ele ser o meu): vira
+			// a que fica.
+			if (fica && !x->fica) {
+				x->fica = true;
+				x->sock->setSocketOption(QAbstractSocket::KeepAliveOption, 1);
+				if (x->pronta) {
+					x->limite.stop();
+					x->ping.start(240000);
+				}
+			}
 			if (x->pronta)
-				x->mandarTenho(); // o que houver de novo
+				x->mandarTenho(true); // o que houver de novo
 			return;
 		}
 	auto *s = new QTcpSocket;
