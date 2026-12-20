@@ -186,6 +186,21 @@ jobs:
               -o lume-recado $(pkg-config --libs Qt6Widgets Qt6Network) -lcrypto
           sh tests/recado.sh ./lume-recado recado-teste
 
+      # Os eventos do sistema (lume-eventos) com um devd e um sysctl de
+      # mentira, e o seletor de arquivos dos apps na caixa (lume-portal) num
+      # barramento com a configuração do lume-caixa, com um app Qt de verdade.
+      - name: Eventos e seletor de arquivos
+        if: matrix.base == 'fixado'
+        run: |
+          sudo apt-get install -y -q dbus-daemon libglib2.0-bin qt6-xdgdesktopportal-platformtheme
+          Q="$(pkg-config --cflags --libs Qt6Widgets Qt6Network Qt6DBus)"
+          g++ -std=c++17 -O1 -Wall -Wextra -Werror -fPIC app/lume-eventos/main.cpp -o lume-eventos $Q
+          g++ -std=c++17 -O1 -Wall -Wextra -Werror -fPIC app/lume-portal/main.cpp -o lume-portal $Q
+          g++ -std=c++17 -O1 -Wall -Wextra -Werror -fPIC tests/portal-cliente.cpp -o portal-cliente $Q
+          sh tests/eventos.sh ./lume-eventos eventos-teste
+          python3 tests/portal.py ./lume-portal fonte/usr.sbin/lume-caixa/lume-caixa.c \
+              portal-teste ./portal-cliente
+
       # A mesa dos replicantes (lume-mesa) com o replicante dos Números: pôr,
       # listar e tirar, o gráfico desenhado; e, num X de verdade (Xvfb), um
       # processo por replicante, que volta quando cai e se redesenha quando a

@@ -1,0 +1,66 @@
+From d7aa2cb521e803221209d7528225b8578e05df3a Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 20 Dec 2026 00:51:25 -0300
+Subject: [PATCH] Ajuda: os avisos do sistema e o seletor de arquivos da caixa
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CMniwHHqnsVXVYi22gBRrS
+---
+ usr.sbin/lume-configurar/ajuda/index.html     |  2 +-
+ usr.sbin/lume-configurar/ajuda/internet.html  | 13 +++++++++++++
+ usr.sbin/lume-configurar/ajuda/programas.html |  2 +-
+ 3 files changed, 15 insertions(+), 2 deletions(-)
+
+diff --git a/usr.sbin/lume-configurar/ajuda/index.html b/usr.sbin/lume-configurar/ajuda/index.html
+index cf73086dc..cdcb5a3c8 100644
+--- a/usr.sbin/lume-configurar/ajuda/index.html
++++ b/usr.sbin/lume-configurar/ajuda/index.html
+@@ -22,7 +22,7 @@
+ <a class="cartao" href="compatibilidade.html"><b>Windows, Linux e Mac</b><span>Abrir um .exe (de 64 ou 32 bits), usar o Office e o Teams pela web, e o que fazer com um programa do Mac.</span></a>
+ <a class="cartao" href="recado.html"><b>Mandar recados</b><span>O Recado: mensagens pelo PIN, como no BlackBerry, pela rede da escola ou de casa (mesmo sem internet), por um correio ou de mão em mão, sempre cifradas.</span></a>
+ <a class="cartao" href="tela.html"><b>A tela de papel</b><span>O filtro e-ink, o tema escuro, as abas de janelas, os atributos dos arquivos, os replicantes e as animações.</span></a>
+-<a class="cartao" href="internet.html"><b>Wi-Fi, som, tela e impressora</b><span>Conectar, conferir o hardware e o que fazer quando algo não funciona.</span></a>
++<a class="cartao" href="internet.html"><b>Wi-Fi, som, tela e impressora</b><span>Conectar, conferir o hardware, os avisos de bateria e pendrive, e o que fazer quando algo não funciona.</span></a>
+ <a class="cartao" href="atualizacoes.html"><b>Atualizações e máquina do tempo</b><span>Manter o sistema em dia, recuperar um arquivo apagado e voltar no tempo.</span></a>
+ <a class="cartao" href="problemas.html"><b>Quando algo dá errado</b><span>Os passos, do mais simples ao mais forte, para consertar sem perder nada.</span></a>
+ </div>
+diff --git a/usr.sbin/lume-configurar/ajuda/internet.html b/usr.sbin/lume-configurar/ajuda/internet.html
+index 601851a6e..ce0664d1f 100644
+--- a/usr.sbin/lume-configurar/ajuda/internet.html
++++ b/usr.sbin/lume-configurar/ajuda/internet.html
+@@ -51,6 +51,19 @@ lume video auto</code></pre>
+ <h2>Impressora</h2>
+ <p>Abra <span class="menu">Configurações do Sistema › Impressoras</span> e clique em <b>Adicionar</b>. Impressoras de rede modernas costumam aparecer sozinhas.</p>
+ 
++<h2 id="avisos">Avisos do sistema: bateria, pendrive, disco</h2>
++<p>O LumeBSD avisa quando a bateria fica fraca (20%) ou crítica (7%), quando termina de carregar, quando o carregador entra ou sai, quando um pendrive ou cartão é ligado (um clique no aviso abre a pasta), quando o disco passa de 90% e quando o computador esquenta demais. No Plasma, os avisos de bateria e de pendrive são os dele mesmo.</p>
++<p>Para mudar os limites, crie <code>~/.config/lume/eventos.conf</code>:</p>
++<pre><code>bateria_fraca = 25
++bateria_critica = 10
++disco = 95
++avisos = sempre     # auto, sempre ou nunca</code></pre>
++<p>Quer que algo aconteça sozinho? Ponha um programa (um script) em <code>~/.config/lume/eventos/</code> com o nome do evento: <code>tampa-fechada</code>, <code>bateria-fraca</code>, <code>pendrive-ligado</code>, <code>disco-cheio</code>... Por exemplo, para baixar o som quando a tampa fecha:</p>
++<pre><code>mkdir -p ~/.config/lume/eventos
++printf '#!/bin/sh\nmixer vol 0\n' &gt; ~/.config/lume/eventos/tampa-fechada
++chmod 755 ~/.config/lume/eventos/tampa-fechada</code></pre>
++<p><code>lume-eventos ouvir</code> mostra os eventos no terminal enquanto acontecem; <code>lume-eventos estado</code> mostra a bateria, a temperatura e os discos. Mais em <code>man lume-eventos</code>.</p>
++
+ <footer><a href="index.html">← Ajuda do LumeBSD</a></footer>
+ </main>
+ </body>
+diff --git a/usr.sbin/lume-configurar/ajuda/programas.html b/usr.sbin/lume-configurar/ajuda/programas.html
+index 45d6c1256..1d9962562 100644
+--- a/usr.sbin/lume-configurar/ajuda/programas.html
++++ b/usr.sbin/lume-configurar/ajuda/programas.html
+@@ -43,7 +43,7 @@ lume caixa mostrar telegram               # o que o programa pode
+ lume caixa apertar telegram camera false  # tira a câmera
+ lume caixa apertar gimp pastas imagens    # só a pasta Imagens
+ lume caixa apertar telegram esquecer      # volta ao que o sistema deixa</code></pre>
+-<p>Um programa na caixa só abre arquivos das pastas que vê: para abrir um arquivo de outro lugar, mova-o antes para uma delas. Mais em <code>man lume-caixa</code>.</p>
++<p>Para abrir ou salvar um arquivo de outra pasta, use <span class="menu">Arquivo &gt; Abrir</span> (ou <span class="menu">Salvar</span>) no programa, como sempre: a janela que aparece é do sistema e mostra todas as suas pastas. Só o arquivo que você escolher entra na caixa. Quando o programa salva, a mudança vai para o seu arquivo. Abrir um arquivo pelo Dolphin (dois cliques, ou <span class="menu">Abrir com</span>) num programa da caixa funciona do mesmo jeito. Mais em <code>man lume-caixa</code>.</p>
+ 
+ <h2>Pelo terminal</h2>
+ <pre><code>lume loja                    # os kits e o resumo
+-- 
+2.43.0
+

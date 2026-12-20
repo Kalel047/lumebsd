@@ -1,0 +1,6 @@
+#!/bin/sh
+# O lume-portal de teste: escolhe sozinho (o que estiver em /tmp/escolha) e
+# desenha fora da tela. Vai no lugar de /usr/bin/lume-portal (o de verdade
+# em /usr/bin/lume-portal-real).
+export QT_QPA_PLATFORM=offscreen LUME_PORTAL_DEPURAR=1 LUME_PORTAL_ESCOLHA="$(cat /tmp/escolha)"
+exec /usr/bin/lume-portal-real "$@" 2>>/tmp/portal.log

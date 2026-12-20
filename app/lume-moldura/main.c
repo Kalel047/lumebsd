@@ -20,6 +20,7 @@
  *                --abrir COMANDO | --ativar ID | --tinta sim|nao |
  *                --menu sim|nao | --sair
  */
+#include <dirent.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -257,15 +258,135 @@ pasta_runtime(void)
 	setenv("XDG_RUNTIME_DIR", d, 1);
 }
 
-/* A sessão: o servidor de mídia (o MediaKit) e o que a pessoa quiser em
- * ~/.config/lume/moldura-inicio. */
+/* O programa existe (caminho inteiro, ou no PATH)? */
+static bool
+executavel(const char *prog)
+{
+	if (strchr(prog, '/'))
+		return access(prog, X_OK) == 0;
+	char path[4096], c[PATH_MAX];
+	const char *p = getenv("PATH");
+	strlcpy(path, p ? p : "/usr/bin:/bin:/usr/local/bin", sizeof(path));
+	for (char *ctx, *d = strtok_r(path, ":", &ctx); d; d = strtok_r(NULL, ":", &ctx)) {
+		snprintf(c, sizeof(c), "%s/%s", d, prog);
+		if (access(c, X_OK) == 0)
+			return true;
+	}
+	return false;
+}
+
+/* Uma lista "A;B;C" do .desktop tem o nome? */
+static bool
+na_lista(const char *lista, const char *nome)
+{
+	char t[512];
+	strlcpy(t, lista, sizeof(t));
+	for (char *ctx, *x = strtok_r(t, ";", &ctx); x; x = strtok_r(NULL, ";", &ctx))
+		if (strcmp(x, nome) == 0)
+			return true;
+	return false;
+}
+
+/* Um programa da partida automática (XDG autostart): o Exec, se a entrada
+ * vale para esta sessão; vazio se não. */
+static bool
+ler_partida(const char *caminho, char *exec, size_t n)
+{
+	FILE *f = fopen(caminho, "r");
+	char linha[1024], tryexec[512] = "";
+	bool grupo = false, ok = true;
+	exec[0] = '\0';
+	if (f == NULL)
+		return false;
+	while (fgets(linha, sizeof(linha), f) != NULL) {
+		linha[strcspn(linha, "\r\n")] = '\0';
+		if (linha[0] == '[') {
+			grupo = strcmp(linha, "[Desktop Entry]") == 0;
+			continue;
+		}
+		if (!grupo)
+			continue;
+		if (strncmp(linha, "Exec=", 5) == 0)
+			strlcpy(exec, linha + 5, n);
+		else if (strncmp(linha, "TryExec=", 8) == 0)
+			strlcpy(tryexec, linha + 8, sizeof(tryexec));
+		else if (strcmp(linha, "Hidden=true") == 0)
+			ok = false;
+		else if (strncmp(linha, "OnlyShowIn=", 11) == 0 && !na_lista(linha + 11, "Lume"))
+			ok = false;
+		else if (strncmp(linha, "NotShowIn=", 10) == 0 && na_lista(linha + 10, "Lume"))
+			ok = false;
+		else if (strncmp(linha, "X-GNOME-Autostart-enabled=false", 31) == 0)
+			ok = false;
+	}
+	fclose(f);
+	if (tryexec[0] && !executavel(tryexec))
+		ok = false;
+	/* Os códigos %f, %u... não valem aqui. */
+	for (char *p = exec; (p = strchr(p, '%')) != NULL;) {
+		if (p[1] == '%') {
+			memmove(p, p + 1, strlen(p));
+			p++;
+		} else if (p[1]) {
+			memmove(p, p + 2, strlen(p + 1));
+		} else {
+			*p = '\0';
+		}
+	}
+	return ok && exec[0];
+}
+
+/* A partida automática: ~/.config/autostart e as pastas do XDG_CONFIG_DIRS
+ * (o primeiro com um nome ganha), como no KDE e no GNOME. */
+static void
+partida_automatica(struct moldura *m)
+{
+	char dirs[2048], visto[4096] = "|";
+	const char *casa = getenv("HOME"), *xdg = getenv("XDG_CONFIG_DIRS");
+	snprintf(dirs, sizeof(dirs), "%s/.config:%s", casa ? casa : "/nonexistent",
+	    xdg && *xdg ? xdg : "/usr/local/etc/xdg:/etc/xdg");
+	for (char *ctx, *d = strtok_r(dirs, ":", &ctx); d; d = strtok_r(NULL, ":", &ctx)) {
+		char pasta[PATH_MAX];
+		snprintf(pasta, sizeof(pasta), "%s/autostart", d);
+		DIR *dd = opendir(pasta);
+		if (dd == NULL)
+			continue;
+		struct dirent *e;
+		while ((e = readdir(dd)) != NULL) {
+			size_t l = strlen(e->d_name);
+			if (l < 9 || strcmp(e->d_name + l - 8, ".desktop") != 0)
+				continue;
+			char marca[300];
+			snprintf(marca, sizeof(marca), "|%s|", e->d_name);
+			if (strstr(visto, marca) != NULL)
+				continue;
+			if (strlen(visto) + l + 2 < sizeof(visto)) {
+				strlcat(visto, e->d_name, sizeof(visto));
+				strlcat(visto, "|", sizeof(visto));
+			}
+			char arq[PATH_MAX], exec[1024];
+			snprintf(arq, sizeof(arq), "%s/%s", pasta, e->d_name);
+			if (ler_partida(arq, exec, sizeof(exec))) {
+				if (getenv("LUME_MOLDURA_DEPURAR"))
+					fprintf(stderr, "lume-moldura: partida automática: %s\n", exec);
+				lancar(m, exec);
+			}
+		}
+		closedir(dd);
+	}
+	/* O servidor de mídia, mesmo sem a entrada (a instalação antiga). */
+	if (strstr(visto, "|lume-midia.desktop|") == NULL && access("/usr/bin/lume-midia", X_OK) == 0)
+		lancar(m, "/usr/bin/lume-midia");
+}
+
+/* A sessão: a partida automática (o servidor de mídia, os eventos, o
+ * Recado...) e o que a pessoa quiser em ~/.config/lume/moldura-inicio. */
 static void
 sessao(struct moldura *m)
 {
 	char c[PATH_MAX];
 	const char *casa = getenv("HOME");
-	if (access("/usr/bin/lume-midia", X_OK) == 0)
-		lancar(m, "/usr/bin/lume-midia");
+	partida_automatica(m);
 	if (casa != NULL) {
 		snprintf(c, sizeof(c), "%s/.config/lume/moldura-inicio", casa);
 		if (access(c, X_OK) == 0)

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=System events
+Name[pt_BR]=Eventos do sistema
+Comment=Battery, lid, USB drives, full disk and temperature: notices and the person's hooks
+Comment[pt_BR]=Bateria, tampa, pendrive, disco cheio e temperatura: avisos e os ganchos da pessoa
+Exec=/usr/bin/lume-eventos --servir
+Icon=preferences-system-notifications
+NoDisplay=true
+X-KDE-autostart-phase=2

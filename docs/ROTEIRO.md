@@ -94,6 +94,16 @@ compartilhada sem trava. A mesa de som (`app/lume-som`) mostra as faixas e
 o grafo, como o Cortex, e grava o que toca. A latência de um app fica em
 uns 5 ms mais o que a placa guarda (no FreeBSD, `hw.snd.latency`).
 
+## 2.13: os eventos e o seletor de arquivos
+
+Do clean room do 3DS, o barramento de eventos (`app/lume-eventos`, um
+serviço por sessão sobre o devd e o sysctl: avisos pelo servidor de
+notificações, ganchos da pessoa e um socket com uma linha JSON por evento)
+e o seletor de arquivos para os apps na caixa (`app/lume-portal`, o portal
+FileChooser do freedesktop num barramento D-Bus só da caixa; o serviço da
+caixa põe lá dentro só o que a pessoa escolhe, como uma cópia que volta ou
+montado). A sessão do `lume-moldura` roda a partida automática do XDG.
+
 ## 2.12: o Recado, fase 2
 
 Arquivos em pedaços de 48 KB (cada um no seu envelope, com o SHA-256 do
@@ -158,12 +168,10 @@ boot novo, que volta sozinho se falhar) já existia.
   monitores, a escala fracionária, arrastar e soltar entre o X11 e o
   Wayland, os Replicants nele e, quando ele estiver maduro no hardware de
   verdade, virar a sessão padrão.
-- **Mais do clean room do 3DS:** o barramento de eventos (`lume-eventos`
-  sobre o devd: bateria, tampa, luz ambiente), o seletor de arquivos do
-  sistema para os apps na caixa (o portal: entregar um arquivo de fora das
-  pastas do app) e os diálogos padrão; manifestos para mais apps da loja.
-- **O Recado, fase 3:** chamadas de voz na rede local, o seletor de
-  arquivos do sistema no lugar do diálogo do Qt, e o rádio LoRa (915 MHz,
+- **Mais do clean room do 3DS:** os diálogos padrão pelo portal (imprimir,
+  escolher a cor, abrir um link), a luz ambiente nos eventos e manifestos
+  para mais apps da loja.
+- **O Recado, fase 3:** chamadas de voz na rede local e o rádio LoRa (915 MHz,
   sem licença) para mandar longe sem internet.
 - **lume-macho**: um módulo de kernel para o Mach-O (como o Linuxulator) e o
   dyld e a libSystem do Darling, para rodar programas do Mac de verdade.

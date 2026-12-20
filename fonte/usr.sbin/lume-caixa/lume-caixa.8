@@ -1,7 +1,7 @@
 .\"
 .\" SPDX-License-Identifier: BSD-2-Clause
 .\"
-.Dd December 2, 2026
+.Dd December 20, 2026
 .Dt LUME-CAIXA 8
 .Os
 .Sh NAME
@@ -145,8 +145,10 @@ Quantos processos o app pode ter ao mesmo tempo.
 .Ss Os comandos
 .Bl -tag -width indent
 .It Ar app Op Ar argumento ...
-Abre o app na caixa, com os argumentos (arquivos para abrir, por exemplo:
-eles precisam estar numa pasta que o app vê).
+Abre o app na caixa, com os argumentos.
+Um argumento que é um arquivo (ou pasta) que existe entra na caixa, como
+os que a pessoa escolhe no seletor de arquivos (abaixo), e o app recebe o
+caminho de dentro; o que a pessoa não abre fica de fora.
 A entrada e a saída do terminal vão para o app; o código de saída é o
 dele.
 .It Cm lista
@@ -174,6 +176,41 @@ na próxima sessão).
 O serviço; o vigia o sobe
 .Pq Pa /etc/vigia/servicos/caixa.conf .
 .El
+.Ss O seletor de arquivos
+O app só vê as pastas que o manifesto libera, mas
+.Dq Arquivo > Abrir
+e
+.Dq Salvar
+mostram todas as da pessoa: a janela é do
+.Xr lume-portal 1 ,
+que roda com o usuário, fora da jail, num barramento D-Bus só daquela caixa
+(o portal FileChooser do freedesktop, que o Qt, o KDE e o GTK já usam; o
+barramento não ativa serviço nenhum).
+O serviço sobe os dois junto com o app, se o app desenha na tela
+.Pq Cm x11
+e não fala com o D-Bus da sessão
+.Pq Cm dbus = false .
+.Pp
+O que a pessoa escolhe aparece em
+.Pa /var/run/lume-docs/ Ns Ar N Ns Pa / ,
+no
+.Pa /var/run
+da caixa, que é do root:
+.Bl -bullet
+.It
+um documento em que ela escreve (até 64 MB), ou um arquivo novo para
+salvar: uma cópia, numa pasta do app (ele pode salvar num temporário e
+renomear, como o Qt e o GTK fazem); cada mudança volta para o arquivo de
+verdade, com o usuário da pessoa, um segundo depois da última, e quando o
+app fecha;
+.It
+uma pasta, um arquivo grande ou um que ela só lê: montado
+.Pq Xr nullfs 4 ,
+nosuid e noexec, só leitura se ela não escreve nele.
+.El
+.Pp
+Antes de montar, o serviço confere com o usuário da pessoa que ela abre o
+arquivo, e depois, que o que montou é o que ela abriu.
 .Sh FILES
 .Bl -tag -width indent -compact
 .It Pa /usr/share/lume/loja/permissoes/
@@ -184,6 +221,10 @@ o que a pessoa apertou
 as pastas próprias dos apps
 .It Pa /var/run/lume-caixa/
 as raízes das caixas abertas
+.It Pa /var/run/lume-docs/
+(dentro da caixa) os arquivos que a pessoa deu ao app
+.It Pa /var/run/lume-portal/bus
+(dentro da caixa) o barramento do seletor de arquivos
 .It Pa /var/db/lume/caixas/applications/
 os atalhos dos apps ligados à caixa
 .El
@@ -198,6 +239,8 @@ Fazer o menu abrir o GIMP pela caixa:
 .Dl # lume caixa ligar gimp
 .Sh SEE ALSO
 .Xr lume 1 ,
+.Xr lume-portal 1 ,
+.Xr nullfs 4 ,
 .Xr rctl 8 ,
 .Xr jail 8 ,
 .Xr lume-loja 8 ,
@@ -205,13 +248,17 @@ Fazer o menu abrir o GIMP pela caixa:
 .Sh HISTORY
 O
 .Nm
-apareceu no LumeBSD 2.10.
+apareceu no LumeBSD 2.10; o seletor de arquivos e os arquivos dados como
+argumento, no 2.13.
 A ideia de cada programa declarar o que usa, com o sistema guardando o
 teto, vem da documentação pública do sistema do Nintendo 3DS; nenhum
 código, formato ou nome de lá.
 .Sh CAVEATS
-Um app na caixa não abre arquivos fora das pastas que vê (ainda não há um
-seletor de arquivos que entregue um arquivo de fora).
+Um app que salva um documento grande (mais de 64 MB) que recebeu montado
+precisa escrever nele no lugar; salvar num temporário e renomear não dá
+(o
+.Dq Salvar como
+dá).
 Programas que precisam do D-Bus do sistema ou de outros serviços em
 .Pa /var/run
 podem não funcionar na caixa.

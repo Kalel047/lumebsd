@@ -364,6 +364,12 @@ integrar()
 		instalar $A/lume-recado.desktop $P/share/applications/lume-recado.desktop 0644
 		instalar $A/lume-recado-servico.desktop $XDG/autostart/lume-recado-servico.desktop 0644
 	fi
+	# Os eventos do sistema (a bateria, a tampa, o pendrive, o disco cheio, a
+	# temperatura): o serviço com a sessão, que avisa e roda os ganchos da
+	# pessoa (lume-eventos(1)).
+	if [ -x /usr/bin/lume-eventos ]; then
+		instalar $A/lume-eventos.desktop $XDG/autostart/lume-eventos.desktop 0644
+	fi
 	# A Ajuda do LumeBSD, no menu.
 	instalar /usr/share/lume/ajuda/lume-ajuda.desktop \
 	    $P/share/applications/lume-ajuda.desktop 0644

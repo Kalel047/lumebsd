@@ -96,6 +96,8 @@ const APPS: &[(&str, &[&str])] = &[
     ("lume-midia", &["lume-midia.desktop"]),
     ("lume-som", &["lume-som.svg", "lume-som.desktop"]),
     ("lume-recado", &["lume-recado.svg", "lume-recado.desktop", "lume-recado-servico.desktop"]),
+    ("lume-eventos", &["lume-eventos.desktop"]),
+    ("lume-portal", &[]),
 ];
 
 pub const USO_APP: &str = "uso: lume-montar app STAGE QT6BASE.pkg
@@ -116,6 +118,9 @@ fn libs_app(nome: &str) -> &'static [&'static str] {
         "lume-midia" => &["-lpthread"],
         // O Recado: a rede do Qt e a criptografia do OpenSSL da base.
         "lume-recado" => &["-lQt6Network", "-lcrypto"],
+        // Os eventos (o barramento, os avisos pelo D-Bus) e o portal (D-Bus).
+        "lume-eventos" => &["-lQt6Network", "-lQt6DBus"],
+        "lume-portal" => &["-lQt6DBus"],
         _ => &[],
     }
 }
@@ -147,7 +152,7 @@ fn compilar_app(base: &Path, qtpkg: &Path, saida: &Path, nome: &str) {
                      "-std=c++17", "-O2", "-fPIC", "-Wall", "-isystem", s(&inc),
                      // Sem a pasta temporária dentro do binário (os Q_ASSERT).
                      format!("-ffile-prefix-map={}=/", s(&raiz))];
-    for m in ["QtCore", "QtGui", "QtWidgets", "QtNetwork"] {
+    for m in ["QtCore", "QtGui", "QtWidgets", "QtNetwork", "QtDBus"] {
         cmd.extend(v!["-isystem", s(&inc.join(m))]);
     }
     for (_, m) in modulos_app(nome) {

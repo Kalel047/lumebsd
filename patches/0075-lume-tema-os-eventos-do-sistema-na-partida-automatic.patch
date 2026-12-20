@@ -1,0 +1,31 @@
+From cea7b984446ced03a7a8d47919b6473b394d8940 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 20 Dec 2026 00:51:24 -0300
+Subject: [PATCH] lume tema: os eventos do sistema na partida automatica
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CMniwHHqnsVXVYi22gBRrS
+---
+ usr.sbin/lume-configurar/lume-tema.sh | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/usr.sbin/lume-configurar/lume-tema.sh b/usr.sbin/lume-configurar/lume-tema.sh
+index 58e894bac..1f7451cb5 100644
+--- a/usr.sbin/lume-configurar/lume-tema.sh
++++ b/usr.sbin/lume-configurar/lume-tema.sh
+@@ -364,6 +364,12 @@ integrar()
+ 		instalar $A/lume-recado.desktop $P/share/applications/lume-recado.desktop 0644
+ 		instalar $A/lume-recado-servico.desktop $XDG/autostart/lume-recado-servico.desktop 0644
+ 	fi
++	# Os eventos do sistema (a bateria, a tampa, o pendrive, o disco cheio, a
++	# temperatura): o serviço com a sessão, que avisa e roda os ganchos da
++	# pessoa (lume-eventos(1)).
++	if [ -x /usr/bin/lume-eventos ]; then
++		instalar $A/lume-eventos.desktop $XDG/autostart/lume-eventos.desktop 0644
++	fi
+ 	# A Ajuda do LumeBSD, no menu.
+ 	instalar /usr/share/lume/ajuda/lume-ajuda.desktop \
+ 	    $P/share/applications/lume-ajuda.desktop 0644
+-- 
+2.43.0
+
