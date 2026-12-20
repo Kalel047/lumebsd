@@ -1,0 +1,842 @@
+From 75d95a6ae3348d42f986151999d73d58bc97176a Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 20 Dec 2026 00:51:24 -0300
+Subject: [PATCH] lume-caixa: o seletor de arquivos (lume-portal) e os arquivos
+ dados
+
+O app na caixa pede Abrir ou Salvar pelo portal FileChooser do
+freedesktop, num barramento D-Bus so da caixa (sem servicedir); quem
+mostra a janela e o lume-portal, com o usuario, fora da jail. Cada
+arquivo escolhido e conferido como a pessoa e posto em
+/var/run/lume-docs/N: um documento (ate 64 MB) ou um arquivo para salvar
+como uma copia que volta a cada mudanca (o app pode salvar num
+temporario e renomear); uma pasta ou um arquivo grande montado por nullfs
+(nosuid, noexec, ro se a pessoa nao escreve), com o inode conferido. Os
+argumentos que sao arquivos entram do mesmo jeito.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CMniwHHqnsVXVYi22gBRrS
+---
+ usr.sbin/lume-caixa/lume-caixa.8 |  59 +++-
+ usr.sbin/lume-caixa/lume-caixa.c | 585 ++++++++++++++++++++++++++++++-
+ 2 files changed, 620 insertions(+), 24 deletions(-)
+
+diff --git a/usr.sbin/lume-caixa/lume-caixa.8 b/usr.sbin/lume-caixa/lume-caixa.8
+index 9200e476d..b84356a61 100644
+--- a/usr.sbin/lume-caixa/lume-caixa.8
++++ b/usr.sbin/lume-caixa/lume-caixa.8
+@@ -1,7 +1,7 @@
+ .\"
+ .\" SPDX-License-Identifier: BSD-2-Clause
+ .\"
+-.Dd December 2, 2026
++.Dd December 20, 2026
+ .Dt LUME-CAIXA 8
+ .Os
+ .Sh NAME
+@@ -145,8 +145,10 @@ Quantos processos o app pode ter ao mesmo tempo.
+ .Ss Os comandos
+ .Bl -tag -width indent
+ .It Ar app Op Ar argumento ...
+-Abre o app na caixa, com os argumentos (arquivos para abrir, por exemplo:
+-eles precisam estar numa pasta que o app vê).
++Abre o app na caixa, com os argumentos.
++Um argumento que é um arquivo (ou pasta) que existe entra na caixa, como
++os que a pessoa escolhe no seletor de arquivos (abaixo), e o app recebe o
++caminho de dentro; o que a pessoa não abre fica de fora.
+ A entrada e a saída do terminal vão para o app; o código de saída é o
+ dele.
+ .It Cm lista
+@@ -174,6 +176,41 @@ na próxima sessão).
+ O serviço; o vigia o sobe
+ .Pq Pa /etc/vigia/servicos/caixa.conf .
+ .El
++.Ss O seletor de arquivos
++O app só vê as pastas que o manifesto libera, mas
++.Dq Arquivo > Abrir
++e
++.Dq Salvar
++mostram todas as da pessoa: a janela é do
++.Xr lume-portal 1 ,
++que roda com o usuário, fora da jail, num barramento D-Bus só daquela caixa
++(o portal FileChooser do freedesktop, que o Qt, o KDE e o GTK já usam; o
++barramento não ativa serviço nenhum).
++O serviço sobe os dois junto com o app, se o app desenha na tela
++.Pq Cm x11
++e não fala com o D-Bus da sessão
++.Pq Cm dbus = false .
++.Pp
++O que a pessoa escolhe aparece em
++.Pa /var/run/lume-docs/ Ns Ar N Ns Pa / ,
++no
++.Pa /var/run
++da caixa, que é do root:
++.Bl -bullet
++.It
++um documento em que ela escreve (até 64 MB), ou um arquivo novo para
++salvar: uma cópia, numa pasta do app (ele pode salvar num temporário e
++renomear, como o Qt e o GTK fazem); cada mudança volta para o arquivo de
++verdade, com o usuário da pessoa, um segundo depois da última, e quando o
++app fecha;
++.It
++uma pasta, um arquivo grande ou um que ela só lê: montado
++.Pq Xr nullfs 4 ,
++nosuid e noexec, só leitura se ela não escreve nele.
++.El
++.Pp
++Antes de montar, o serviço confere com o usuário da pessoa que ela abre o
++arquivo, e depois, que o que montou é o que ela abriu.
+ .Sh FILES
+ .Bl -tag -width indent -compact
+ .It Pa /usr/share/lume/loja/permissoes/
+@@ -184,6 +221,10 @@ o que a pessoa apertou
+ as pastas próprias dos apps
+ .It Pa /var/run/lume-caixa/
+ as raízes das caixas abertas
++.It Pa /var/run/lume-docs/
++(dentro da caixa) os arquivos que a pessoa deu ao app
++.It Pa /var/run/lume-portal/bus
++(dentro da caixa) o barramento do seletor de arquivos
+ .It Pa /var/db/lume/caixas/applications/
+ os atalhos dos apps ligados à caixa
+ .El
+@@ -198,6 +239,8 @@ Fazer o menu abrir o GIMP pela caixa:
+ .Dl # lume caixa ligar gimp
+ .Sh SEE ALSO
+ .Xr lume 1 ,
++.Xr lume-portal 1 ,
++.Xr nullfs 4 ,
+ .Xr rctl 8 ,
+ .Xr jail 8 ,
+ .Xr lume-loja 8 ,
+@@ -205,13 +248,17 @@ Fazer o menu abrir o GIMP pela caixa:
+ .Sh HISTORY
+ O
+ .Nm
+-apareceu no LumeBSD 2.10.
++apareceu no LumeBSD 2.10; o seletor de arquivos e os arquivos dados como
++argumento, no 2.13.
+ A ideia de cada programa declarar o que usa, com o sistema guardando o
+ teto, vem da documentação pública do sistema do Nintendo 3DS; nenhum
+ código, formato ou nome de lá.
+ .Sh CAVEATS
+-Um app na caixa não abre arquivos fora das pastas que vê (ainda não há um
+-seletor de arquivos que entregue um arquivo de fora).
++Um app que salva um documento grande (mais de 64 MB) que recebeu montado
++precisa escrever nele no lugar; salvar num temporário e renomear não dá
++(o
++.Dq Salvar como
++dá).
+ Programas que precisam do D-Bus do sistema ou de outros serviços em
+ .Pa /var/run
+ podem não funcionar na caixa.
+diff --git a/usr.sbin/lume-caixa/lume-caixa.c b/usr.sbin/lume-caixa/lume-caixa.c
+index fecada424..f0aaa321a 100644
+--- a/usr.sbin/lume-caixa/lume-caixa.c
++++ b/usr.sbin/lume-caixa/lume-caixa.c
+@@ -22,6 +22,14 @@
+  *   lume-caixa ligar|desligar APP    o menu abre o app pela caixa (root)
+  *   lume-caixa --servir              o serviço (o vigia o sobe)
+  *
++ * O seletor de arquivos: o app na caixa só vê as pastas que o manifesto
++ * libera, mas "Arquivo > Abrir" mostra todas as da pessoa. Quem mostra a
++ * janela é o lume-portal, rodando com o usuário fora da jail, num barramento
++ * D-Bus só daquela caixa (o portal FileChooser do freedesktop, que o Qt e o
++ * GTK já usam); o arquivo escolhido é montado (nullfs, um arquivo só) em
++ * /var/run/lume-docs/N/ dentro da caixa. Os arquivos dados como argumento
++ * ("abrir com") entram do mesmo jeito.
++ *
+  * A ideia vem do sistema do Nintendo 3DS (documentação pública): cada
+  * programa declara o que usa, e uma cópia que vem do sistema é o teto.
+  * Nenhum código, formato ou nome de lá.
+@@ -66,6 +74,9 @@
+ #define	MAX_PASTAS	16
+ #define	MAX_ARGS	128
+ #define	MAX_ENV		64
++#define	MAX_DOCS	64	/* arquivos concedidos por caixa */
++#define	PORTAL		"/usr/bin/lume-portal"
++#define	DBUS_DAEMON	"/usr/local/bin/dbus-daemon"
+ 
+ /* As pastas da pessoa que um manifesto pode liberar: o nome no manifesto,
+  * a variável do xdg-user-dirs e o nome padrão em português. */
+@@ -499,9 +510,17 @@ cliente(const char *app, int argc, char **argv)
+ 	s = vigia_pedir("caixa");
+ 	dprintf(s, "abrir %s\n", app);
+ 	for (int i = 0; i < argc; i++) {
++		char real[PATH_MAX];
+ 		if (strchr(argv[i], '\n') != NULL)
+ 			errx(2, "argumento com quebra de linha");
+-		dprintf(s, "arg %s\n", argv[i]);
++		/* Um arquivo (ou pasta) que existe: o serviço o põe na caixa. */
++		const char *c = argv[i];
++		if (strncmp(c, "file://", 7) == 0 && c[7] == '/')
++			c += 7;
++		if (c[0] != '-' && realpath(c, real) != NULL && strchr(real, '\n') == NULL)
++			dprintf(s, "doc %s\n", real);
++		else
++			dprintf(s, "arg %s\n", argv[i]);
+ 	}
+ 	for (char **e = environ; *e; e++)
+ 		if (variavel_passa(*e) && strchr(*e, '\n') == NULL)
+@@ -542,11 +561,19 @@ cliente(const char *app, int argc, char **argv)
+ 
+ /* --- o serviço: montar a caixa -------------------------------------------- */
+ 
++struct copia;
++
+ struct caixa {
+ 	char raiz[PATH_MAX];
+ 	char nome[MAXHOSTNAMELEN];
+ 	int jid;
+ 	bool rctl;
++	int ndocs;		/* /var/run/lume-docs/N */
++	pid_t barramento;	/* o dbus-daemon da caixa (o usuário, fora) */
++	pid_t portal;		/* o lume-portal (idem) */
++	int portal_fd;		/* os pedidos do lume-portal */
++	struct copia *copias;	/* MAX_DOCS */
++	int ncopias;
+ };
+ 
+ static bool
+@@ -987,11 +1014,504 @@ tirar_caixa(struct caixa *c)
+ 	desmontar(c);
+ }
+ 
++struct pedido_env {
++	char **env;
++	int nenv;
++};
++
++/* --- o serviço: o seletor de arquivos e os arquivos dados ----------------- */
++
++/* Vira a pessoa (com os grupos dela, menos os de administração). */
++static bool
++virar_pessoa(const struct passwd *pw)
++{
++	gid_t grupos[NGROUPS_MAX], sobram[NGROUPS_MAX];
++	int ng = NGROUPS_MAX, ns = 0;
++	getgrouplist(pw->pw_name, pw->pw_gid, grupos, &ng);
++	for (int i = 0; i < ng; i++) {
++		struct group *gr = getgrgid(grupos[i]);
++		const char *gn = gr ? gr->gr_name : "";
++		if (strcmp(gn, "wheel") == 0 || strcmp(gn, "operator") == 0)
++			continue;
++		sobram[ns++] = grupos[i];
++	}
++	return (setgroups(ns, sobram) == 0 && setgid(pw->pw_gid) == 0 &&
++	    setuid(pw->pw_uid) == 0);
++}
++
++/* Um arquivo que entrou na caixa como cópia: o app escreve à vontade (até
++ * salvar num temporário e renomear, como o Qt e o GTK fazem), e cada mudança
++ * volta para o arquivo de verdade, como a pessoa. */
++struct copia {
++	char real[PATH_MAX];	/* o arquivo da pessoa */
++	char palco[PATH_MAX];	/* a cópia, visto de fora da jail */
++	struct timespec mt;	/* como estava na última volta */
++	off_t tam;
++	ino_t ino;
++	bool sujo;
++	struct timespec quando;	/* a última mudança vista */
++};
++
++#define	COPIA_MAX	(64LL * 1024 * 1024)	/* maior que isso: montado */
++
++enum { ABRIR, SALVAR };
++
++struct conferido {
++	int ok;
++	bool escrever;
++	bool pasta;
++	bool existe;
++	ino_t ino;
++	off_t tam;
++	char real[PATH_MAX];
++};
++
++/* Confere, como a pessoa, o caminho: ABRIR (ela abre; e escreve?) ou
++ * SALVAR (ela escreve na pasta, e no arquivo se ele já existe). */
++static bool
++conferir_como_pessoa(const struct passwd *pw, const char *caminho, int modo,
++    struct conferido *r)
++{
++	int fds[2];
++	memset(r, 0, sizeof(*r));
++	if (pipe2(fds, O_CLOEXEC) != 0)
++		return (false);
++	pid_t p = fork();
++	if (p < 0) {
++		close(fds[0]);
++		close(fds[1]);
++		return (false);
++	}
++	if (p == 0) {
++		struct conferido c;
++		struct stat st;
++		int fd = -1;
++		memset(&c, 0, sizeof(c));
++		close(fds[0]);
++		if (!virar_pessoa(pw))
++			goto fim;
++		if (modo == SALVAR && realpath(caminho, c.real) == NULL) {
++			/* Um arquivo novo: a pasta existe e a pessoa escreve nela. */
++			char pasta[PATH_MAX], rp[PATH_MAX];
++			strlcpy(pasta, caminho, sizeof(pasta));
++			char *b = strrchr(pasta, '/');
++			if (b == NULL || b[1] == '\0' || strcmp(b, "/.") == 0 || strcmp(b, "/..") == 0)
++				goto fim;
++			*b = '\0';
++			if (realpath(pasta[0] ? pasta : "/", rp) == NULL ||
++			    access(rp, W_OK | X_OK) != 0)
++				goto fim;
++			snprintf(c.real, sizeof(c.real), "%s/%s", strcmp(rp, "/") == 0 ? "" : rp,
++			    b + 1);
++			c.escrever = true;
++			c.ok = 1;
++			goto fim;
++		}
++		if (c.real[0] == '\0' && realpath(caminho, c.real) == NULL)
++			goto fim;
++		if (stat(c.real, &st) != 0 || !(S_ISREG(st.st_mode) || S_ISDIR(st.st_mode)) ||
++		    (modo == SALVAR && !S_ISREG(st.st_mode)))
++			goto fim;
++		c.existe = true;
++		c.pasta = S_ISDIR(st.st_mode);
++		const int base = O_NOFOLLOW | O_CLOEXEC | (c.pasta ? O_DIRECTORY : 0);
++		if (!c.pasta)
++			fd = open(c.real, O_RDWR | base);
++		c.escrever = fd >= 0 || (c.pasta && access(c.real, W_OK) == 0);
++		if (fd < 0)
++			fd = open(c.real, O_RDONLY | base);
++		if (fd >= 0 && fstat(fd, &st) == 0 && (modo == ABRIR || c.escrever)) {
++			c.ino = st.st_ino;
++			c.tam = st.st_size;
++			c.ok = 1;
++		}
++fim:
++		(void)write(fds[1], &c, sizeof(c));
++		_exit(0);
++	}
++	close(fds[1]);
++	ssize_t n = read(fds[0], r, sizeof(*r));
++	close(fds[0]);
++	waitpid(p, NULL, 0);
++	r->real[sizeof(r->real) - 1] = '\0';
++	return (n == (ssize_t)sizeof(*r) && r->ok == 1);
++}
++
++/* Copia DE para PARA como a pessoa. PARA_NOVO: cria PARA (O_EXCL); senão,
++ * escreve num temporário ao lado de PARA e renomeia por cima. */
++static bool
++copiar_como_pessoa(const struct passwd *pw, const char *de, const char *para, bool para_novo)
++{
++	pid_t p = fork();
++	if (p < 0)
++		return (false);
++	if (p == 0) {
++		char tmp[PATH_MAX], buf[65536];
++		struct stat st;
++		int in = -1, out;
++		mode_t modo = 0644;
++		if (!virar_pessoa(pw))
++			_exit(1);
++		if (de != NULL) {
++			in = open(de, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
++			if (in < 0 || fstat(in, &st) != 0 || !S_ISREG(st.st_mode))
++				_exit(1);
++			modo = st.st_mode & 0666;
++		}
++		if (para_novo) {
++			out = open(para, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
++			    modo | 0600);
++		} else {
++			if (stat(para, &st) == 0)
++				modo = st.st_mode & 07777;
++			char pasta[PATH_MAX];
++			strlcpy(pasta, para, sizeof(pasta));
++			char *b = strrchr(pasta, '/');
++			if (b == NULL)
++				_exit(1);
++			*b = '\0';
++			snprintf(tmp, sizeof(tmp), "%s/.%s.lume-XXXXXX", pasta, b + 1);
++			out = mkstemp(tmp);
++			if (out >= 0)
++				(void)fchmod(out, modo);
++		}
++		if (out < 0)
++			_exit(1);
++		ssize_t r = 0;
++		while (in >= 0 && (r = read(in, buf, sizeof(buf))) > 0)
++			if (write(out, buf, (size_t)r) != r) {
++				r = -1;
++				break;
++			}
++		if (r < 0 || fsync(out) != 0 || close(out) != 0) {
++			if (!para_novo)
++				unlink(tmp);
++			_exit(1);
++		}
++		if (!para_novo && rename(tmp, para) != 0) {
++			unlink(tmp);
++			_exit(1);
++		}
++		_exit(0);
++	}
++	int st;
++	waitpid(p, &st, 0);
++	return (WIFEXITED(st) && WEXITSTATUS(st) == 0);
++}
++
++/* Põe um arquivo (ou pasta) da pessoa na caixa, em /var/run/lume-docs/N/;
++ * devolve em DENTRO o caminho que o app vê. O /var/run da caixa é um tmpfs
++ * do root: o app não mexe no caminho até lá.
++ *   - um documento em que a pessoa escreve (até 64 MB), ou um arquivo para
++ *     salvar: uma cópia numa pasta do app, que volta a cada mudança;
++ *   - uma pasta, um arquivo grande ou só para ler: montado (nullfs, nosuid,
++ *     noexec; o nullfs ainda confere as permissões do arquivo de verdade). */
++static bool
++conceder(struct caixa *c, const struct passwd *pw, const char *caminho, int modo,
++    char *dentro, size_t n, char *erro, size_t nerro)
++{
++	struct conferido r;
++	char pasta[PATH_MAX], em[PATH_MAX];
++	struct stat st;
++
++	if (c->ndocs >= MAX_DOCS) {
++		snprintf(erro, nerro, "arquivos demais nesta caixa");
++		return (false);
++	}
++	if (!conferir_como_pessoa(pw, caminho, modo, &r)) {
++		snprintf(erro, nerro, "não abriu %s", caminho);
++		return (false);
++	}
++	if (strncmp(r.real, CAIXAS "/", strlen(CAIXAS) + 1) == 0 || strcmp(r.real, "/") == 0) {
++		snprintf(erro, nerro, "%s não entra na caixa", r.real);
++		return (false);
++	}
++	const char *nome = strrchr(r.real, '/');
++	nome = (nome != NULL && nome[1] != '\0') ? nome + 1 : "arquivo";
++	snprintf(pasta, sizeof(pasta), "%s/var/run/lume-docs", c->raiz);
++	mkdir(pasta, 0755);
++	snprintf(pasta, sizeof(pasta), "%s/var/run/lume-docs/%d", c->raiz, c->ndocs);
++	snprintf(em, sizeof(em), "%s/%s", pasta, nome);
++	const bool copia = !r.pasta && r.escrever && (modo == SALVAR || r.tam <= COPIA_MAX);
++
++	if (copia) {
++		/* A pasta é do app (ele cria temporários e renomeia ali). */
++		if (mkdir(pasta, 0700) != 0 || chown(pasta, pw->pw_uid, pw->pw_gid) != 0 ||
++		    !copiar_como_pessoa(pw, r.existe ? r.real : NULL, em, true) ||
++		    lstat(em, &st) != 0 || !S_ISREG(st.st_mode)) {
++			snprintf(erro, nerro, "não copiou %s para a caixa", r.real);
++			return (false);
++		}
++		struct copia *k = &c->copias[c->ncopias++];
++		strlcpy(k->real, r.real, sizeof(k->real));
++		strlcpy(k->palco, em, sizeof(k->palco));
++		k->mt = st.st_mtim;
++		k->tam = st.st_size;
++		k->ino = st.st_ino;
++		k->sujo = false;
++	} else {
++		if (mkdir(pasta, 0755) != 0)
++			goto falhou;
++		if (r.pasta) {
++			if (mkdir(em, 0755) != 0)
++				goto falhou;
++		} else {
++			int fd = open(em, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
++			if (fd < 0)
++				goto falhou;
++			close(fd);
++		}
++		struct iovec iov[6];
++		int k = 0;
++#define	PAR(a, b)	do { iov[k].iov_base = (void *)(uintptr_t)(a); iov[k++].iov_len = strlen(a) + 1; \
++			     iov[k].iov_base = (void *)(uintptr_t)(b); iov[k++].iov_len = strlen(b) + 1; } while (0)
++		PAR("fstype", "nullfs");
++		PAR("fspath", em);
++		PAR("from", r.real);
++#undef PAR
++		if (nmount(iov, (unsigned)k, (r.escrever ? 0 : MNT_RDONLY) | MNT_NOSUID |
++		    MNT_NOEXEC) != 0) {
++			syslog(LOG_ERR, "conceder %s em %s: %m", r.real, em);
++			goto falhou;
++		}
++		/* O que foi montado é o que a pessoa abriu (o caminho não mudou). */
++		if (stat(em, &st) != 0 || st.st_ino != r.ino) {
++			(void)unmount(em, MNT_FORCE);
++			snprintf(erro, nerro, "%s mudou no meio", r.real);
++			return (false);
++		}
++	}
++	snprintf(dentro, n, "/var/run/lume-docs/%d/%s", c->ndocs, nome);
++	c->ndocs++;
++	syslog(LOG_INFO, "%s: %s entrou na caixa (%s)", c->nome, r.real,
++	    copia ? "uma cópia que volta" : r.escrever ? "lê e escreve" : "só lê");
++	return (true);
++falhou:
++	snprintf(erro, nerro, "não montou %s na caixa", r.real);
++	return (false);
++}
++
++static double
++segundos(const struct timespec *a, const struct timespec *b)
++{
++	return ((double)(a->tv_sec - b->tv_sec) + (double)(a->tv_nsec - b->tv_nsec) / 1e9);
++}
++
++/* As cópias que mudaram voltam para os arquivos de verdade, depois de um
++ * segundo quietas (TUDO: agora, todas as que mudaram; é o fim da caixa). */
++static void
++voltar_copias(struct caixa *c, const struct passwd *pw, bool tudo)
++{
++	struct timespec agora;
++	clock_gettime(CLOCK_MONOTONIC, &agora);
++	for (int i = 0; i < c->ncopias; i++) {
++		struct copia *k = &c->copias[i];
++		struct stat st;
++		if (lstat(k->palco, &st) != 0 || !S_ISREG(st.st_mode))
++			continue;	/* no meio de um renomear */
++		if (st.st_ino != k->ino || st.st_size != k->tam ||
++		    st.st_mtim.tv_sec != k->mt.tv_sec || st.st_mtim.tv_nsec != k->mt.tv_nsec) {
++			k->sujo = true;
++			k->quando = agora;
++			k->ino = st.st_ino;
++			k->tam = st.st_size;
++			k->mt = st.st_mtim;
++		}
++		if (!k->sujo || (!tudo && segundos(&agora, &k->quando) < 1.0))
++			continue;
++		if (copiar_como_pessoa(pw, k->palco, k->real, false)) {
++			k->sujo = false;
++			syslog(LOG_INFO, "%s: %s salvo", c->nome, k->real);
++		} else {
++			syslog(LOG_WARNING, "%s: não salvou %s", c->nome, k->real);
++			k->quando = agora;	/* tenta de novo daqui a pouco */
++		}
++	}
++}
++
++/* O barramento só desta caixa: sem serviços que se ativam sozinhos (o app
++ * não sobe nada fora da jail), só o portal. */
++static const char CONFIG_BARRAMENTO[] =
++    "<!DOCTYPE busconfig PUBLIC \"-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN\"\n"
++    " \"http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd\">\n"
++    "<busconfig>\n"
++    "  <type>session</type>\n"
++    "  <keep_umask/>\n"
++    "  <listen>unix:tmpdir=/tmp</listen>\n"
++    "  <auth>EXTERNAL</auth>\n"
++    "  <policy context=\"default\">\n"
++    "    <allow send_destination=\"*\" eavesdrop=\"false\"/>\n"
++    "    <allow eavesdrop=\"false\"/>\n"
++    "    <allow own=\"*\"/>\n"
++    "  </policy>\n"
++    "  <limit name=\"max_connections_per_user\">64</limit>\n"
++    "  <limit name=\"max_message_size\">1048576</limit>\n"
++    "</busconfig>\n";
++
++/* Espera uma linha num fd (até MS milissegundos). */
++static bool
++esperar_linha(int fd, int ms, char *linha, size_t n)
++{
++	size_t k = 0;
++	while (k + 1 < n) {
++		struct pollfd pf = { fd, POLLIN, 0 };
++		if (poll(&pf, 1, ms) <= 0)
++			return (false);
++		if (read(fd, linha + k, 1) != 1)
++			return (false);
++		if (linha[k] == '\n') {
++			linha[k] = '\0';
++			return (true);
++		}
++		k++;
++	}
++	return (false);
++}
++
++/* Sobe o barramento da caixa e o lume-portal (como a pessoa, fora da jail).
++ * Devolve falso (e a caixa segue sem portal) se faltar alguma coisa. */
++static bool
++subir_portal(struct caixa *c, const struct manifesto *m, const struct passwd *pw,
++    const struct pedido_env *pe)
++{
++	char pasta[PATH_MAX], conf[PATH_MAX], end[PATH_MAX + 32], linha[PATH_MAX + 64];
++	int pp[2], sp[2];
++
++	if (access(PORTAL, X_OK) != 0 || access(DBUS_DAEMON, X_OK) != 0)
++		return (false);
++	snprintf(conf, sizeof(conf), "%s/var/run/lume-portal.conf", c->raiz);
++	int fd = open(conf, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
++	if (fd < 0)
++		return (false);
++	(void)write(fd, CONFIG_BARRAMENTO, sizeof(CONFIG_BARRAMENTO) - 1);
++	close(fd);
++	snprintf(pasta, sizeof(pasta), "%s/var/run/lume-portal", c->raiz);
++	if (mkdir(pasta, 0700) != 0 || chown(pasta, pw->pw_uid, pw->pw_gid) != 0)
++		return (false);
++	snprintf(end, sizeof(end), "unix:path=%s/bus", pasta);
++
++	/* O dbus-daemon: diz o endereço quando já está ouvindo. */
++	if (pipe2(pp, O_CLOEXEC) != 0)
++		return (false);
++	c->barramento = fork();
++	if (c->barramento == 0) {
++		char a1[PATH_MAX + 32], a2[PATH_MAX + 48];
++		if (!virar_pessoa(pw) || dup2(pp[1], 3) != 3)
++			_exit(126);
++		closefrom(4);
++		snprintf(a1, sizeof(a1), "--config-file=%s", conf);
++		snprintf(a2, sizeof(a2), "--address=%s", end);
++		char *env[] = { "PATH=/usr/local/bin:/usr/bin:/bin", NULL };
++		execle(DBUS_DAEMON, "dbus-daemon", a1, a2, "--nofork", "--nopidfile",
++		    "--print-address=3", (char *)NULL, env);
++		_exit(127);
++	}
++	close(pp[1]);
++	bool ouviu = c->barramento > 0 && esperar_linha(pp[0], 5000, linha, sizeof(linha));
++	close(pp[0]);
++	if (!ouviu) {
++		syslog(LOG_WARNING, "%s: o barramento da caixa não subiu", m->id);
++		return (false);
++	}
++
++	/* O lume-portal: os pedidos vêm pelo socket. */
++	if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sp) != 0)
++		return (false);
++	c->portal = fork();
++	if (c->portal == 0) {
++		char *env[MAX_ENV + 16], h[PATH_MAX + 8], us[64], b[PATH_MAX + 64], ap[96];
++		int ne = 0;
++		if (!virar_pessoa(pw) || dup2(sp[1], 3) != 3)
++			_exit(126);
++		closefrom(4);
++		snprintf(h, sizeof(h), "HOME=%s", pw->pw_dir);
++		snprintf(us, sizeof(us), "USER=%s", pw->pw_name);
++		snprintf(b, sizeof(b), "LUME_PORTAL_BARRAMENTO=%s", end);
++		snprintf(ap, sizeof(ap), "LUME_PORTAL_APP=%s", m->nome[0] ? m->nome : m->id);
++		env[ne++] = h;
++		env[ne++] = us;
++		env[ne++] = b;
++		env[ne++] = ap;
++		env[ne++] = "LUME_PORTAL_FD=3";
++		env[ne++] = "PATH=/usr/local/bin:/usr/bin:/bin";
++		for (int i = 0; i < pe->nenv && ne < MAX_ENV + 14; i++)
++			if (strncmp(pe->env[i], "DBUS_SESSION_BUS_ADDRESS=", 25) != 0)
++				env[ne++] = pe->env[i];
++		env[ne] = NULL;
++		if (chdir(pw->pw_dir) != 0)
++			(void)chdir("/");
++		execle(PORTAL, "lume-portal", (char *)NULL, env);
++		_exit(127);
++	}
++	close(sp[1]);
++	if (c->portal < 0 || !esperar_linha(sp[0], 8000, linha, sizeof(linha)) ||
++	    strcmp(linha, "pronto") != 0) {
++		syslog(LOG_WARNING, "%s: o lume-portal não subiu", m->id);
++		close(sp[0]);
++		return (false);
++	}
++	c->portal_fd = sp[0];
++	return (true);
++}
++
++/* Um pedido do lume-portal: "abrir CAMINHO" ou "salvar CAMINHO". */
++static void
++atender_portal(struct caixa *c, const struct passwd *pw, char *buf, size_t *n)
++{
++	ssize_t r = read(c->portal_fd, buf + *n, 4096 - 1 - *n);
++	if (r <= 0) {
++		close(c->portal_fd);
++		c->portal_fd = -1;
++		return;
++	}
++	*n += (size_t)r;
++	buf[*n] = '\0';
++	char *nl;
++	while ((nl = strchr(buf, '\n')) != NULL) {
++		*nl = '\0';
++		char dentro[PATH_MAX], erro[PATH_MAX + 64] = "";
++		const bool abrir = strncmp(buf, "abrir /", 7) == 0;
++		if (abrir || strncmp(buf, "salvar /", 8) == 0) {
++			if (conceder(c, pw, buf + (abrir ? 6 : 7), abrir ? ABRIR : SALVAR, dentro,
++			    sizeof(dentro), erro, sizeof(erro)))
++				dprintf(c->portal_fd, "ok %s\n", dentro);
++			else
++				dprintf(c->portal_fd, "erro %s\n", erro);
++		} else {
++			dprintf(c->portal_fd, "erro pedido desconhecido\n");
++		}
++		*n -= (size_t)(nl + 1 - buf);
++		memmove(buf, nl + 1, *n + 1);
++	}
++	if (*n >= 4096 - 1) {
++		close(c->portal_fd);
++		c->portal_fd = -1;
++	}
++}
++
++static void
++descer_portal(struct caixa *c)
++{
++	if (c->portal_fd >= 0)
++		close(c->portal_fd);
++	c->portal_fd = -1;
++	if (c->portal > 0) {
++		kill(c->portal, SIGTERM);
++		waitpid(c->portal, NULL, 0);
++	}
++	if (c->barramento > 0) {
++		kill(c->barramento, SIGTERM);
++		waitpid(c->barramento, NULL, 0);
++	}
++	c->portal = c->barramento = 0;
++}
++
+ /* --- o serviço: atender um pedido ------------------------------------------ */
+ 
+ struct pedido {
+ 	char app[64];
+ 	char *args[MAX_ARGS];
++	bool doc[MAX_ARGS];	/* o argumento é um arquivo a pôr na caixa */
+ 	int nargs;
+ 	char *env[MAX_ENV];
+ 	int nenv;
+@@ -1046,6 +1566,9 @@ ler_pedido(int s, uid_t *uid, struct pedido *p)
+ 				strlcpy(p->app, buf + 6, sizeof(p->app));
+ 			} else if (strncmp(buf, "arg ", 4) == 0 && p->nargs < MAX_ARGS - 1) {
+ 				p->args[p->nargs++] = strdup(buf + 4);
++			} else if (strncmp(buf, "doc /", 5) == 0 && p->nargs < MAX_ARGS - 1) {
++				p->doc[p->nargs] = true;
++				p->args[p->nargs++] = strdup(buf + 4);
+ 			} else if (strncmp(buf, "env ", 4) == 0 && p->nenv < MAX_ENV - 1 &&
+ 			    variavel_passa(buf + 4)) {
+ 				p->env[p->nenv++] = strdup(buf + 4);
+@@ -1074,7 +1597,8 @@ atender(int s)
+ {
+ 	struct pedido p = { .nargs = 0 };
+ 	struct manifesto m, u;
+-	struct caixa c = { .jid = -1 };
++	struct copia copias[MAX_DOCS];
++	struct caixa c = { .jid = -1, .portal_fd = -1, .copias = copias };
+ 	char erro[512] = "", xauth[64] = "";
+ 	uid_t uid = (uid_t)-1;
+ 
+@@ -1104,28 +1628,32 @@ atender(int s)
+ 	syslog(LOG_INFO, "%s: caixa %d para %s (rede %s, gpu %s, som %s)", m.id, c.jid,
+ 	    pw->pw_name, m.rede ? "sim" : "não", m.gpu ? "sim" : "não", m.som ? "sim" : "não");
+ 
++	/* Os arquivos dados como argumento entram na caixa (o app recebe o
++	 * caminho de dentro; o que não entrar vai como veio). */
++	for (int i = 0; i < p.nargs; i++) {
++		char dentro[PATH_MAX], e2[PATH_MAX + 64];
++		if (p.doc[i] && conceder(&c, pw, p.args[i], ABRIR, dentro, sizeof(dentro), e2,
++		    sizeof(e2))) {
++			free(p.args[i]);
++			p.args[i] = strdup(dentro);
++		}
++	}
++	/* O seletor de arquivos (sem o D-Bus da sessão: com ele, o app já fala
++	 * com o portal de verdade, e o manifesto disse que pode). */
++	struct pedido_env pe = { p.env, p.nenv };
++	bool portal = !m.dbus && m.x11 && subir_portal(&c, &m, pw, &pe);
++
+ 	pid_t app = fork();
+ 	if (app == 0) {
+ 		/* O app: dentro da jail, com o usuário (e os grupos dele, menos os
+ 		 * de administração). */
+-		gid_t grupos[NGROUPS_MAX], sobram[NGROUPS_MAX];
+-		int ng = NGROUPS_MAX, ns = 0;
+-		getgrouplist(pw->pw_name, pw->pw_gid, grupos, &ng);
+-		for (int i = 0; i < ng; i++) {
+-			struct group *gr = getgrgid(grupos[i]);
+-			const char *gn = gr ? gr->gr_name : "";
+-			if (strcmp(gn, "wheel") == 0 || strcmp(gn, "operator") == 0)
+-				continue;
+-			sobram[ns++] = grupos[i];
+-		}
+-		if (jail_attach(c.jid) != 0 || setgroups(ns, sobram) != 0 ||
+-		    setgid(pw->pw_gid) != 0 || setuid(pw->pw_uid) != 0)
++		if (jail_attach(c.jid) != 0 || !virar_pessoa(pw))
+ 			_exit(126);
+ 		for (int i = 0; i < 3; i++)
+ 			if (p.fds[i] >= 0)
+ 				dup2(p.fds[i], i);
+ 		closefrom(3);
+-		char *env[MAX_ENV + 16];
++		char *env[MAX_ENV + 24];
+ 		int ne = 0;
+ 		char h[PATH_MAX + 8], us[64], ln[64], cx[96], xa[96];
+ 		snprintf(h, sizeof(h), "HOME=%s", pw->pw_dir);
+@@ -1142,13 +1670,25 @@ atender(int s)
+ 			snprintf(xa, sizeof(xa), "XAUTHORITY=%s", xauth);
+ 			env[ne++] = xa;
+ 		}
++		const char *tema = env_de(&p, "QT_QPA_PLATFORMTHEME");
+ 		for (int i = 0; i < p.nenv; i++) {
+ 			if (strncmp(p.env[i], "XAUTHORITY=", 11) == 0)
+ 				continue;
+ 			if (!m.dbus && strncmp(p.env[i], "DBUS_SESSION_BUS_ADDRESS=", 25) == 0)
+ 				continue;
++			if (portal && strncmp(p.env[i], "QT_QPA_PLATFORMTHEME=", 21) == 0)
++				continue;
+ 			env[ne++] = p.env[i];
+ 		}
++		if (portal) {
++			/* O barramento da caixa, e os toolkits usando o portal. */
++			env[ne++] = "DBUS_SESSION_BUS_ADDRESS=unix:path=/var/run/lume-portal/bus";
++			env[ne++] = "GTK_USE_PORTAL=1";
++			env[ne++] = "GDK_DEBUG=portals";
++			env[ne++] = "PLASMA_INTEGRATION_USE_PORTAL=1";
++			env[ne++] = (tema != NULL && strcmp(tema, "kde") == 0) ?
++			    "QT_QPA_PLATFORMTHEME=kde" : "QT_QPA_PLATFORMTHEME=xdgdesktopportal";
++		}
+ 		env[ne] = NULL;
+ 		char *argv[MAX_ARGS + 2];
+ 		int na = 0;
+@@ -1169,6 +1709,7 @@ atender(int s)
+ 			close(p.fds[i]);
+ 	if (app < 0) {
+ 		dprintf(s, "erro: fork\n");
++		descer_portal(&c);
+ 		tirar_caixa(&c);
+ 		return;
+ 	}
+@@ -1176,6 +1717,8 @@ atender(int s)
+ 
+ 	/* Espera o app sair, ou quem pediu ir embora (fecha a caixa). */
+ 	int codigo = -1;
++	char pbuf[4096];
++	size_t pn = 0;
+ 	for (;;) {
+ 		int st;
+ 		pid_t r = waitpid(app, &st, WNOHANG);
+@@ -1183,15 +1726,21 @@ atender(int s)
+ 			codigo = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
+ 			break;
+ 		}
+-		struct pollfd pf = { s, POLLIN, 0 };
+-		if (poll(&pf, 1, 300) > 0) {
++		struct pollfd pf[2] = { { s, POLLIN, 0 }, { c.portal_fd, POLLIN, 0 } };
++		if (poll(pf, c.portal_fd >= 0 ? 2 : 1, 300) > 0) {
+ 			char lixo[64];
+-			if ((pf.revents & (POLLHUP | POLLERR)) || read(s, lixo, sizeof(lixo)) <= 0) {
++			if ((pf[0].revents & (POLLHUP | POLLERR)) ||
++			    ((pf[0].revents & POLLIN) && read(s, lixo, sizeof(lixo)) <= 0)) {
+ 				kill(app, SIGTERM);
+ 				break;
+ 			}
++			if (c.portal_fd >= 0 && (pf[1].revents & (POLLIN | POLLHUP | POLLERR)))
++				atender_portal(&c, pw, pbuf, &pn);
+ 		}
++		voltar_copias(&c, pw, false);
+ 	}
++	descer_portal(&c);
++	voltar_copias(&c, pw, true);
+ 	tirar_caixa(&c);
+ 	waitpid(app, NULL, WNOHANG);
+ 	if (codigo >= 0)
+-- 
+2.43.0
+

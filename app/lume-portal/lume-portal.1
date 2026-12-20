@@ -1,0 +1,68 @@
+.\" SPDX-License-Identifier: BSD-2-Clause
+.Dd December 20, 2026
+.Dt LUME-PORTAL 1
+.Os LumeBSD
+.Sh NAME
+.Nm lume-portal
+.Nd o seletor de arquivos dos apps na caixa
+.Sh DESCRIPTION
+Um app da loja que roda na caixa
+.Pq Xr lume-caixa 8
+só vê as pastas que o manifesto dele libera.
+Quando ele pede para abrir ou salvar um arquivo, quem mostra a janela é o
+.Nm ,
+que roda com o usuário, fora da caixa, e vê todas as pastas da pessoa.
+Só o que a pessoa escolhe entra na caixa.
+.Pp
+O
+.Nm
+fala o protocolo dos portais do freedesktop
+.Pq Li org.freedesktop.portal.FileChooser ,
+que o Qt, o KDE e o GTK já usam, num barramento D-Bus só daquela caixa.
+O serviço da caixa sobe os dois junto com o app e os desce quando ele sai.
+Não é para rodar à mão.
+.Pp
+O que a pessoa escolhe aparece para o app em
+.Pa /var/run/lume-docs/ Ns Ar N Ns Pa / :
+.Bl -bullet
+.It
+um documento em que ela escreve (até 64 MB), ou um arquivo para salvar:
+uma cópia, numa pasta do app; cada vez que o app salva, a cópia volta para o
+arquivo de verdade (com o usuário da pessoa, um segundo depois da última
+mudança, e quando o app fecha);
+.It
+uma pasta, um arquivo grande, ou um que ela só lê: o próprio arquivo,
+montado (só leitura se ela não escreve nele).
+.El
+.Pp
+Os arquivos dados ao app na linha de comando (o
+.Dq abrir com
+do Dolphin) entram do mesmo jeito.
+.Sh ENVIRONMENT
+O serviço da caixa diz:
+.Bl -tag -width LUME_PORTAL_BARRAMENTO
+.It Ev LUME_PORTAL_BARRAMENTO
+o endereço do barramento da caixa;
+.It Ev LUME_PORTAL_FD
+o socket dos pedidos ao serviço da caixa;
+.It Ev LUME_PORTAL_APP
+o nome do app (vai no título da janela).
+.El
+.Pp
+No app, o serviço da caixa liga o portal no Qt
+.Pq Ev QT_QPA_PLATFORMTHEME=xdgdesktopportal ,
+ou, no Plasma,
+.Ev PLASMA_INTEGRATION_USE_PORTAL=1 ,
+e no GTK
+.Pq Ev GTK_USE_PORTAL=1 , Ev GDK_DEBUG=portals .
+.Sh SEE ALSO
+.Xr lume-caixa 8
+.Sh CAVEATS
+Um programa que desenha a própria janela de arquivos, sem pedir ao
+toolkit a do sistema (o GIMP, por exemplo), continua vendo só as pastas
+dele.
+.Pp
+Um app cujo manifesto libera o D-Bus da sessão
+.Pq Cm dbus = true
+fala com os serviços da sessão de verdade e não ganha o
+.Nm .

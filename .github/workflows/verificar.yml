@@ -117,11 +117,20 @@ jobs:
           ferramentas/montar pacotes --sem-dependencias qt wayland libinput libxkbcommon libudev-devd libxcb
           ferramentas/montar moldura --so-compilar freebsd qt moldura-bin
           file moldura-bin/lume-moldura
-          # A caixa dos apps (lume-caixa: jail, nullfs, rctl)
+          # Os programas C do LumeBSD no world, com os avisos do buildworld
+          # (WARNS=6 e -Werror, como o bsd.sys.mk): a caixa dos apps
+          # (lume-caixa: jail, nullfs, rctl) e o lume.
+          W6="-std=gnu17 -fPIE -fstack-protector-strong -Werror -Wall -Wno-format-y2k -W \
+              -Wno-unused-parameter -Wstrict-prototypes -Wmissing-prototypes -Wpointer-arith \
+              -Wreturn-type -Wcast-qual -Wwrite-strings -Wswitch -Wshadow -Wunused-parameter \
+              -Wcast-align -Wchar-subscripts -Wnested-externs -Wold-style-definition \
+              -Wno-pointer-sign -Wdate-time -Wmissing-variable-declarations -Wthread-safety \
+              -Wno-empty-body -Wno-string-plus-int -Wno-unused-const-variable"
           /usr/lib/llvm-19/bin/clang --target=x86_64-unknown-freebsd15.1 --sysroot=freebsd \
-              -fuse-ld=lld -O2 -Wall -Wextra -Werror -o lume-caixa \
-              fonte/usr.sbin/lume-caixa/lume-caixa.c -ljail
-          file lume-caixa
+              -fuse-ld=lld -O2 $W6 -o lume-caixa fonte/usr.sbin/lume-caixa/lume-caixa.c -ljail
+          /usr/lib/llvm-19/bin/clang --target=x86_64-unknown-freebsd15.1 --sysroot=freebsd \
+              -fuse-ld=lld -O2 $W6 -o lume-bin fonte/usr.bin/lume/lume.c
+          file lume-caixa lume-bin
           # O lume-macho e o programa de teste do macOS (Mach-O)
           ferramentas/montar mac --so-compilar freebsd mac-bin
           file mac-bin/*
@@ -185,6 +194,21 @@ jobs:
               $(pkg-config --cflags Qt6Widgets Qt6Network) app/lume-recado/main.cpp \
               -o lume-recado $(pkg-config --libs Qt6Widgets Qt6Network) -lcrypto
           sh tests/recado.sh ./lume-recado recado-teste
+
+      # Os eventos do sistema (lume-eventos) com um devd e um sysctl de
+      # mentira, e o seletor de arquivos dos apps na caixa (lume-portal) num
+      # barramento com a configuração do lume-caixa, com um app Qt de verdade.
+      - name: Eventos e seletor de arquivos
+        if: matrix.base == 'fixado'
+        run: |
+          sudo apt-get install -y -q dbus-daemon libglib2.0-bin qt6-xdgdesktopportal-platformtheme
+          Q="$(pkg-config --cflags --libs Qt6Widgets Qt6Network Qt6DBus)"
+          g++ -std=c++17 -O1 -Wall -Wextra -Werror -fPIC app/lume-eventos/main.cpp -o lume-eventos $Q
+          g++ -std=c++17 -O1 -Wall -Wextra -Werror -fPIC app/lume-portal/main.cpp -o lume-portal $Q
+          g++ -std=c++17 -O1 -Wall -Wextra -Werror -fPIC tests/portal-cliente.cpp -o portal-cliente $Q
+          sh tests/eventos.sh ./lume-eventos eventos-teste
+          python3 tests/portal.py ./lume-portal fonte/usr.sbin/lume-caixa/lume-caixa.c \
+              portal-teste ./portal-cliente
 
       # A mesa dos replicantes (lume-mesa) com o replicante dos Números: pôr,
       # listar e tirar, o gráfico desenhado; e, num X de verdade (Xvfb), um

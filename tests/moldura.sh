@@ -17,7 +17,9 @@
 #     colar entre o X e o Wayland (com o xclip), a pilha com uma janela
 #     Wayland e Alt+F4 (WM_DELETE_WINDOW);
 #   - --sair encerra;
-#   - numa tela 2560x1600 com escala 2, o Qt desenha em buffers 2x.
+#   - numa tela 2560x1600 com escala 2, o Qt desenha em buffers 2x;
+#   - a sessão (--sessao) roda a partida automática do XDG (a da pessoa
+#     ganha da do sistema; Hidden, OnlyShowIn, NotShowIn e TryExec valem).
 #
 #   - um buffer da GPU (dmabuf, pelo tests/dmabuf-cliente.c): a moldura
 #     importa, e as cores chegam certas (sem a tinta);
@@ -284,6 +286,40 @@ else
 fi
 m --mover 400 300
 m --foto "$PASTA/moldura-9-escala-2.png"
+m --sair
+espera 10 sh -c "! kill -0 $PID 2>/dev/null" || true
+trap - EXIT
+
+# 12. A partida automática da sessão (XDG autostart).
+P="$PASTA/partida"
+rm -rf "$P"
+mkdir -p "$P/casa/.config/autostart" "$P/xdg/autostart"
+e() { printf '[Desktop Entry]\nType=Application\nName=%s\nExec=sh -c "touch %s/%s"\n%s\n' "$2" "$P" "$2" "$3" > "$1"; }
+e "$P/xdg/autostart/um.desktop" um ""
+e "$P/xdg/autostart/sobreposto.desktop" sobreposto ""
+e "$P/casa/.config/autostart/sobreposto.desktop" sobreposto "Hidden=true"
+e "$P/casa/.config/autostart/da-pessoa.desktop" da-pessoa "OnlyShowIn=Lume;KDE;"
+e "$P/xdg/autostart/so-kde.desktop" so-kde "OnlyShowIn=KDE;"
+e "$P/xdg/autostart/nao-lume.desktop" nao-lume "NotShowIn=Lume;"
+e "$P/xdg/autostart/sem-programa.desktop" sem-programa "TryExec=/nao/existe"
+e "$P/xdg/autostart/desligado.desktop" desligado "X-GNOME-Autostart-enabled=false"
+printf '[Desktop Entry]\nExec=sh -c "touch %s/codigo-%%%%"  %%U\n' "$P" > "$P/xdg/autostart/codigo.desktop"
+export WAYLAND_DISPLAY=lume-teste-sessao
+HOME="$P/casa" XDG_CONFIG_DIRS="$P/xdg" "$MOLDURA" --sem-tela 1024x768 --sem-x --sessao \
+    --socket lume-teste-sessao > "$PASTA/moldura-sessao.log" 2>&1 &
+PID=$!
+trap 'kill $PID 2>/dev/null || true' EXIT
+espera 20 test -S "$XDG_RUNTIME_DIR/lume-teste-sessao.lume" || { cat "$PASTA/moldura-sessao.log"; exit 1; }
+espera 10 test -e "$P/um" -a -e "$P/da-pessoa" -a -e "$P/codigo-%" || true
+sleep 1
+if [ -e "$P/um" ] && [ -e "$P/da-pessoa" ] && [ -e "$P/codigo-%" ]; then
+	ok "partida automática: as entradas da sessão rodaram (%U tirado, %% vira %)"
+else
+	falhou "partida automática: faltou rodar ($(ls "$P"))"
+fi
+n=""
+for x in sobreposto so-kde nao-lume sem-programa desligado; do [ -e "$P/$x" ] && n="$n $x"; done
+if [ -z "$n" ]; then ok "partida automática: Hidden (a da pessoa ganha), OnlyShowIn, NotShowIn, TryExec e o desligado não rodam"; else falhou "partida automática: rodaram$n"; fi
 m --sair
 espera 10 sh -c "! kill -0 $PID 2>/dev/null" || true
 trap - EXIT

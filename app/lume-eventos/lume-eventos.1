@@ -1,0 +1,103 @@
+.\" SPDX-License-Identifier: BSD-2-Clause
+.Dd December 20, 2026
+.Dt LUME-EVENTOS 1
+.Os LumeBSD
+.Sh NAME
+.Nm lume-eventos
+.Nd os eventos do sistema na sessão: avisos e ganchos
+.Sh SYNOPSIS
+.Nm
+.Fl -servir
+.Nm
+.Cm ouvir
+.Nm
+.Cm estado
+.Nm
+.Cm emitir Ar evento Op Ar chave=valor ...
+.Sh DESCRIPTION
+.Nm
+é o serviço da sessão que transforma o que acontece no computador em
+eventos.
+Entra com a sessão (a partida automática do Plasma e do
+.Xr lume-moldura 1 ) ,
+ouve o
+.Xr devd 8
+(a tampa, o carregador, a bateria, os pendrives e os cartões) e olha, a cada
+30 segundos, a bateria, a temperatura e o espaço nos discos.
+.Pp
+Cada evento:
+.Bl -bullet
+.It
+vira um aviso na tela, pelo servidor de notificações da sessão (sem ele, uma
+janelinha própria no canto; um clique no aviso do pendrive abre o Dolphin).
+No Plasma, com
+.Cm avisos = auto ,
+os avisos que o próprio Plasma já dá (a bateria, o carregador, os pendrives,
+o disco) ficam com ele;
+.It
+vai para quem estiver ouvindo o barramento:
+.Pa ~/.cache/lume/eventos/barramento ,
+um socket com uma linha JSON por evento;
+.It
+roda o gancho da pessoa, se houver.
+.El
+.Pp
+Os eventos:
+.Cm bateria-fraca , bateria-critica , bateria-carregada ,
+.Cm carregador-ligado , carregador-desligado ,
+.Cm tampa-fechada , tampa-aberta ,
+.Cm pendrive-ligado , pendrive-removido ,
+.Cm disco-cheio
+e
+.Cm quente .
+.Sh COMANDOS
+.Bl -tag -width "emitir evento"
+.It Fl -servir
+O serviço (a sessão o sobe; um só por pessoa).
+.It Cm ouvir
+Escreve os eventos, um por linha, até Ctrl+C.
+.It Cm estado
+A bateria, o carregador, a temperatura e os discos, em JSON (pergunta ao
+serviço, que precisa estar rodando).
+.It Cm emitir Ar evento Op Ar chave=valor ...
+Um evento de teste: o aviso, o barramento e os ganchos, como se fosse de
+verdade.
+.El
+.Sh GANCHOS
+Um executável em
+.Pa ~/.config/lume/eventos/ Ns Ar EVENTO
+roda a cada evento com esse nome.
+Ele recebe
+.Ev LUME_EVENTO
+(o nome),
+.Ev LUME_EVENTO_JSON
+(o evento inteiro) e uma variável
+.Ev LUME_ Ns Ar CHAVE
+para cada dado (por exemplo
+.Ev LUME_BATERIA
+na bateria e
+.Ev LUME_DISPOSITIVO
+no pendrive).
+O gancho só roda se for da pessoa e ninguém mais puder escrever nele.
+.Sh ARQUIVOS
+.Bl -tag -width Ds
+.It Pa ~/.config/lume/eventos.conf
+.Bd -literal -offset indent
+bateria_fraca = 20     # %
+bateria_critica = 7    # %
+disco = 90             # % de uso para "disco-cheio"
+quente = 90            # °C
+avisos = auto          # auto | sempre | nunca
+.Ed
+.El
+.Sh EXAMPLES
+Desligar o som quando a tampa fecha:
+.Bd -literal -offset indent
+mkdir -p ~/.config/lume/eventos
+printf '#!/bin/sh\enmixer vol 0\en' > ~/.config/lume/eventos/tampa-fechada
+chmod 755 ~/.config/lume/eventos/tampa-fechada
+.Ed
+.Sh SEE ALSO
+.Xr lume-moldura 1 ,
+.Xr lume-portal 1 ,
+.Xr devd 8

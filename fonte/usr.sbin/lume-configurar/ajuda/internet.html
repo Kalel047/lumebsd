@@ -51,6 +51,19 @@ lume video auto</code></pre>
 <h2>Impressora</h2>
 <p>Abra <span class="menu">Configurações do Sistema › Impressoras</span> e clique em <b>Adicionar</b>. Impressoras de rede modernas costumam aparecer sozinhas.</p>
 
+<h2 id="avisos">Avisos do sistema: bateria, pendrive, disco</h2>
+<p>O LumeBSD avisa quando a bateria fica fraca (20%) ou crítica (7%), quando termina de carregar, quando o carregador entra ou sai, quando um pendrive ou cartão é ligado (um clique no aviso abre a pasta), quando o disco passa de 90% e quando o computador esquenta demais. No Plasma, os avisos de bateria e de pendrive são os dele mesmo.</p>
+<p>Para mudar os limites, crie <code>~/.config/lume/eventos.conf</code>:</p>
+<pre><code>bateria_fraca = 25
+bateria_critica = 10
+disco = 95
+avisos = sempre     # auto, sempre ou nunca</code></pre>
+<p>Quer que algo aconteça sozinho? Ponha um programa (um script) em <code>~/.config/lume/eventos/</code> com o nome do evento: <code>tampa-fechada</code>, <code>bateria-fraca</code>, <code>pendrive-ligado</code>, <code>disco-cheio</code>... Por exemplo, para baixar o som quando a tampa fecha:</p>
+<pre><code>mkdir -p ~/.config/lume/eventos
+printf '#!/bin/sh\nmixer vol 0\n' &gt; ~/.config/lume/eventos/tampa-fechada
+chmod 755 ~/.config/lume/eventos/tampa-fechada</code></pre>
+<p><code>lume-eventos ouvir</code> mostra os eventos no terminal enquanto acontecem; <code>lume-eventos estado</code> mostra a bateria, a temperatura e os discos. Mais em <code>man lume-eventos</code>.</p>
+
 <footer><a href="index.html">← Ajuda do LumeBSD</a></footer>
 </main>
 </body>

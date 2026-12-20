@@ -1,3 +1,15 @@
+# LumeBSD 2.13 "Farol"
+
+**Os avisos do sistema e o seletor de arquivos dos programas na caixa.** Mais duas ideias do sistema do Nintendo 3DS.
+
+- **Os eventos do sistema** (`lume-eventos`): a bateria fraca, crítica ou carregada, o carregador, a tampa, o pendrive, o disco quase cheio e o computador quente viram um aviso na tela. No Plasma, o que ele já avisa sozinho continua com ele.
+- **Os seus ganchos:** um programa em `~/.config/lume/eventos/tampa-fechada` (ou `bateria-fraca`, `pendrive-ligado`...) roda quando o evento acontece, com os dados no ambiente. `lume-eventos ouvir` mostra os eventos no terminal, e os programas ouvem pelo barramento.
+- **O seletor de arquivos na caixa:** um programa da loja só vê as pastas do manifesto dele, mas "Abrir" e "Salvar" agora mostram todas as suas. Só o que você escolhe entra na caixa. A janela é do sistema, não do programa.
+- **Salvar funciona como sempre:** o documento entra como uma cópia, e cada vez que o programa salva, a mudança volta para o seu arquivo. Os arquivos grandes (vídeos, imagens de disco) entram direto.
+- **"Abrir com" também:** um arquivo aberto pelo Dolphin num programa da caixa entra do mesmo jeito.
+- **A sessão LumeBSD (experimental) abre os programas da partida automática**, como o Plasma: o Recado, os eventos, os Replicants e o que você puser em `~/.config/autostart`.
+- Ainda não: os diálogos padrão (imprimir, escolher a cor) pelo sistema, e a luz ambiente nos eventos.
+
 # LumeBSD 2.12 "Farol"
 
 **O Recado, fase 2: fotos e arquivos, grupos e o cartão em QR.** E a base passa para o FreeBSD 15.1 com as correções de segurança de dezembro.

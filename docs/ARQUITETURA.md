@@ -1054,8 +1054,90 @@ para `/var/db/lume/caixas/applications` com o `Exec` trocado; o
 `/etc/profile.d/lume-caixa.sh` põe essa pasta na frente do
 `XDG_DATA_DIRS`, e o menu acha a cópia antes do original.
 
-Ainda não há o seletor de arquivos (o portal que entregaria um arquivo de
-fora), nem o Capsicum dentro dos apps.
+Ainda não há o Capsicum dentro dos apps.
+
+### O seletor de arquivos (2.13)
+
+O app na caixa só vê as pastas do manifesto, mas "Abrir" e "Salvar"
+mostram as da pessoa: a janela é do `lume-portal`, com o usuário, fora da
+jail. Se o app desenha na tela (`x11`) e não fala com o D-Bus da sessão
+(`dbus = false`), o serviço da caixa, antes de abrir o app:
+
+- escreve a configuração de um barramento só da caixa
+  (`/var/run/lume-portal.conf`, no tmpfs da caixa, do root): sem
+  `servicedir`, então nada se ativa sozinho fora da jail;
+- sobe o `dbus-daemon` com o usuário, ouvindo em
+  `/var/run/lume-portal/bus` dentro da caixa (a pasta é do usuário; o pai é
+  do root), e espera o endereço;
+- sobe o `lume-portal` com o usuário (o ambiente gráfico da sessão, o
+  barramento e um socket com o serviço no fd 3) e espera o "pronto": o
+  nome `org.freedesktop.portal.Desktop` já é dele quando o app chega;
+- abre o app com `DBUS_SESSION_BUS_ADDRESS` no barramento da caixa,
+  `QT_QPA_PLATFORMTHEME=xdgdesktopportal` (ou `kde` com
+  `PLASMA_INTEGRATION_USE_PORTAL=1`), `GTK_USE_PORTAL=1` e
+  `GDK_DEBUG=portals`.
+
+O `lume-portal` (Qt sem moc, um `QDBusVirtualObject`) atende o `OpenFile`
+e o `SaveFile` (versão 3, os filtros, `multiple`, `directory`,
+`current_name`, `current_folder`): responde o caminho do pedido
+(`/org/freedesktop/portal/desktop/request/REMETENTE/TOKEN`), mostra o
+`QFileDialog` e, para cada escolhido, pede ao serviço pelo socket
+(`abrir CAMINHO` ou `salvar CAMINHO`, uma linha; a resposta `ok DENTRO` ou
+`erro MOTIVO`). Depois manda o sinal `Response` com as URIs de dentro.
+
+O serviço confere cada pedido num filho com o usuário da pessoa
+(`realpath`, abre para ler e tenta para escrever; no salvar, escreve na
+pasta) e põe o arquivo em `/var/run/lume-docs/N/` (o `/var/run` da caixa é
+do root, então o app não mexe no caminho):
+
+- um documento em que a pessoa escreve (até 64 MB) ou um arquivo para
+  salvar vira uma cópia numa pasta do app (`N/` é do usuário: o Qt e o GTK
+  salvam num temporário e renomeiam). A cada volta do laço o serviço olha
+  as cópias; uma que mudou e ficou um segundo quieta volta para o arquivo
+  de verdade, num filho com o usuário, por um temporário ao lado dele e
+  `rename` (abre a cópia com `O_NOFOLLOW`). Quando o app sai, as que
+  mudaram voltam na hora;
+- uma pasta, um arquivo grande ou um só para ler é montado (nullfs de um
+  arquivo só, `nosuid`, `noexec`, `ro` se a pessoa não escreve), e o
+  serviço confere que o inode montado é o que o filho abriu. O nullfs ainda
+  confere as permissões do arquivo de verdade.
+
+Os argumentos do `lume-caixa APP ARQUIVO...` (o "abrir com" do Dolphin)
+que são arquivos ou pastas que existem vão como `doc CAMINHO` e passam pelo
+mesmo caminho; o app recebe o de dentro. No fim, o serviço desce o portal e
+o barramento e desmonta tudo junto com a caixa. O teste
+(`tests/portal.py`) sobe o barramento com a configuração tirada do
+`lume-caixa.c` e um app Qt de verdade; numa caixa de verdade, o
+`tests/sessao-portal.sh`.
+
+## Os eventos do sistema (2.13)
+
+O `lume-eventos --servir` entra com a sessão (a partida automática; um por
+pessoa, pelo socket em `~/.cache/lume/eventos/barramento`). Ouve o
+`/var/run/devd.pipe` (as linhas `!system=ACPI subsystem=Lid`,
+`subsystem=ACAD`, `subsystem=CMBAT` e os `+`/`-` dos discos inteiros `da`,
+`mmcsd` e `sdda`) e, a cada 30 segundos, lê pelo `sysctlbyname` a bateria
+(`hw.acpi.battery.life`, `state`, `time`, `hw.acpi.acline`), as
+temperaturas (`hw.acpi.thermal.tz*.temperature`, `dev.cpu.0.temperature`,
+em décimos de kelvin) e o uso dos discos (`QStorageInfo`). Os limites vêm
+de `~/.config/lume/eventos.conf`; cada evento só repete quando o estado
+volta e cruza de novo.
+
+Cada evento vai como uma linha JSON (as chaves em ordem) para quem disse
+`ouvir` no socket, vira um aviso pelo `org.freedesktop.Notifications`
+(sem ele, uma janelinha própria) e roda o gancho
+`~/.config/lume/eventos/EVENTO` se ele for da pessoa, executável e ninguém
+mais escrever nele, com `LUME_EVENTO`, `LUME_EVENTO_JSON` e uma
+`LUME_CHAVE` por dado. No Plasma, com `avisos = auto`, a bateria, o
+carregador, os pendrives e o disco ficam com os avisos dele (o PowerDevil
+e o Device Notifier). O teste (`tests/eventos.sh`) usa um devd de mentira
+(`tests/devd-falso.py`) e um sysctl num arquivo.
+
+A sessão do `lume-moldura` (`--sessao`) roda a partida automática do XDG
+(`~/.config/autostart`, depois `XDG_CONFIG_DIRS`; o primeiro nome ganha;
+`Hidden`, `OnlyShowIn`/`NotShowIn` com `Lume`, `TryExec` e
+`X-GNOME-Autostart-enabled`), e é por ela que o MediaKit, o Recado e os
+eventos entram.
 
 ## O MediaKit (2.7)
 
