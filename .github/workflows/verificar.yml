@@ -117,11 +117,20 @@ jobs:
           ferramentas/montar pacotes --sem-dependencias qt wayland libinput libxkbcommon libudev-devd libxcb
           ferramentas/montar moldura --so-compilar freebsd qt moldura-bin
           file moldura-bin/lume-moldura
-          # A caixa dos apps (lume-caixa: jail, nullfs, rctl)
+          # Os programas C do LumeBSD no world, com os avisos do buildworld
+          # (WARNS=6 e -Werror, como o bsd.sys.mk): a caixa dos apps
+          # (lume-caixa: jail, nullfs, rctl) e o lume.
+          W6="-std=gnu17 -fPIE -fstack-protector-strong -Werror -Wall -Wno-format-y2k -W \
+              -Wno-unused-parameter -Wstrict-prototypes -Wmissing-prototypes -Wpointer-arith \
+              -Wreturn-type -Wcast-qual -Wwrite-strings -Wswitch -Wshadow -Wunused-parameter \
+              -Wcast-align -Wchar-subscripts -Wnested-externs -Wold-style-definition \
+              -Wno-pointer-sign -Wdate-time -Wmissing-variable-declarations -Wthread-safety \
+              -Wno-empty-body -Wno-string-plus-int -Wno-unused-const-variable"
           /usr/lib/llvm-19/bin/clang --target=x86_64-unknown-freebsd15.1 --sysroot=freebsd \
-              -fuse-ld=lld -O2 -Wall -Wextra -Werror -o lume-caixa \
-              fonte/usr.sbin/lume-caixa/lume-caixa.c -ljail
-          file lume-caixa
+              -fuse-ld=lld -O2 $W6 -o lume-caixa fonte/usr.sbin/lume-caixa/lume-caixa.c -ljail
+          /usr/lib/llvm-19/bin/clang --target=x86_64-unknown-freebsd15.1 --sysroot=freebsd \
+              -fuse-ld=lld -O2 $W6 -o lume-bin fonte/usr.bin/lume/lume.c
+          file lume-caixa lume-bin
           # O lume-macho e o programa de teste do macOS (Mach-O)
           ferramentas/montar mac --so-compilar freebsd mac-bin
           file mac-bin/*

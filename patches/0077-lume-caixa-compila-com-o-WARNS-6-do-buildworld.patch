@@ -1,0 +1,91 @@
+From 2cc6118c43a8e4afc230731eb168d36d381b8b13 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 20 Dec 2026 01:33:29 -0300
+Subject: [PATCH 77/78] lume-caixa: compila com o WARNS=6 do buildworld
+
+As variaveis fixas do ambiente dos filhos eram literais em arrays de
+char * (-Wwrite-strings com -Werror no buildworld); viram char[]
+estaticos. O build completo da 2.12 parava aqui.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CMniwHHqnsVXVYi22gBRrS
+---
+ usr.sbin/lume-caixa/lume-caixa.c | 33 ++++++++++++++++++++++----------
+ 1 file changed, 23 insertions(+), 10 deletions(-)
+
+diff --git a/usr.sbin/lume-caixa/lume-caixa.c b/usr.sbin/lume-caixa/lume-caixa.c
+index f0aaa321a..b169091f4 100644
+--- a/usr.sbin/lume-caixa/lume-caixa.c
++++ b/usr.sbin/lume-caixa/lume-caixa.c
+@@ -114,6 +114,19 @@ enum { K_PASTAS, K_REDE, K_GPU, K_SOM, K_CAMERA, K_X11, K_DBUS, K_MEMORIA, K_CPU
+ 
+ static bool servidor;
+ 
++/* As variáveis fixas do ambiente dos filhos (char[], não literais: o
++ * environ e o execle querem char *). */
++static char E_PATH_CURTO[] = "PATH=/usr/local/bin:/usr/bin:/bin";
++static char E_PATH[] = "PATH=/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin";
++static char E_SHELL[] = "SHELL=/bin/sh";
++static char E_PORTAL_FD[] = "LUME_PORTAL_FD=3";
++static char E_BARRAMENTO[] = "DBUS_SESSION_BUS_ADDRESS=unix:path=/var/run/lume-portal/bus";
++static char E_GTK[] = "GTK_USE_PORTAL=1";
++static char E_GDK[] = "GDK_DEBUG=portals";
++static char E_PLASMA[] = "PLASMA_INTEGRATION_USE_PORTAL=1";
++static char E_TEMA_KDE[] = "QT_QPA_PLATFORMTHEME=kde";
++static char E_TEMA_PORTAL[] = "QT_QPA_PLATFORMTHEME=xdgdesktopportal";
++
+ static bool
+ nome_valido(const char *n)
+ {
+@@ -1401,7 +1414,7 @@ subir_portal(struct caixa *c, const struct manifesto *m, const struct passwd *pw
+ 		closefrom(4);
+ 		snprintf(a1, sizeof(a1), "--config-file=%s", conf);
+ 		snprintf(a2, sizeof(a2), "--address=%s", end);
+-		char *env[] = { "PATH=/usr/local/bin:/usr/bin:/bin", NULL };
++		char *env[] = { E_PATH_CURTO, NULL };
+ 		execle(DBUS_DAEMON, "dbus-daemon", a1, a2, "--nofork", "--nopidfile",
+ 		    "--print-address=3", (char *)NULL, env);
+ 		_exit(127);
+@@ -1432,8 +1445,8 @@ subir_portal(struct caixa *c, const struct manifesto *m, const struct passwd *pw
+ 		env[ne++] = us;
+ 		env[ne++] = b;
+ 		env[ne++] = ap;
+-		env[ne++] = "LUME_PORTAL_FD=3";
+-		env[ne++] = "PATH=/usr/local/bin:/usr/bin:/bin";
++		env[ne++] = E_PORTAL_FD;
++		env[ne++] = E_PATH_CURTO;
+ 		for (int i = 0; i < pe->nenv && ne < MAX_ENV + 14; i++)
+ 			if (strncmp(pe->env[i], "DBUS_SESSION_BUS_ADDRESS=", 25) != 0)
+ 				env[ne++] = pe->env[i];
+@@ -1664,8 +1677,8 @@ atender(int s)
+ 		env[ne++] = us;
+ 		env[ne++] = ln;
+ 		env[ne++] = cx;
+-		env[ne++] = "SHELL=/bin/sh";
+-		env[ne++] = "PATH=/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin";
++		env[ne++] = E_SHELL;
++		env[ne++] = E_PATH;
+ 		if (xauth[0]) {
+ 			snprintf(xa, sizeof(xa), "XAUTHORITY=%s", xauth);
+ 			env[ne++] = xa;
+@@ -1682,12 +1695,12 @@ atender(int s)
+ 		}
+ 		if (portal) {
+ 			/* O barramento da caixa, e os toolkits usando o portal. */
+-			env[ne++] = "DBUS_SESSION_BUS_ADDRESS=unix:path=/var/run/lume-portal/bus";
+-			env[ne++] = "GTK_USE_PORTAL=1";
+-			env[ne++] = "GDK_DEBUG=portals";
+-			env[ne++] = "PLASMA_INTEGRATION_USE_PORTAL=1";
++			env[ne++] = E_BARRAMENTO;
++			env[ne++] = E_GTK;
++			env[ne++] = E_GDK;
++			env[ne++] = E_PLASMA;
+ 			env[ne++] = (tema != NULL && strcmp(tema, "kde") == 0) ?
+-			    "QT_QPA_PLATFORMTHEME=kde" : "QT_QPA_PLATFORMTHEME=xdgdesktopportal";
++			    E_TEMA_KDE : E_TEMA_PORTAL;
+ 		}
+ 		env[ne] = NULL;
+ 		char *argv[MAX_ARGS + 2];
+-- 
+2.43.0
+
