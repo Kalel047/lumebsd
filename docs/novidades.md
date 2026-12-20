@@ -1,3 +1,12 @@
+# LumeBSD 2.12 "Farol"
+
+**O Recado, fase 2: fotos e arquivos, grupos e o cartão em QR.** E a base passa para o FreeBSD 15.1 com as correções de segurança de dezembro.
+
+- **Fotos e arquivos no Recado:** até 20 MB, pelos mesmos caminhos dos recados (a rede local, de mão em mão e o correio), em pedaços cifrados, e chegam iguaizinhos (o Recado confere). As fotos aparecem na conversa; o que chega fica em `Downloads/Recado`.
+- **Grupos:** até 50 pessoas numa conversa, como uma turma. Quem cria põe e tira; qualquer um sai. Os membros não precisam ser contatos uns dos outros, e o ✓✓ aparece quando todos receberam ("✓ 2 de 3" antes disso).
+- **O cartão em QR:** em "Meu PIN", para imprimir ou mostrar na tela; `lume-recado qr` mostra no terminal. Para ler um QR pela câmera ou de uma foto, o Recado usa o zbar (`doas pkg install zbar`).
+- **FreeBSD 15.1-RELEASE-p8:** as correções de segurança de dezembro (os soquetes Unix e o SCM_RIGHTS, o ptrace, o pam_xdg, o krb5 1.22.3, o bsnmp, a camada Linux). E o LumeBSD não quebra mais a cada correção de segurança do FreeBSD.
+
 # LumeBSD 2.11 "Farol"
 
 **O Recado, o mensageiro do LumeBSD.** Como o BBM do BlackBerry: cada pessoa tem um PIN e conversa sem número de telefone nem cadastro. Diferente dele, ninguém no meio lê.

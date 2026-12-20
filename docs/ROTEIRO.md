@@ -94,6 +94,15 @@ compartilhada sem trava. A mesa de som (`app/lume-som`) mostra as faixas e
 o grafo, como o Cortex, e grava o que toca. A latência de um app fica em
 uns 5 ms mais o que a placa guarda (no FreeBSD, `hw.snd.latency`).
 
+## 2.12: o Recado, fase 2
+
+Arquivos em pedaços de 48 KB (cada um no seu envelope, com o SHA-256 do
+arquivo inteiro), grupos (um envelope para cada membro; a informação do
+grupo só vale do administrador e leva a chave de entrega de cada membro,
+assinada por ele), o cartão em QR (um gerador próprio em
+`app/comum/qr.h`, conferido módulo a módulo contra outro gerador) e a base
+no FreeBSD 15.1-p8, com o `newvers.sh` que não quebra a cada correção.
+
 ## 2.11: o Recado
 
 O mensageiro do LumeBSD (`app/lume-recado`, Qt sem moc, a criptografia em
@@ -153,8 +162,8 @@ boot novo, que volta sozinho se falhar) já existia.
   sobre o devd: bateria, tampa, luz ambiente), o seletor de arquivos do
   sistema para os apps na caixa (o portal: entregar um arquivo de fora das
   pastas do app) e os diálogos padrão; manifestos para mais apps da loja.
-- **O Recado, fase 2:** arquivos e fotos, conversas em grupo (uma turma),
-  o código QR do cartão e o rádio LoRa (915 MHz, sem licença) para
-  mandar longe sem internet.
+- **O Recado, fase 3:** chamadas de voz na rede local, o seletor de
+  arquivos do sistema no lugar do diálogo do Qt, e o rádio LoRa (915 MHz,
+  sem licença) para mandar longe sem internet.
 - **lume-macho**: um módulo de kernel para o Mach-O (como o Linuxulator) e o
   dyld e a libSystem do Darling, para rodar programas do Mac de verdade.

@@ -5,6 +5,10 @@
 //! URLs dos apps da web e, principalmente, que cada pacote existe no
 //! repositório. Mostra o tamanho de cada kit (instalado, com as
 //! dependências que ainda não vêm com o desktop).
+//!
+//! Um pacote que não está no quarterly mas está no latest (um port que não
+//! compilou neste trimestre) é só um aviso: a loja o instala do latest
+//! (lume loja, LATEST). Fora dos dois, é erro.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -15,7 +19,7 @@ use serde_json::Value;
 use crate::pacotes::{baixar_catalogo, deps, ler_indice, SITE};
 use crate::util::{ler, sair};
 
-pub const USO: &str = "uso: lume-montar catalogo CATALOGO [packagesite.yaml]";
+pub const USO: &str = "uso: lume-montar catalogo CATALOGO [packagesite.yaml [packagesite-latest.yaml]]";
 
 /// Os pacotes e todas as dependências.
 fn fecho(idx: &IndexMap<String, Value>, nomes: &[String]) -> HashSet<String> {
@@ -36,7 +40,7 @@ fn num(d: &Value, campo: &str) -> f64 {
 }
 
 pub fn main(args: &[String]) {
-    if args.is_empty() || args.len() > 2 {
+    if args.is_empty() || args.len() > 3 {
         sair(USO);
     }
     let cat = Path::new(&args[0]);
@@ -48,7 +52,15 @@ pub fn main(args: &[String]) {
         baixar_catalogo(tmp.path(), &format!("{SITE}/quarterly/packagesite.pkg"))
     };
     ler_indice(&yaml, "quarterly", &mut idx);
+    let mut latest = IndexMap::new();
+    if args.len() == 3 {
+        ler_indice(Path::new(&args[2]), "latest", &mut latest);
+    } else if args.len() == 1 {
+        let y = baixar_catalogo(tmp.path(), &format!("{SITE}/latest/packagesite.pkg"));
+        ler_indice(&y, "latest", &mut latest);
+    }
     drop(tmp);
+    let mut avisos: Vec<String> = vec![];
 
     let mut erros: Vec<String> = vec![];
     let mut cats: HashSet<String> = HashSet::new();
@@ -122,7 +134,13 @@ pub fn main(args: &[String]) {
                 continue;
             }
             if !idx.contains_key(p) {
-                erros.push(format!("{iid}: pacote não existe no FreeBSD 15: {p}"));
+                if latest.contains_key(p) {
+                    avisos.push(format!(
+                        "{iid}: {p} está fora do quarterly agora (não compilou neste trimestre); a loja instala do latest"
+                    ));
+                } else {
+                    erros.push(format!("{iid}: pacote não existe no FreeBSD 15: {p}"));
+                }
             }
         }
     }
@@ -154,6 +172,9 @@ pub fn main(args: &[String]) {
         );
     }
     println!("{} programas em {} categorias", itens.len(), cats.len());
+    for a in &avisos {
+        eprintln!("aviso: {a}");
+    }
     if !erros.is_empty() {
         eprintln!("{}", erros.join("\n"));
         std::process::exit(1);

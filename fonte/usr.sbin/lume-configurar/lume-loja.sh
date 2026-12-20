@@ -18,6 +18,8 @@ CAT=${LUME_LOJA_CATALOGO:-/usr/share/lume/loja/catalogo}
 ATALHOS=/usr/share/lume/loja/atalhos
 DESKTOP=/usr/share/lume/desktop.txt
 KITS=/var/db/lume/kits
+# O repositório latest, para o que falta no trimestral (veja instalar).
+LATEST=/usr/share/lume/loja
 SISTEMA=/usr/local/share/applications
 [ "$(id -u)" -eq 0 ] && root=s || root=n
 
@@ -210,9 +212,33 @@ instalar() {
 		app "passo 1 3 Procurando os programas"
 		msg "Atualizando a lista de pacotes..."
 		pkg update -q >/dev/null 2>&1 || erro "não deu para baixar a lista de pacotes. Tem internet?"
+		# O que não está no trimestral agora (um port que não compilou
+		# neste trimestre) vem do latest, só nesta instalação.
+		normais='' mais_novos=''
+		for p in $pks; do
+			if pkg_ok "$p" || pkg rquery '%n' "$p" >/dev/null 2>&1; then
+				normais="$normais $p"
+			else
+				mais_novos="$mais_novos $p"
+			fi
+		done
+		repos_latest="/etc/pkg/,/usr/local/etc/pkg/repos/,$LATEST/"
+		if [ -n "$mais_novos" ]; then
+			[ -f "$LATEST/latest.conf" ] && [ ! -f /usr/local/etc/pkg/repos/lume-espelho.conf ] ||
+			    erro "não está no repositório do FreeBSD agora:$mais_novos"
+			pkg -o REPOS_DIR="$repos_latest" update -q >/dev/null 2>&1 ||
+			    erro "não deu para baixar a lista do repositório latest. Tem internet?"
+			for p in $mais_novos; do
+				pkg -o REPOS_DIR="$repos_latest" rquery -r Lume-latest '%n' "$p" >/dev/null 2>&1 ||
+				    erro "não existe no FreeBSD agora (nem no trimestral, nem no latest): $p"
+			done
+			msg "Fora do repositório trimestral do FreeBSD agora (o port não compilou neste"
+			msg "trimestre); vêm do repositório mais novo (latest):$mais_novos"
+		fi
 		app "passo 2 3 Baixando e instalando"
 		msg "Instalando:$pks"
-		pkg_com_progresso install -y $pks
+		[ -z "$normais" ] || pkg_com_progresso install -y $normais
+		[ -z "$mais_novos" ] || pkg_com_progresso -o REPOS_DIR="$repos_latest" install -y $mais_novos
 		carregar_instalados
 		falta=
 		for p in $pks; do pkg_ok "$p" || falta="$falta $p"; done

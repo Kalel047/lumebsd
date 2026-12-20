@@ -13,6 +13,10 @@
 #     o ✓✓ volta pelo mesmo caminho.
 #   - Sem a Bia, Ana -> Caio pelo correio; o correio guarda o envelope sem
 #     o texto, e avisa o Caio na hora (a conexão dele fica aberta).
+#   - A fase 2: o cartão em QR (lido pelo zbarimg); arquivos pela rede local,
+#     no grupo e pelo correio, iguais byte a byte; um grupo da Ana com a
+#     Bia, o Caio e o Davi (que só é contato da Ana e fala no grupo assim
+#     mesmo), com o ✓✓ de todos; só quem criou tira alguém.
 #   - Quem não é contato não conversa com a máquina pela rede local nem leva
 #     envelopes dos outros; um recado dele chega como pedido. Um envelope
 #     mexido não abre (o autoteste confere a criptografia contra os RFCs).
@@ -27,7 +31,16 @@ mkdir -p "$T"
 # (Os comandos não sobem o serviço sozinhos: quem sobe é o teste.)
 export QT_QPA_PLATFORM=offscreen LUME_RECADO_INTERVALO=700 LUME_RECADO_SEM_AVISO=1 LUME_RECADO_NAO_SUBIR=1
 PIDS=""
-falhou() { echo "FALHOU: $*"; for d in ana bia caio correio estranho; do echo "--- $d"; tail -20 "$T/$d.log" 2>/dev/null; done; kill $PIDS 2>/dev/null; exit 1; }
+falhou() {
+	echo "FALHOU: $*"
+	for d in ana bia caio davi correio estranho; do
+		echo "--- $d"
+		grep -v "Connection refused\|remote host closed" "$T/$d.log" 2>/dev/null | tail -40
+	done
+	ls -laR "$T"/*/chegando "$T"/*-recebidos 2>/dev/null | head -60
+	kill $PIDS 2>/dev/null
+	exit 1
+}
 trap 'kill $PIDS 2>/dev/null || :' EXIT
 
 "$BIN" --autoteste | tail -1 | grep -q "tudo certo" || falhou "o autoteste"
@@ -37,7 +50,8 @@ echo "ok: o autoteste (RFC 8439, 5869, 7748, 8032; envelope, cartão, canal)"
 subir() {
 	nome=$1; tcp=$2; udp=$3; ouvintes=$4
 	LUME_RECADO_DIR=$T/$nome LUME_RECADO_PORTA=$tcp LUME_RECADO_UDP=$udp \
-	LUME_RECADO_ANUNCIO=$ouvintes LUME_RECADO_DEPURAR=1 "$BIN" --servir >"$T/$nome.log" 2>&1 &
+	LUME_RECADO_ANUNCIO=$ouvintes LUME_RECADO_DOWNLOADS=$T/$nome-recebidos \
+	LUME_RECADO_DEPURAR=1 "$BIN" --servir >"$T/$nome.log" 2>&1 &
 	eval "PID_$nome=$!"
 	PIDS="$PIDS $!"
 }
@@ -53,7 +67,7 @@ esperar() { # SEGUNDOS COMANDO...
 	return 1
 }
 
-subir ana 47311 47310 127.0.0.1:47320
+subir ana 47311 47310 127.0.0.1:47320,127.0.0.1:47350
 subir bia 47321 47320 127.0.0.1:47310,127.0.0.1:47330
 subir caio 47331 47330 127.0.0.1:47320
 esperar 10 test -S "$T/ana/controle" || falhou "o serviço da Ana não subiu"
@@ -103,18 +117,96 @@ esperar 30 sh -c "LUME_RECADO_DIR=$T/ana '$BIN' conversa $PC | grep -q '✓✓'"
 	falhou "o ✓✓ do Caio não voltou à Ana"
 echo "ok: Ana -> Caio de mão em mão (a Bia levou sem ler), entregue (✓✓)"
 
+# --- a fase 2: o QR, os arquivos e os grupos ---
+
+# O cartão em QR, lido de volta pelo zbarimg (se houver).
+if command -v zbarimg >/dev/null; then
+	r ana qr "$T/ana-qr.png"
+	[ "$(zbarimg --raw -q "$T/ana-qr.png" 2>/dev/null)" = "$(r ana cartao)" ] || falhou "o QR não dá o cartão"
+	echo "ok: o cartão em QR, lido de volta pelo zbarimg"
+fi
+
+# Um arquivo pela rede local (300 KB, sete pedaços), conferido byte a byte.
+head -c 300000 /dev/urandom >"$T/notas da prova.bin"
+r ana enviar-arquivo "$PB" "$T/notas da prova.bin"
+esperar 30 test -f "$T/bia-recebidos/notas da prova.bin" || falhou "o arquivo não chegou à Bia"
+cmp -s "$T/notas da prova.bin" "$T/bia-recebidos/notas da prova.bin" || falhou "o arquivo chegou diferente"
+esperar 20 sh -c "LUME_RECADO_DIR=$T/ana '$BIN' conversa $PB | grep 'notas da prova' | grep -q '✓✓'" ||
+	falhou "o ✓✓ do arquivo não voltou"
+echo "ok: um arquivo de 300 KB pela rede local, igual, entregue (✓✓)"
+
+# Um nome de arquivo com caminho não escapa da pasta dos recados.
+mkdir -p "$T/x"
+printf 'oi' >"$T/x/..passwd"
+r ana enviar-arquivo "$PB" "$T/x/..passwd"
+esperar 30 test -f "$T/bia-recebidos/passwd" || falhou "o arquivo de nome estranho não chegou"
+echo "ok: o nome do arquivo que chega fica só o nome, na pasta dos recados"
+
+# O Davi: contato só da Ana (a Ana e ele se ouvem na rede).
+subir davi 47351 47350 127.0.0.1:47310
+esperar 10 test -S "$T/davi/controle" || falhou "o serviço do Davi não subiu"
+r davi nome Davi
+PD=$(r davi pin)
+r ana adicionar "$(r davi cartao)" >/dev/null
+r davi adicionar "$(r ana cartao)" >/dev/null
+
+# Um grupo da Ana com a Bia, o Caio e o Davi.
+PG=$(r ana grupo-criar Turma "$PB" "$PC" "$PD")
+for x in bia caio davi; do
+	esperar 30 sh -c "LUME_RECADO_DIR=$T/$x '$BIN' contatos | grep -q '$PG.*Turma'" || falhou "o grupo não chegou a $x"
+done
+r ana enviar "$PG" "Bem-vindos à turma!"
+for x in bia caio davi; do
+	esperar 40 sh -c "LUME_RECADO_DIR=$T/$x '$BIN' conversa $PG | grep -q 'Ana: Bem-vindos'" ||
+		falhou "a mensagem do grupo não chegou a $x"
+done
+esperar 40 sh -c "LUME_RECADO_DIR=$T/ana '$BIN' conversa $PG | grep 'Bem-vindos' | grep -q '✓✓'" ||
+	falhou "o ✓✓ de todos não voltou"
+echo "ok: o grupo chegou aos três, e a mensagem também (✓✓ de todos)"
+
+# O Davi não é contato da Bia nem do Caio, e fala no grupo: a Ana leva.
+r bia contatos | grep -q Davi && falhou "o Davi apareceu nos contatos da Bia"
+r davi enviar "$PG" "Oi, sou o Davi."
+for x in ana bia caio; do
+	esperar 40 sh -c "LUME_RECADO_DIR=$T/$x '$BIN' conversa $PG | grep -q 'Davi: Oi, sou o Davi'" ||
+		falhou "a mensagem do Davi não chegou a $x"
+done
+echo "ok: quem não é contato fala no grupo (a mensagem anda de mão em mão)"
+
+# Um arquivo no grupo.
+head -c 120000 /dev/urandom >"$T/foto.jpg"
+r caio enviar-arquivo "$PG" "$T/foto.jpg"
+for x in ana bia davi; do
+	esperar 40 test -f "$T/$x-recebidos/foto.jpg" || falhou "o arquivo do grupo não chegou a $x"
+	cmp -s "$T/foto.jpg" "$T/$x-recebidos/foto.jpg" || falhou "o arquivo do grupo chegou diferente a $x"
+done
+echo "ok: um arquivo no grupo, igual para todos"
+
+# Só quem criou tira; quem sai não manda mais.
+r bia grupo-tirar "$PG" "$PD" 2>/dev/null && falhou "a Bia tirou alguém do grupo"
+r ana grupo-tirar "$PG" "$PD"
+esperar 30 sh -c "LUME_RECADO_DIR=$T/davi '$BIN' conversa $PG | grep -q 'tirou você'" || falhou "o Davi não soube que saiu"
+esperar 30 sh -c "LUME_RECADO_DIR=$T/bia '$BIN' conversa $PG | grep -q 'tirou Davi'" || falhou "a Bia não soube"
+r davi enviar "$PG" "ainda estou aqui?" 2>/dev/null && falhou "o Davi mandou depois de sair"
+echo "ok: só quem criou o grupo tira; quem saiu não manda mais"
+
 # O correio.
 LUME_RECADO_CORREIO_DIR=$T/correio LUME_RECADO_DEPURAR=1 "$BIN" --correio 47400 >"$T/correio.log" 2>&1 &
 PIDS="$PIDS $!"
 esperar 10 grep -q LUME-CORREIO "$T/correio.log" || falhou "o correio não subiu"
 CC=$(grep LUME-CORREIO "$T/correio.log")
 r ana correio 127.0.0.1:47400 "$CC" >/dev/null
+# (O Caio fica sabendo do correio da Ana antes de ter o seu: a conexão que
+# ele abre para deixar os envelopes dela tem de virar a dele.)
+esperar 20 sh -c "grep -q 47400 $T/caio/contatos.json" || falhou "o Caio não soube do correio da Ana"
+sleep 2
 r caio correio 127.0.0.1:47400 "$CC" >/dev/null
 r ana correio | grep -q 47400 || falhou "a Ana sem correio"
 # O perfil novo do Caio (com o correio) chega à Ana pela Bia.
 esperar 30 sh -c "grep -q 47400 $T/ana/contatos.json" || falhou "a Ana não soube do correio do Caio"
 # Sem a Bia: só o correio liga a Ana ao Caio.
 kill "$PID_bia"
+wait "$PID_bia" 2>/dev/null || :
 r ana enviar "$PC" "Pelo correio: o trabalho é para sexta."
 esperar 30 sh -c "LUME_RECADO_DIR=$T/caio '$BIN' conversa $PA | grep -q 'trabalho é para sexta'" ||
 	falhou "o Caio não recebeu pelo correio"
@@ -123,12 +215,17 @@ grep -rq "trabalho" "$T/correio" && falhou "o texto aparece nos arquivos do corr
 esperar 30 sh -c "LUME_RECADO_DIR=$T/ana '$BIN' conversa $PC | grep 'trabalho' | grep -q '✓✓'" ||
 	falhou "o ✓✓ não voltou pelo correio"
 echo "ok: Ana -> Caio pelo correio (que guardou sem o texto), entregue (✓✓)"
+head -c 200000 /dev/urandom >"$T/trabalho.pdf"
+r ana enviar-arquivo "$PC" "$T/trabalho.pdf"
+esperar 40 test -f "$T/caio-recebidos/trabalho.pdf" || falhou "o arquivo não chegou pelo correio"
+cmp -s "$T/trabalho.pdf" "$T/caio-recebidos/trabalho.pdf" || falhou "o arquivo do correio chegou diferente"
+echo "ok: um arquivo de 200 KB pelo correio, igual"
 
 # Quem não é contato não conversa com a máquina da Ana.
 # (A Ana passa a anunciar também para a porta do estranho.)
 kill "$PID_ana"
 sleep 1
-subir ana 47311 47310 127.0.0.1:47320,127.0.0.1:47340
+subir ana 47311 47310 127.0.0.1:47320,127.0.0.1:47340,127.0.0.1:47350
 subir estranho 47341 47340 127.0.0.1:47310
 esperar 10 sh -c "LUME_RECADO_DIR=$T/ana '$BIN' pin" || falhou "a Ana não voltou"
 esperar 10 test -S "$T/estranho/controle" || falhou "o estranho não subiu"

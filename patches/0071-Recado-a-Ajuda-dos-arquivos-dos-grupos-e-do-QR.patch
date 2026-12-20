@@ -1,0 +1,46 @@
+From e1b0f20ea952528357114fc153723803ca756350 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 18 Dec 2026 23:11:54 -0300
+Subject: [PATCH 71/72] Recado: a Ajuda dos arquivos, dos grupos e do QR
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01CMniwHHqnsVXVYi22gBRrS
+---
+ usr.sbin/lume-configurar/ajuda/recado.html | 14 +++++++++++++-
+ 1 file changed, 13 insertions(+), 1 deletion(-)
+
+diff --git a/usr.sbin/lume-configurar/ajuda/recado.html b/usr.sbin/lume-configurar/ajuda/recado.html
+index 055c6c88e..df0ae0905 100644
+--- a/usr.sbin/lume-configurar/ajuda/recado.html
++++ b/usr.sbin/lume-configurar/ajuda/recado.html
+@@ -28,6 +28,15 @@
+ <p>De longe, mande o seu <b>cartão</b> (<span class="menu">Meu PIN</span> → <span class="menu">Copiar o cartão</span>) por e-mail ou outro aplicativo; a pessoa cola em <span class="menu">Adicionar</span>. Nesse caso, confiram o número de segurança por telefone ou pessoalmente.</p>
+ <p>Um recado de quem não está nos seus contatos chega como <b>pedido novo</b>: aceite, se conhece a pessoa, ou recuse. Quem não é contato não conversa com o seu computador pela rede e não leva os seus recados.</p>
+ 
++<h2 id="arquivos">Mandar fotos e arquivos</h2>
++<p>Na conversa, <span class="menu">Anexar…</span> manda um arquivo de até 20 MB: uma foto, um PDF, uma planilha. Ele vai pelos mesmos caminhos dos recados, em pedaços fechados, e chega igualzinho (o Recado confere). As fotos aparecem na conversa; o resto abre com um clique. O que chega fica na pasta <code>Downloads/Recado</code>.</p>
++
++<h2 id="grupos">Grupos</h2>
++<p><span class="menu">Novo grupo</span> junta até 50 pessoas dos seus contatos numa conversa, como uma turma ou uma equipe. Quem cria o grupo põe e tira pessoas (<span class="menu">Membros…</span>); qualquer um pode sair. Os membros não precisam ser contatos uns dos outros: cada um vê o nome dos outros no grupo, e só. O <b>✓✓</b> de uma mensagem do grupo aparece quando todos receberam; antes, aparece quantos já receberam.</p>
++
++<h2 id="qr">O cartão em QR</h2>
++<p>Em <span class="menu">Meu PIN</span>, o seu cartão aparece também em código QR: dá para imprimir (para um mural da escola, por exemplo) ou mostrar na tela. Para ler um QR pela câmera ou de uma foto, em <span class="menu">Adicionar</span>, o Recado usa o zbar (instale com <code>doas pkg install zbar</code>).</p>
++
+ <h2 id="correio">Ter um correio</h2>
+ <p>Sem correio, o Recado anda pela rede e de mão em mão. Para receber de qualquer lugar, um computador com o LumeBSD que a internet alcance (com a porta 47212 aberta no roteador; numa escola ou empresa, quem cuida da rede faz isso) vira o correio de todos:</p>
+ <pre><code>lume-recado ser-correio 47212      # no computador que será o correio
+@@ -48,7 +57,10 @@ lume-recado correio correio.escola.org:47212 LUME-CORREIO:...   # em cada um</co
+ lume-recado contatos
+ lume-recado enviar 7C64D55E Prova amanhã às 8h.
+ lume-recado conversa 7C64D55E
+-lume-recado perto                  # quem está visível na rede (para adicionar)</code></pre>
++lume-recado perto                  # quem está visível na rede (para adicionar)
++lume-recado enviar-arquivo 7C64D55E trabalho.pdf
++lume-recado grupo-criar "3º ano B" 7C64D55E 2A3B4C5D
++lume-recado qr                     # o seu cartão em QR, no terminal</code></pre>
+ <p>Mais em <code>man lume-recado</code>.</p>
+ 
+ <footer><a href="index.html">← Ajuda do LumeBSD</a></footer>
+-- 
+2.43.0
+

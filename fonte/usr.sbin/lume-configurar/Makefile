@@ -32,7 +32,7 @@ TEMA=		tema/Papel.colors tema/Papel.colorscheme tema/Papel.profile \
 # Programas do LumeBSD (lume loja): o catálogo, os kits e o atalho que abre
 # programas do Windows com dois cliques (lume compat).
 LOJADIR=	${SHAREDIR}/lume/loja
-LOJA=		loja/catalogo loja/lume-windows.desktop loja/lume-mac.desktop
+LOJA=		loja/catalogo loja/latest.conf loja/lume-windows.desktop loja/lume-mac.desktop
 ATALHOSDIR=	${SHAREDIR}/lume/loja/atalhos
 ATALHOS=	loja/atalhos/jupyterlab.desktop
 # O que cada app pode na caixa (lume caixa): o teto, por app.

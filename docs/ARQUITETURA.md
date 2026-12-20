@@ -975,6 +975,33 @@ destinos que podem dar), QUERO, os envelopes, RECEBI e FIM.
   carregam, até 50 MB e enquanto valer; o destino responde RECEBI, e quem
   mandou apaga o seu quando o ✓✓ volta.
 
+**Os arquivos (2.12).** Um arquivo de até 20 MB vai em pedaços de 48 KB,
+um envelope por pedaço (tipo ARQUIVO: o grupo, o id do arquivo, o índice,
+o total, o tamanho, o SHA-256 do arquivo inteiro e o nome). Quem recebe
+guarda os pedaços em `chegando/`, junta quando tem todos, confere o tamanho
+e o SHA-256, e grava em `~/Downloads/Recado` só com o nome (sem caminho,
+sem pontos no começo, sem caracteres de controle; um nome repetido ganha
+"(2)"). O ✓ vem quando todos os envelopes saíram, e o ✓✓ quando o arquivo
+inteiro chegou.
+
+**Os grupos (2.12).** Um grupo é um id de 16 bytes, um nome, o
+administrador (a Ed de quem criou) e os membros. A informação do grupo
+(tipo GRUPO, com uma versão que só sobe) só vale se vier do administrador,
+e um grupo novo só de quem é contato. Para cada membro ela leva a Ed, a
+chave de entrega **assinada pelo próprio membro**, o nome e o correio: o
+administrador não inventa chaves, e quem não é contato entra numa lista à
+parte (não conversa pela rede local, não leva envelopes, não aparece nos
+contatos). Cada mensagem do grupo é um envelope para cada membro (de fora,
+ninguém sabe que é um grupo); uma que chega antes da informação do grupo
+espera até um dia. O ✓✓ conta quem recebeu.
+
+**O QR (2.12).** `app/comum/qr.h` gera o QR do cartão (o Model 2 da norma,
+modo byte, correção M): os blocos com Reed-Solomon em GF(256), os padrões
+fixos, o zigue-zague e a máscara de menor penalidade. Foi conferido módulo
+a módulo contra o `qrcode` do Python (versões de 1 a 40, níveis L e M,
+várias máscaras), e o teste lê o cartão de volta com o `zbarimg`. Para ler
+um QR, a janela usa o zbar, se estiver instalado.
+
 **O serviço** (`--servir`, que entra com a sessão) guarda tudo em
 `~/.local/share/lume/recado` (700; a identidade e as chaves, 600) e atende
 a janela e a linha de comando por um socket local, em JSON. Um recado de

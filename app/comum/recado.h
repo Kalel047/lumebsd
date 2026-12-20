@@ -71,10 +71,19 @@ constexpr qint64 TROCA_CHAVE = 7 * 24 * 3600;   // a chave de entrega troca
 constexpr qint64 GUARDA_CHAVE = 90 * 24 * 3600; // e a velha some depois disto
 
 enum Tipo : uint8_t {
-	TEXTO = 1,    // dados: o texto (UTF-8)
-	ENTREGUE = 2, // dados: os ids das mensagens que chegaram (16 cada)
-	PERFIL = 3,   // dados: o cartão de quem manda (nome, correio)
+	TEXTO = 1,       // dados: o texto (UTF-8)
+	ENTREGUE = 2,    // dados: os ids das mensagens que chegaram (16 cada)
+	PERFIL = 3,      // dados: o cartão de quem manda (nome, correio)
+	ARQUIVO = 4,     // dados: um pedaço de um arquivo (veja Pedaco)
+	GRUPO = 5,       // dados: quem está num grupo (veja InfoGrupo); só do administrador
+	GRUPO_TEXTO = 6, // dados: o grupo (16) | o texto
+	GRUPO_SAIR = 7,  // dados: o grupo (16): quem manda saiu
 };
+
+// Os arquivos vão em pedaços, cada um no seu envelope (até 20 MB).
+constexpr int PEDACO = 48 * 1024;
+constexpr qint64 MAX_ARQUIVO = 20LL * 1024 * 1024;
+constexpr int MAX_MEMBROS = 50;
 
 inline QByteArray aleatorio(int n)
 {
@@ -534,6 +543,144 @@ inline Mensagem abrirEnvelope(const QByteArray &env, const QByteArray &secretaEn
 	*ok = true;
 	return m;
 }
+
+// --- os pedaços de arquivo e os grupos ---------------------------------------
+//
+//   pedaço = grupo (16; zeros numa conversa a dois) | arquivo (16) | índice (4)
+//            | total (4) | tamanho (8) | SHA-256 do arquivo (32)
+//            | nome (1 + n) | os bytes
+//   grupo  = grupo (16) | versão (8) | Ed do administrador (32) | nome (1 + n)
+//            | membros (1) | por membro: Ed (32) | chave de entrega (104, que o
+//            membro assinou) | nome (1 + n) | correio (1 + n) [| Ed do correio]
+
+inline QByteArray u32(quint32 v)
+{
+	QByteArray b(4, '\0');
+	for (int i = 3; i >= 0; i--, v >>= 8)
+		b[i] = char(v & 0xff);
+	return b;
+}
+
+inline quint32 le32(const QByteArray &b, int p)
+{
+	quint32 v = 0;
+	for (int i = 0; i < 4; i++)
+		v = (v << 8) | quint8(b[p + i]);
+	return v;
+}
+
+struct Pedaco {
+	QByteArray grupo, arquivo, sha;
+	quint32 indice = 0, total = 0;
+	qint64 tamanho = 0;
+	QString nome;
+	QByteArray bytes;
+
+	QByteArray serializar() const
+	{
+		const QByteArray n = nome.toUtf8().left(200);
+		return grupo + arquivo + u32(indice) + u32(total) + u64(quint64(tamanho)) + sha + char(n.size()) + n + bytes;
+	}
+	static Pedaco ler(const QByteArray &d, bool *ok)
+	{
+		Pedaco p;
+		*ok = false;
+		if (d.size() < 16 + 16 + 4 + 4 + 8 + 32 + 1)
+			return p;
+		p.grupo = d.left(16);
+		p.arquivo = d.mid(16, 16);
+		p.indice = le32(d, 32);
+		p.total = le32(d, 36);
+		p.tamanho = qint64(le64(d, 40));
+		p.sha = d.mid(48, 32);
+		const int nn = quint8(d[80]);
+		if (d.size() < 81 + nn)
+			return p;
+		p.nome = QString::fromUtf8(d.mid(81, nn));
+		p.bytes = d.mid(81 + nn);
+		*ok = p.total > 0 && p.indice < p.total && p.tamanho >= 0 && p.tamanho <= MAX_ARQUIVO &&
+		      p.bytes.size() <= PEDACO && qint64(p.total) == (p.tamanho + PEDACO - 1) / PEDACO + (p.tamanho == 0);
+		return p;
+	}
+};
+
+struct Membro {
+	QByteArray ed;
+	Entrega entrega;
+	QString nome, correio;
+	QByteArray correioEd;
+};
+
+struct InfoGrupo {
+	QByteArray id, admin;
+	quint64 versao = 0;
+	QString nome;
+	QList<Membro> membros;
+
+	QByteArray serializar() const
+	{
+		const QByteArray n = nome.toUtf8().left(64);
+		QByteArray b = id + u64(versao) + admin + char(n.size()) + n + char(membros.size());
+		for (const Membro &m : membros) {
+			const QByteArray mn = m.nome.toUtf8().left(64), mc = m.correio.toUtf8().left(200);
+			b += m.ed + m.entrega.bytes() + char(mn.size()) + mn + char(mc.size()) + mc;
+			if (!mc.isEmpty())
+				b += m.correioEd;
+		}
+		return b;
+	}
+	// ok = false se algum membro não confere (a chave de entrega é assinada
+	// por ele mesmo, então o administrador não a inventa).
+	static InfoGrupo ler(const QByteArray &d, bool *ok)
+	{
+		InfoGrupo g;
+		*ok = false;
+		if (d.size() < 16 + 8 + 32 + 2)
+			return g;
+		g.id = d.left(16);
+		g.versao = le64(d, 16);
+		g.admin = d.mid(24, 32);
+		int p = 56;
+		const int nn = quint8(d[p++]);
+		if (p + nn + 1 > d.size())
+			return g;
+		g.nome = QString::fromUtf8(d.mid(p, nn));
+		p += nn;
+		const int n = quint8(d[p++]);
+		if (n > MAX_MEMBROS)
+			return g;
+		for (int i = 0; i < n; i++) {
+			Membro m;
+			if (p + 32 + ENTREGA + 2 > d.size())
+				return g;
+			m.ed = d.mid(p, 32);
+			bool e = false;
+			m.entrega = Entrega::ler(d, p + 32, m.ed, &e);
+			if (!e)
+				return g;
+			p += 32 + ENTREGA;
+			const int mn = quint8(d[p++]);
+			if (p + mn + 1 > d.size())
+				return g;
+			m.nome = QString::fromUtf8(d.mid(p, mn));
+			p += mn;
+			const int mc = quint8(d[p++]);
+			if (p + mc > d.size())
+				return g;
+			m.correio = QString::fromUtf8(d.mid(p, mc));
+			p += mc;
+			if (mc > 0) {
+				if (p + 32 > d.size())
+					return g;
+				m.correioEd = d.mid(p, 32);
+				p += 32;
+			}
+			g.membros.append(m);
+		}
+		*ok = p == d.size();
+		return g;
+	}
+};
 
 // --- o canal -----------------------------------------------------------------
 //
