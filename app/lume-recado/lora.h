@@ -198,7 +198,11 @@ inline int abrirSerial(const QString &dispositivo, int velocidade, QString *erro
 {
 	const int fd = open(dispositivo.toLocal8Bit().constData(), O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
 	if (fd < 0) {
-		*erro = dispositivo + ": " + QString::fromLocal8Bit(strerror(errno));
+		const int e = errno;
+		*erro = dispositivo + ": " + QString::fromLocal8Bit(strerror(e));
+		if (e == EACCES)
+			*erro += " (para usar o rádio, a pessoa precisa estar no grupo dialer: "
+				 "doas pw groupmod dialer -m " + qEnvironmentVariable("USER") + ", e sair e entrar de novo)";
 		return -1;
 	}
 	termios t;
