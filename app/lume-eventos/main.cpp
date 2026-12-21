@@ -23,7 +23,15 @@
 //
 // Os eventos: bateria-fraca, bateria-critica, bateria-carregada,
 // carregador-ligado, carregador-desligado, tampa-fechada, tampa-aberta,
-// pendrive-ligado, pendrive-removido, disco-cheio, quente.
+// pendrive-ligado, pendrive-removido, disco-cheio, quente e luz-mudou.
+//
+// A luz ambiente: onde o computador tem um sensor que o FreeBSD lê (um
+// sysctl, como o dev.asmc.0.light dos Macs, ou um comando da pessoa que
+// escreve os lux), o serviço olha a luz a cada 5 segundos, ajusta o brilho
+// da tela pelo backlight(8) (devagar, numa curva que segue o olho) e avisa
+// quando o ambiente muda de nível (escuro, meia-luz, interno, claro, sol),
+// com o evento luz-mudou; os apps e os ganchos reagem a ele. Se a pessoa
+// mexe no brilho à mão, o automático espera 10 minutos.
 //
 // Qt sem moc.
 
@@ -49,9 +57,11 @@
 #include <QTimer>
 #include <QVBoxLayout>
 
+#include <climits>
+#include <cmath>
 #include <csignal>
-#include <functional>
 #include <cstdio>
+#include <functional>
 
 #include <sys/stat.h>
 #include <unistd.h>
@@ -137,6 +147,7 @@ struct Estado {
 	int tomada = -1;      // 1 no carregador
 	int minutos = -1;     // o que falta (descarregando)
 	int temperatura = -1; // °C (a mais alta)
+	int luz = -1;         // lux (a luz ambiente), se há sensor
 };
 
 Estado olhar()
@@ -159,6 +170,12 @@ Estado olhar()
 struct Config {
 	int fraca = 20, critica = 7, disco = 90, quente = 90;
 	QString avisos = "auto"; // auto, sempre, nunca
+	// A luz ambiente e o brilho automático.
+	QString brilhoAuto = "sim";          // sim, nao
+	int brilhoMin = 10, brilhoMax = 100; // % do backlight
+	int luzMax = 1000;                   // lux com o brilho no máximo
+	int luzIntervalo = 5;                // segundos
+	QString luzSysctl, luzComando;
 	void ler()
 	{
 		QFile f(QDir::homePath() + "/.config/lume/eventos.conf");
@@ -182,9 +199,106 @@ struct Config {
 				quente = n;
 			else if (k == "avisos")
 				avisos = v;
+			else if (k == "brilho_auto")
+				brilhoAuto = v;
+			else if (k == "brilho_min" && ok)
+				brilhoMin = qBound(1, n, 100);
+			else if (k == "brilho_max" && ok)
+				brilhoMax = qBound(1, n, 100);
+			else if (k == "luz_max" && ok && n > 1)
+				luzMax = n;
+			else if (k == "luz_intervalo" && ok && n > 0)
+				luzIntervalo = n;
+			else if (k == "luz_sysctl")
+				luzSysctl = v;
+			else if (k == "luz_comando")
+				luzComando = v;
 		}
 	}
 };
+
+// --- a luz ambiente -----------------------------------------------------------
+
+// Os sensores que o FreeBSD conhece (em ordem): o do SMC dos Macs (asmc) e
+// os nomes dos drivers de sensor de luz por ACPI e por HID.
+const char *const SENSORES[] = {"dev.asmc.0.light.left", "hw.acpi.als.lux", "dev.acpi_als.0.lux",
+				"dev.hidals.0.lux", "dev.iichid_als.0.lux"};
+
+// A luz em lux, pelo comando da pessoa, pelo sysctl dela ou pelos conhecidos;
+// -1 sem sensor. Diz de onde veio.
+int lerLuz(const Config &cfg, QString *fonte)
+{
+	if (!cfg.luzComando.isEmpty()) {
+		QProcess p;
+		p.start("/bin/sh", {"-c", cfg.luzComando});
+		if (!p.waitForFinished(3000)) {
+			p.kill();
+			p.waitForFinished(500);
+			return -1;
+		}
+		static const QRegularExpression n("([0-9]+(?:[.,][0-9]+)?)");
+		const QRegularExpressionMatch m = n.match(QString::fromUtf8(p.readAllStandardOutput()));
+		if (p.exitCode() != 0 || !m.hasMatch())
+			return -1;
+		*fonte = "comando";
+		return int(m.captured(1).replace(',', '.').toDouble() + 0.5);
+	}
+	if (!cfg.luzSysctl.isEmpty()) {
+		*fonte = cfg.luzSysctl;
+		return sysctlInt(cfg.luzSysctl.toUtf8().constData());
+	}
+	for (const char *s : SENSORES) {
+		const int v = sysctlInt(s);
+		if (v >= 0) {
+			*fonte = QString::fromLatin1(s);
+			return v;
+		}
+	}
+	return -1;
+}
+
+// Os níveis do ambiente, em lux (o de cima de cada um).
+struct Nivel {
+	const char *nome;
+	int ate;
+};
+const Nivel NIVEIS[] = {{"escuro", 15}, {"meia-luz", 150}, {"interno", 1000}, {"claro", 10000},
+			{"sol", INT_MAX}};
+
+int nivelDe(double lux)
+{
+	int i = 0;
+	while (lux >= NIVEIS[i].ate)
+		i++;
+	return i;
+}
+
+// O brilho para a luz: uma curva logarítmica (o olho vê a luz assim), do
+// mínimo ao máximo da pessoa.
+int brilhoPara(double lux, const Config &cfg)
+{
+	const double f = qBound(0.0, std::log10(lux + 1) / std::log10(double(cfg.luzMax) + 1), 1.0);
+	return int(cfg.brilhoMin + (cfg.brilhoMax - cfg.brilhoMin) * f + 0.5);
+}
+
+// O brilho atual (backlight(8): "brightness: 50"); -1 sem backlight.
+int brilhoAtual()
+{
+	QProcess p;
+	p.start("backlight", {});
+	if (!p.waitForFinished(2000) || p.exitCode() != 0)
+		return -1;
+	static const QRegularExpression n("([0-9]+)");
+	const QRegularExpressionMatch m = n.match(QString::fromUtf8(p.readAllStandardOutput()));
+	return m.hasMatch() ? m.captured(1).toInt() : -1;
+}
+
+bool porBrilho(int v)
+{
+	QProcess p;
+	p.start("backlight", {QString::number(v)});
+	return p.waitForFinished(2000) && p.exitCode() == 0;
+}
 
 // --- o aviso na tela ----------------------------------------------------------
 
@@ -243,8 +357,14 @@ public:
 	QByteArray buf;
 	QLocalServer barramento;
 	QList<QLocalSocket *> ouvintes;
-	QTimer relogio, religar;
+	QTimer relogio, religar, relogioLuz;
 	bool plasma = false;
+	// A luz ambiente: a média, o nível, o brilho que o serviço pôs por último
+	// e até quando o automático espera (a pessoa mexeu à mão).
+	double luzMedia = -1;
+	int nivel = -1, ultimoBrilho = -1;
+	qint64 pausaAte = 0;
+	QString fonteLuz;
 
 	bool iniciar(QString *erro)
 	{
@@ -286,6 +406,10 @@ public:
 		relogio.start(ms > 0 ? ms : 30000);
 		QObject::connect(&relogio, &QTimer::timeout, &relogio, [this] { verificar(); });
 		QTimer::singleShot(100, [this] { verificar(); });
+		const int lms = qEnvironmentVariableIntValue("LUME_EVENTOS_LUZ_INTERVALO");
+		relogioLuz.start(lms > 0 ? lms : cfg.luzIntervalo * 1000);
+		QObject::connect(&relogioLuz, &QTimer::timeout, &relogioLuz, [this] { olharLuz(); });
+		QTimer::singleShot(150, [this] { olharLuz(); });
 		diz("pronto");
 		return true;
 	}
@@ -393,6 +517,70 @@ public:
 		}
 		antes = e;
 		primeiro = false;
+	}
+
+	// A luz ambiente: a média das leituras (sem pular com uma sombra), o
+	// nível com folga de 25% nas bordas (sem ficar indo e voltando) e o
+	// brilho, de no máximo 10 pontos por vez.
+	void olharLuz()
+	{
+		QString fonte;
+		const int lux = lerLuz(cfg, &fonte);
+		if (lux < 0) {
+			if (!fonteLuz.isEmpty())
+				diz("o sensor de luz sumiu: " + fonteLuz);
+			fonteLuz.clear();
+			luzMedia = -1;
+			// Sem sensor, olha de minuto em minuto (um pendrive de sensor,
+			// o comando que a pessoa pôs depois).
+			if (!qEnvironmentVariableIsSet("LUME_EVENTOS_LUZ_INTERVALO"))
+				relogioLuz.setInterval(60000);
+			return;
+		}
+		if (fonteLuz != fonte)
+			diz("o sensor de luz: " + fonte);
+		fonteLuz = fonte;
+		const int lms = qEnvironmentVariableIntValue("LUME_EVENTOS_LUZ_INTERVALO");
+		relogioLuz.setInterval(lms > 0 ? lms : cfg.luzIntervalo * 1000);
+		luzMedia = luzMedia < 0 ? lux : 0.6 * luzMedia + 0.4 * lux;
+		int n = nivelDe(luzMedia);
+		if (nivel >= 0 && n != nivel) {
+			// A folga: para subir, 25% acima da borda; para descer, 25% abaixo.
+			const double borda = n > nivel ? NIVEIS[nivel].ate : NIVEIS[n].ate;
+			if ((n > nivel && luzMedia < borda * 1.25) || (n < nivel && luzMedia > borda * 0.75))
+				n = nivel;
+		}
+		if (n != nivel) {
+			const int antes = nivel;
+			nivel = n;
+			if (antes >= 0)
+				emitir("luz-mudou", {{"lux", int(luzMedia + 0.5)}, {"nivel", NIVEIS[n].nome},
+						     {"antes", NIVEIS[antes].nome}});
+		}
+		if (cfg.brilhoAuto == "nao" || agoraMs() < pausaAte)
+			return;
+		const int atual = brilhoAtual();
+		if (atual < 0)
+			return;
+		// A pessoa mexeu no brilho (o que está não é o que o serviço pôs):
+		// o automático espera 10 minutos e recomeça de onde ela deixou.
+		if (ultimoBrilho >= 0 && qAbs(atual - ultimoBrilho) > 3) {
+			const int ms = qEnvironmentVariableIntValue("LUME_EVENTOS_PAUSA");
+			pausaAte = agoraMs() + (ms > 0 ? ms : 10 * 60 * 1000);
+			ultimoBrilho = -1;
+			diz(QString("o brilho mudou à mão (%1): o automático espera").arg(atual));
+			return;
+		}
+		const int alvo = brilhoPara(luzMedia, cfg);
+		if (qAbs(alvo - atual) < 5) {
+			ultimoBrilho = atual;
+			return;
+		}
+		const int novo = atual + qBound(-10, alvo - atual, 10);
+		if (porBrilho(novo)) {
+			ultimoBrilho = novo;
+			diz(QString("brilho %1 -> %2 (alvo %3, %4 lux)").arg(atual).arg(novo).arg(alvo).arg(int(luzMedia)));
+		}
 	}
 
 	// Um evento: o barramento, o gancho e o aviso.
@@ -533,6 +721,14 @@ public:
 			const Estado e = olhar();
 			QJsonObject r{{"ok", true}, {"bateria", e.bateria}, {"carregando", e.carregando}, {"tomada", e.tomada},
 				      {"minutos", e.minutos}, {"temperatura", e.temperatura}, {"devd", devd.state() == QLocalSocket::ConnectedState}};
+			if (luzMedia >= 0) {
+				r["luz"] = int(luzMedia + 0.5);
+				r["nivel"] = nivel >= 0 ? QString(NIVEIS[nivel].nome) : QString();
+				r["sensor"] = fonteLuz;
+			}
+			r["brilho"] = brilhoAtual();
+			r["brilho_auto"] = cfg.brilhoAuto == "nao" ? QString("desligado")
+				: agoraMs() < pausaAte ? QString("esperando") : QString("ligado");
 			return r;
 		}
 		if (cmd == "emitir") {
@@ -606,6 +802,13 @@ int cliente(const QStringList &a)
 		if (r["minutos"].toInt(-1) > 0 && r["tomada"].toInt() != 1)
 			printf("resta: %s\n", qPrintable(v("minutos", " min")));
 		printf("temperatura: %s\n", qPrintable(v("temperatura", " °C")));
+		if (r.contains("luz"))
+			printf("luz: %d lux (%s, sensor %s)\n", r["luz"].toInt(), qPrintable(r["nivel"].toString()),
+			       qPrintable(r["sensor"].toString()));
+		else
+			printf("luz: — (sem sensor de luz)\n");
+		if (r["brilho"].toInt(-1) >= 0)
+			printf("brilho: %d%% (automático %s)\n", r["brilho"].toInt(), qPrintable(r["brilho_auto"].toString()));
 		printf("devd: %s\n", r["devd"].toBool() ? "ouvindo" : "sem conexão");
 		for (const QStorageInfo &st : QStorageInfo::mountedVolumes())
 			if (st.isValid() && st.isReady() && st.bytesTotal() > 0 &&
