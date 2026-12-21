@@ -1,3 +1,18 @@
+# LumeBSD 3.0 "Farol"
+
+**Os cinco que faltavam do roteiro.** Os diálogos do sistema para os programas na caixa, a luz ambiente, chamadas de voz e rádio no Recado, vários monitores na sessão do LumeBSD, e mais contas nas Finanças e nos Mercados.
+
+- **Imprimir, escolher a cor e abrir um link pelo sistema:** um programa na caixa imprime sem ver as suas impressoras (a janela é do sistema, e dá para salvar em PDF), escolhe uma cor na paleta do sistema e abre um link no seu navegador, depois de perguntar. Um arquivo que ele manda abrir sai como uma cópia só de leitura, e os que rodam código (atalhos, scripts, programas) ficam de fora. O tema (Papel ou Papel noite) chega aos programas da caixa.
+- **Brilho automático pela luz ambiente:** com um sensor de luz, o `lume-eventos` acerta o brilho da tela devagar, sem piscar, e para por 10 minutos se você mexer no brilho. O evento `luz-mudou` (escuro, meia-luz, interno, claro, sol) roda os seus ganchos, por exemplo para trocar para o Papel noite. Sem sensor, um comando seu pode dizer a luz (`luz_comando` em `~/.config/lume/eventos.conf`).
+- **Chamadas de voz no Recado, na rede local:** "Ligar" na conversa, com os contatos que estão na mesma rede; a voz vai cifrada de ponta a ponta, direto de um computador ao outro. Atender, recusar, mudo e desligar, e a chamada fica na conversa ("Você ligou · 3:12").
+- **Recado pelo rádio LoRa:** com um módulo LoRa no USB (os de 915 MHz, sem licença), os recados de texto vão longe sem internet nem rede, cifrados, com o ✓✓ voltando pelo rádio. `lume-recado lora /dev/cuaU0` liga. Arquivos não vão pelo rádio.
+- **Vários monitores na sessão LumeBSD (experimental):** os monitores da mesma placa ficam lado a lado (a tela do notebook primeiro), o painel fica na principal, as janelas abrem na tela do ponteiro, e **Super+Shift+Esquerda/Direita** leva uma janela para o outro monitor.
+- **A escala fracionária:** 1,25, 1,5, 1,75, para cada monitor (`escala = 1.5` ou `escala.HDMI-A-1 = 1.25` em `~/.config/lume/moldura`). Os programas que conhecem a escala fracionária (Qt 6.5 ou mais novo, GTK 4, Firefox) ficam nítidos pixel a pixel.
+- **Finanças: os investimentos.** Um capítulo novo compara a poupança, um CDB, uma LCI ou LCA e o Tesouro (Selic, Prefixado e IPCA+) pelo mesmo prazo, com o IR, o IOF e a custódia, e mostra quanto sobra e quanto isso dá do CDI. E a história dos indicadores (Selic, IPCA, IGP-M, CDI, poupança, dólar) em gráficos de 1 a 20 anos.
+- **Mercados: a carteira de verdade.** Compras, vendas e proventos (digitados ou importados do extrato de negociação da Área do Investidor da B3) dão o preço médio, o resultado de cada venda e o **imposto do mês das ações**, com a isenção de R$ 20 mil e o prejuízo de antes descontado. E os gráficos de onde está o dinheiro e da evolução da carteira contra o mesmo dinheiro no Ibovespa. `lume-mercados --carteira` mostra no terminal.
+- O Plasma 6 com o tema Papel continua a sessão padrão; a sessão LumeBSD segue experimental até ser testada em mais hardware.
+- Ainda não: monitores em placas diferentes (num notebook com NVIDIA, o monitor ligado só nela), chamadas pela internet e arquivos pelo rádio.
+
 # LumeBSD 2.13 "Farol"
 
 **Os avisos do sistema e o seletor de arquivos dos programas na caixa.** Mais duas ideias do sistema do Nintendo 3DS.

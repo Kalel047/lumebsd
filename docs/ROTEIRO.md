@@ -1,4 +1,4 @@
-# Roteiro: LumeBSD 2.0 e 2.x
+# Roteiro: LumeBSD 2.0, 2.x e 3.0
 
 A lista de Kalel para o primeiro update grande, e as decisões tomadas
 (novembro de 2026).
@@ -94,6 +94,23 @@ compartilhada sem trava. A mesa de som (`app/lume-som`) mostra as faixas e
 o grafo, como o Cortex, e grava o que toca. A latência de um app fica em
 uns 5 ms mais o que a placa guarda (no FreeBSD, `hw.snd.latency`).
 
+## 3.0: os cinco do roteiro
+
+Os diálogos padrão pelo portal para os apps na caixa (`app/lume-portal`:
+imprimir pelo CUPS ou em PDF, escolher a cor, abrir um link com a
+confirmação, abrir um arquivo como uma cópia só de leitura, e o tema pelo
+Settings), a luz ambiente no `lume-eventos` (o sensor pelo sysctl ou por um
+comando, o brilho pelo `backlight` e o evento `luz-mudou`), o Recado fase 3
+(chamadas de voz na rede local, ADPCM num UDP cifrado com as chaves do
+canal; e o rádio LoRa por um módulo serial transparente, com quadros SLIP,
+o ✓✓ assinado e o tempo no ar contado), o compositor fase 3 (o `lume-motor`
+liga todos os monitores da placa num quadro largo, um CRTC por monitor; o
+`lume-moldura` arranja as telas, cada uma na sua escala, com o xdg_output,
+o viewporter e o wp_fractional_scale) e mais contas nas Finanças (a renda
+fixa com o IR, o IOF e a custódia; a história dos indicadores) e nos
+Mercados (as operações da carteira, o preço médio, o imposto do mês das
+ações e a evolução contra o Ibovespa).
+
 ## 2.13: os eventos e o seletor de arquivos
 
 Do clean room do 3DS, o barramento de eventos (`app/lume-eventos`, um
@@ -156,7 +173,7 @@ placa de vídeo, o teclado e o mouse ao compositor sem root) e o **modo de
 recuperação** no menu do boot. A atualização atômica (num ambiente de
 boot novo, que volta sozinho se falhar) já existia.
 
-## 2.x
+## 3.x
 
 
 - **Office com a estética do iWork**: o editor de texto saiu na 2.2 (o
@@ -164,14 +181,12 @@ boot novo, que volta sozinho se falhar) já existia.
   `app/lume-numeros`) e as apresentações na 2.4 (o Palco,
   `app/lume-palco`); na 2.5, o gráfico dos Números colado no Páginas e no
   Palco com os dados.
-- **O compositor, fase 3** (as fases 1 e 2 saíram na 2.8 e na 2.9): vários
-  monitores, a escala fracionária, arrastar e soltar entre o X11 e o
-  Wayland, os Replicants nele e, quando ele estiver maduro no hardware de
-  verdade, virar a sessão padrão.
-- **Mais do clean room do 3DS:** os diálogos padrão pelo portal (imprimir,
-  escolher a cor, abrir um link), a luz ambiente nos eventos e manifestos
-  para mais apps da loja.
-- **O Recado, fase 3:** chamadas de voz na rede local e o rádio LoRa (915 MHz,
-  sem licença) para mandar longe sem internet.
+- **O compositor, fase 4** (a 3 saiu na 3.0: vários monitores e a escala
+  fracionária): monitores em placas diferentes (o híbrido com NVIDIA),
+  arrastar e soltar entre o X11 e o Wayland, os Replicants nele e, quando
+  ele estiver maduro no hardware de verdade, virar a sessão padrão.
+- **Mais do clean room do 3DS:** manifestos para mais apps da loja.
+- **O Recado, fase 4:** chamadas pela internet (pelo correio) e arquivos
+  pequenos pelo rádio.
 - **lume-macho**: um módulo de kernel para o Mach-O (como o Linuxulator) e o
   dyld e a libSystem do Darling, para rodar programas do Mac de verdade.

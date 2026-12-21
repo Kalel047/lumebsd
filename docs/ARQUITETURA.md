@@ -901,6 +901,43 @@ máquina virtual, com o teclado e o mouse USB pela libinput) conferem tudo.
 **O que falta:** mais de um monitor, a escala fracionária e arrastar e
 soltar entre o X11 e o Wayland.
 
+**A fase 3 (3.0): vários monitores e a escala fracionária.**
+
+- *O motor* (`motor_saida_drm_varias`): os conectores ligados da placa,
+  até quatro, cada um com o modo preferido na maior taxa e um CRTC livre
+  (o atual, se ninguém pegou). A ordem: a do `ordem =` da configuração, a
+  tela do notebook (eDP, LVDS, DSI), a dos conectores. Uma superfície GBM
+  só, larga (as larguras somadas, a maior altura, dentro do `max_width` da
+  placa); cada CRTC mostra a partir do seu x. O `drmModeSetCrtc` e o
+  `drmModePageFlip` vão para todos, e o quadro termina quando a última
+  troca chega. O nome vem do tipo do conector (`HDMI-A-1`), o modelo do
+  EDID.
+- *As telas* (`telas.c`): lado a lado, da esquerda para a direita,
+  alinhadas no alto, no espaço lógico; cada uma com a sua escala (a da
+  opção, `escala.NOME`, `escala`, ou 2 a partir de 3200 pixels), em
+  1/120. O quadro é desenhado uma vez por tela, cada passo com o viewport
+  na parte dela e o shader levando a parte lógica aos pixels (os cantos no
+  pixel de verdade mais perto, para um buffer na escala da tela cair
+  pixel a pixel). A viscosidade e a foto são do quadro inteiro. O painel e
+  o menu ficam na primeira; as peças do motor vão na maior escala.
+- *Os protocolos:* um `wl_output` (v4, com o nome e a escala inteira de
+  cima) por tela; `zxdg_output_manager_v1` (v3) com a posição e o tamanho
+  lógicos; `wl_surface.enter`/`leave` pela tela com mais área da janela
+  (as filhas e os menus acompanham); `wp_viewporter` (o destino e a fonte);
+  `wp_fractional_scale_v1` (a escala da tela em 1/120, de novo quando a
+  janela muda de tela). As janelas abrem na tela do ponteiro, maximizam e
+  vão para a tela cheia na delas, os menus se ajustam à tela da âncora, e
+  o ponteiro passa pela borda.
+- *O teste* (`tests/telas-cliente.c`, na seção 13 do `tests/moldura.sh`):
+  duas telas virtuais (`--sem-tela 1280x800,1920x1200@1.5`); o cliente
+  confere as saídas, entra na segunda, recebe 180/120, desenha 600x450
+  para 400x300 lógicos, e a foto mostra as colunas de um pixel intactas;
+  Super+Shift+Esquerda o leva à primeira (leave, enter, 120 e um buffer
+  400x300); o Páginas maximiza na segunda.
+- *O que falta:* monitores em placas diferentes (o PRIME, num híbrido com
+  NVIDIA), em cima e embaixo, girados, e a tela que liga com a sessão
+  aberta.
+
 ## O registro de serviços e a recuperação (2.8)
 
 Duas ideias do sistema do Nintendo 3DS, tiradas só da documentação pública
@@ -1008,6 +1045,32 @@ a janela e a linha de comando por um socket local, em JSON. Um recado de
 quem não é contato vira um pedido: ele não conversa pela rede local nem
 leva envelopes até ser aceito.
 
+### As chamadas e o rádio (3.0)
+
+- *A voz* (`app/lume-recado/voz.h`): só com um contato na rede local, pela
+  sessão SIGMA-I que já existe. O convite, o tocar, o atender, o recusar e
+  o desligar vão como quadros `Q_VOZ` da sessão; o áudio, num UDP à parte:
+  20 ms de IMA ADPCM a 16 kHz (163 bytes), em ChaCha20-Poly1305 com as
+  chaves tiradas (HKDF) de 32 bytes aleatórios de cada lado, trocados
+  dentro da sessão cifrada, e do número da chamada; o número do pacote vai
+  no nonce. Um colchão de 3 a 12 quadros segura a rede;
+  um quadro perdido repete o anterior mais baixo. O microfone e a saída
+  pelo OSS (`/dev/dsp`), ou pelo MediaKit quando ele está no ar. Ninguém
+  atende em 45 segundos: chamada perdida; 15 segundos sem áudio: cai.
+- *O rádio* (`app/lume-recado/lora.h`): um módulo LoRa no modo serial
+  transparente (o E22 da Ebyte, a 9600 bauds). Cada envelope pequeno
+  (até 2,5 KB; arquivos ficam fora) vai em pedaços de 160 bytes num quadro
+  SLIP com CRC-16 (`Lr`, a versão, o tipo, os dados). Quem recebe monta,
+  confere e devolve o ✓✓ assinado (Ed25519) pelo rádio; o envelope que já
+  viu não entra de novo. Só vai pelo rádio o que não achou outro caminho
+  (o contato não está perto), com o tempo no ar contado por hora para não
+  passar do uso justo, e tenta de novo a cada 5 minutos, até 6 vezes.
+- *Os testes* (`tests/recado-fase3.sh`): duas chamadas entre duas pessoas
+  na mesma máquina, com tons de 440 e 660 Hz que o outro lado tem que
+  ouvir (Goertzel), mudo e desligar; e três pessoas num "ar" simulado
+  (`tests/lora-ar.py`, uma pty para cada rádio, 20% dos quadros
+  perdidos), conferindo o ✓✓ pelo rádio e que nada passa em claro.
+
 ## A caixa dos apps (2.10)
 
 Do 3DS (de novo só a documentação pública): cada programa declara o que
@@ -1109,6 +1172,45 @@ o barramento e desmonta tudo junto com a caixa. O teste
 (`tests/portal.py`) sobe o barramento com a configuração tirada do
 `lume-caixa.c` e um app Qt de verdade; numa caixa de verdade, o
 `tests/sessao-portal.sh`.
+
+### Os outros diálogos do sistema (3.0)
+
+O mesmo `lume-portal` atende, além do seletor:
+
+- `org.freedesktop.portal.Print` (v2): o `PreparePrint` mostra uma janela
+  do sistema com as impressoras do CUPS (`lpstat -e`, a padrão de
+  `lpstat -d`) e "Salvar em PDF", e devolve as escolhas no formato do GTK
+  com um token; o `Print` recebe o documento por um fd, copia para um
+  temporário fora da caixa e chama `lp` (destino, cópias, páginas, frente e
+  verso, cor, paisagem), ou copia para o PDF escolhido. O app nunca vê as
+  impressoras nem a rede;
+- `org.freedesktop.portal.Screenshot.PickColor`: um `QColorDialog` nas
+  cores do Papel (a foto da tela fica recusada);
+- `org.freedesktop.portal.OpenURI` (v3): só `http`, `https` e `mailto`,
+  depois de perguntar (com "sem perguntar" por app, em
+  `~/.config/lume/portal.conf`); o `OpenFile` copia o arquivo do fd para
+  `~/.cache/lume/portal/APP/`, só para ler, recusa os que rodam código
+  (`.desktop`, scripts, executáveis) e abre pelo `xdg-open` de fora;
+- `org.freedesktop.portal.Settings` (v2): o `color-scheme` e a cor de
+  destaque lidos do `kdeglobals`, com o `SettingChanged` quando o tema
+  muda.
+
+Dentro da caixa, o `PATH` começa em `/usr/libexec/lume-caixa`, onde o
+`xdg-open` e o `xdg-email` são `lume-portal --abrir`, e `BROWSER` aponta
+para ele: um app que só sabe chamar o `xdg-open` também passa pelo portal.
+
+## A luz ambiente (3.0)
+
+O `lume-eventos` lê a luz a cada 5 segundos (`luz_intervalo`): o
+`luz_sysctl` da configuração ou o primeiro que existir entre os sensores
+que o FreeBSD tem (`dev.asmc.0.light.left`, `hw.acpi.als.lux` e outros),
+ou a saída de um `luz_comando`. Uma média móvel tira os picos; o nível
+(escuro, meia-luz, interno, claro, sol) muda com 25% de folga, e cada
+mudança é o evento `luz-mudou` (sem aviso na tela, só os ganchos e o
+barramento). Com `brilho_auto = sim`, o brilho segue a luz numa curva
+logarítmica entre `brilho_min` e `brilho_max`, pelo `backlight(8)`, no
+máximo 10 pontos por passo; se a pessoa mexe no brilho, o automático para
+por 10 minutos. Sem sensor, olha de novo a cada minuto.
 
 ## Os eventos do sistema (2.13)
 

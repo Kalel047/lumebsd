@@ -73,7 +73,8 @@ jobs:
         run: |
           set -e
           for f in build-lumebsd.sh ferramentas/montar fonte/usr.sbin/forja/forja.sh \
-                   fonte/usr.sbin/lume-configurar/*.sh fonte/libexec/rc/rc.d/*; do
+                   fonte/usr.sbin/lume-configurar/*.sh fonte/usr.sbin/lume-caixa/*.sh \
+                   fonte/libexec/rc/rc.d/*; do
             echo "$f"
             sh -n "$f"
             shellcheck -s sh -S error "$f"
@@ -186,6 +187,8 @@ jobs:
       # pelo cartão, pela rede local, de mão em mão (a Bia leva sem ler) e
       # pelo correio (que guarda sem o texto), com o ✓✓ voltando; quem não é
       # contato fica de fora. A fase 2: o QR (lido pelo zbarimg), arquivos e grupos.
+      # A fase 3: chamadas de voz entre duas (os tons de cada lado chegam ao
+      # outro) e o rádio LoRa num ar de mentira (ptys que perdem quadros).
       - name: Recado (mensageiro)
         if: matrix.base == 'fixado'
         run: |
@@ -194,11 +197,13 @@ jobs:
               $(pkg-config --cflags Qt6Widgets Qt6Network) app/lume-recado/main.cpp \
               -o lume-recado $(pkg-config --libs Qt6Widgets Qt6Network) -lcrypto
           sh tests/recado.sh ./lume-recado recado-teste
+          sh tests/recado-fase3.sh ./lume-recado recado-fase3
 
       # Os eventos do sistema (lume-eventos) com um devd e um sysctl de
-      # mentira, e o seletor de arquivos dos apps na caixa (lume-portal) num
+      # mentira (a luz ambiente também), e os diálogos dos apps na caixa
+      # (lume-portal: abrir e salvar, imprimir, a cor, os links e o tema) num
       # barramento com a configuração do lume-caixa, com um app Qt de verdade.
-      - name: Eventos e seletor de arquivos
+      - name: Eventos e diálogos da caixa
         if: matrix.base == 'fixado'
         run: |
           sudo apt-get install -y -q dbus-daemon libglib2.0-bin qt6-xdgdesktopportal-platformtheme

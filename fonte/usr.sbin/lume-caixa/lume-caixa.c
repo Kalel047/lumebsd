@@ -28,7 +28,12 @@
  * D-Bus só daquela caixa (o portal FileChooser do freedesktop, que o Qt e o
  * GTK já usam); o arquivo escolhido é montado (nullfs, um arquivo só) em
  * /var/run/lume-docs/N/ dentro da caixa. Os arquivos dados como argumento
- * ("abrir com") entram do mesmo jeito.
+ * ("abrir com") entram do mesmo jeito. O mesmo portal mostra os outros
+ * diálogos do sistema: imprimir (o documento sai por um fd para o CUPS de
+ * fora), escolher a cor, abrir um link ou um arquivo com o programa padrão
+ * de fora (depois de a pessoa dizer que sim; o xdg-open da caixa,
+ * /usr/libexec/lume-caixa/xdg-open, vai pelo portal) e o tema (Papel ou
+ * Papel noite).
  *
  * A ideia vem do sistema do Nintendo 3DS (documentação pública): cada
  * programa declara o que usa, e uma cópia que vem do sistema é o teto.
@@ -118,6 +123,11 @@ static bool servidor;
  * environ e o execle querem char *). */
 static char E_PATH_CURTO[] = "PATH=/usr/local/bin:/usr/bin:/bin";
 static char E_PATH[] = "PATH=/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin";
+/* Com o portal, o xdg-open (e o xdg-email) da caixa vêm primeiro: os links
+ * saem pelo portal, com o sim da pessoa. */
+static char E_PATH_PORTAL[] = "PATH=/usr/libexec/lume-caixa:/usr/local/bin:/usr/bin:/bin:"
+    "/usr/local/sbin:/usr/sbin:/sbin";
+static char E_BROWSER[] = "BROWSER=/usr/libexec/lume-caixa/xdg-open";
 static char E_SHELL[] = "SHELL=/bin/sh";
 static char E_PORTAL_FD[] = "LUME_PORTAL_FD=3";
 static char E_BARRAMENTO[] = "DBUS_SESSION_BUS_ADDRESS=unix:path=/var/run/lume-portal/bus";
@@ -1678,7 +1688,7 @@ atender(int s)
 		env[ne++] = ln;
 		env[ne++] = cx;
 		env[ne++] = E_SHELL;
-		env[ne++] = E_PATH;
+		env[ne++] = portal ? E_PATH_PORTAL : E_PATH;
 		if (xauth[0]) {
 			snprintf(xa, sizeof(xa), "XAUTHORITY=%s", xauth);
 			env[ne++] = xa;
@@ -1689,7 +1699,8 @@ atender(int s)
 				continue;
 			if (!m.dbus && strncmp(p.env[i], "DBUS_SESSION_BUS_ADDRESS=", 25) == 0)
 				continue;
-			if (portal && strncmp(p.env[i], "QT_QPA_PLATFORMTHEME=", 21) == 0)
+			if (portal && (strncmp(p.env[i], "QT_QPA_PLATFORMTHEME=", 21) == 0 ||
+			    strncmp(p.env[i], "BROWSER=", 8) == 0 || strncmp(p.env[i], "PATH=", 5) == 0))
 				continue;
 			env[ne++] = p.env[i];
 		}
@@ -1699,6 +1710,7 @@ atender(int s)
 			env[ne++] = E_GTK;
 			env[ne++] = E_GDK;
 			env[ne++] = E_PLASMA;
+			env[ne++] = E_BROWSER;
 			env[ne++] = (tema != NULL && strcmp(tema, "kde") == 0) ?
 			    E_TEMA_KDE : E_TEMA_PORTAL;
 		}
