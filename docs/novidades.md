@@ -7,6 +7,7 @@
 - **`lume relatorio hardware`:** a lista de teste do seu computador, com a parte automática já preenchida e os itens para marcar à mão (vídeo, Wi-Fi, som, touchpad, suspender, monitor externo, impressora, atualização). Os computadores testados ficam em `docs/hardware/`.
 - **O touchpad I2C** dos notebooks novos (como os Dell Inspiron): se o driver não carregar sozinho, o LumeBSD carrega no boot, e o `lume hardware` avisa quando ele falta.
 - **O experimental diz que é:** o Recado (a criptografia dele ainda não foi revisada por ninguém de fora) mostra "experimental" na janela e no menu, e a Ajuda explica. A sessão LumeBSD e o `lume-macho` continuam experimentais.
+- **Corrigido:** ao trocar para o Papel noite, os programas da caixa podiam piscar o tema claro antes de escurecer (o aviso de tema lia o arquivo no meio da gravação).
 - **Os problemas conhecidos** numa lista só (`docs/PROBLEMAS-CONHECIDOS.md`), e o README e o guia do pendrive com a versão certa.
 
 # LumeBSD 3.0 "Farol"

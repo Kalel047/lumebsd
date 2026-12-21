@@ -74,3 +74,4 @@ o Recado fase 4, o `lume-macho`) voltam na 4.0.
 | Data | O que aconteceu |
 |---|---|
 | 21/12 | critério e roteiro escritos; a 3.0 no PR 21, verde, esperando o merge |
+| 21/12 | 3.1 (beta 1) no PR 22, por cima do PR 21 |
