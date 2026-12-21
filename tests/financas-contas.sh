@@ -75,5 +75,21 @@ printf '[r1]\napp=lume-financas\ndados=indicadores\n' > "$T/mesa"
 confere "replicante: a Selic" "Selic (meta)  15,00%  06/11/2026" env LUME_MESA="$T/mesa" LUME_FINANCAS_SGS="$T" QT_QPA_PLATFORM=offscreen "$F" --replicante r1 --foto "$T/r1.png"
 confere "replicante: o dólar" "Dólar (PTAX)  R\$ 5,34" env LUME_MESA="$T/mesa" LUME_FINANCAS_SGS="$T" QT_QPA_PLATFORM=offscreen "$F" --replicante r1 --foto "$T/r1.png"
 
+# Investimentos: R$ 10 mil por um ano (252 dias úteis), CDI de 10%, IPCA de
+# 4%, poupança de 0,6% ao mês. O CDB rende o CDI (1.000) e paga 17,5% de IR
+# (175); a LCI a 90% do CDI é isenta; o Prefixado de 12% paga o IR de 210 e
+# 20 de custódia (0,20% de 10 mil); a poupança faz 12 aniversários.
+I="10000 365 10 4 0,6"
+confere "investimento: o IR de um ano" "IR de 17,5%" "$F" --investimento $I
+confere "investimento: CDB 100% do CDI" "CDB 100% do CDI                11.000,00      175,00      0,00     10.825,00" "$F" --investimento $I
+confere "investimento: a LCI isenta" "LCI/LCA 90% do CDI             10.895,67        0,00      0,00     10.895,67" "$F" --investimento $I
+confere "investimento: a poupança" "Poupança                       10.744,24" "$F" --investimento $I
+confere "investimento: a custódia do Tesouro" "Tesouro Prefixado 12,00%       11.200,00      210,00     20,00     10.970,00" "$F" --investimento $I
+confere "investimento: o IPCA+" "Tesouro IPCA+ 6,00%            11.024,00      179,20     20,00     10.824,80" "$F" --investimento $I
+# 20 dias: IOF de 33% do rendimento, IR de 22,5% sobre o resto.
+confere "investimento: o IOF antes de 30 dias" "IOF de 33% do rendimento" "$F" --investimento 10000 20 10 4 0,6
+confere "investimento: CDB com IOF" "CDB 100% do CDI                10.053,09       25,52" "$F" --investimento 10000 20 10 4 0,6
+confere "investimento: mais de dois anos, 15%" "IR de 15,0%" "$F" --investimento 10000 800 10 4 0,6
+
 [ $falhas -eq 0 ] && echo "tudo certo" || echo "$falhas falha(s)"
 exit $falhas
