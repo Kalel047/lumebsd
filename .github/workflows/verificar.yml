@@ -219,6 +219,10 @@ jobs:
       # listar e tirar, o gráfico desenhado; e, num X de verdade (Xvfb), um
       # processo por replicante, que volta quando cai e se redesenha quando a
       # planilha é gravada.
+      - name: Relatório (lume relatorio)
+        if: ${{ !cancelled() }}
+        run: sh tests/relatorio.sh
+
       - name: Mesa (replicantes)
         if: matrix.base == 'fixado'
         run: |

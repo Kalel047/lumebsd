@@ -1,3 +1,15 @@
+# LumeBSD 3.1 "Farol" (beta)
+
+**O começo da beta.** Nada de recurso novo até a 4.0: daqui até lá, correções e testes. O caminho até o meio da beta, em 31/12, está em `docs/ROTEIRO-BETA.md`.
+
+- **Cada versão testada antes de sair:** o Build completo instala o pendrive novo num disco (com a cifra e o desktop) e atualiza a versão anterior publicada para a nova, confirma e volta, tudo no QEMU. A Release só é publicada se as duas provas passarem.
+- **`lume relatorio`:** junta num arquivo o que é preciso para entender um problema (as versões, o computador, os drivers, a rede, a energia, os discos, as atualizações e o fim dos registros). Não leva senhas nem arquivos seus, e os endereços de rede saem trocados por x. Com `doas`, entram também os registros do sistema.
+- **`lume relatorio hardware`:** a lista de teste do seu computador, com a parte automática já preenchida e os itens para marcar à mão (vídeo, Wi-Fi, som, touchpad, suspender, monitor externo, impressora, atualização). Os computadores testados ficam em `docs/hardware/`.
+- **O touchpad I2C** dos notebooks novos (como os Dell Inspiron): se o driver não carregar sozinho, o LumeBSD carrega no boot, e o `lume hardware` avisa quando ele falta.
+- **O experimental diz que é:** o Recado (a criptografia dele ainda não foi revisada por ninguém de fora) mostra "experimental" na janela e no menu, e a Ajuda explica. A sessão LumeBSD e o `lume-macho` continuam experimentais.
+- **Corrigido:** ao trocar para o Papel noite, os programas da caixa podiam piscar o tema claro antes de escurecer (o aviso de tema lia o arquivo no meio da gravação).
+- **Os problemas conhecidos** numa lista só (`docs/PROBLEMAS-CONHECIDOS.md`), e o README e o guia do pendrive com a versão certa.
+
 # LumeBSD 3.0 "Farol"
 
 **Os cinco que faltavam do roteiro.** Os diálogos do sistema para os programas na caixa, a luz ambiente, chamadas de voz e rádio no Recado, vários monitores na sessão do LumeBSD, e mais contas nas Finanças e nos Mercados.

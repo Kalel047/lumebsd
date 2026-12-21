@@ -630,6 +630,7 @@ public:
 	QMap<uint, Impressao> preparadas;	// PreparePrint -> Print (o token)
 	uint proximoToken = 1;
 	QFileSystemWatcher vigiaTema;
+	QTimer esperaTema;	// junta as mudanças de uma gravação só
 	uint esquema = 0;
 
 	explicit Portal(const QDBusConnection &b) : bus(b)
@@ -653,8 +654,16 @@ public:
 			s << QString(APARENCIA) << QString("color-scheme") << QVariant::fromValue(QDBusVariant(e));
 			bus.send(s);
 		};
-		QObject::connect(&vigiaTema, &QFileSystemWatcher::fileChanged, mudou);
-		QObject::connect(&vigiaTema, &QFileSystemWatcher::directoryChanged, mudou);
+		// Quem grava o kdeglobals sem trocar o arquivo inteiro (truncar e
+		// escrever) faz o vigia ver o arquivo vazio por um instante, que lido
+		// na hora daria o esquema padrão e um aviso a mais: lê depois de a
+		// gravação assentar.
+		esperaTema.setSingleShot(true);
+		esperaTema.setInterval(200);
+		QObject::connect(&esperaTema, &QTimer::timeout, mudou);
+		auto adiar = [this] { esperaTema.start(); };
+		QObject::connect(&vigiaTema, &QFileSystemWatcher::fileChanged, adiar);
+		QObject::connect(&vigiaTema, &QFileSystemWatcher::directoryChanged, adiar);
 	}
 
 	QString introspect(const QString &path) const override

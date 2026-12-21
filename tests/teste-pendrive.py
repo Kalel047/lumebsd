@@ -31,7 +31,9 @@ uso: python3 tests/teste-pendrive.py FASE LOG
              fotografa, "MONITOR cmd" manda ao monitor do QEMU)
   ajustar    entra como root no instalado e roda os comandos de $AJUSTES
              ("MONITOR cmd" manda ao monitor; "ENVIAR texto" escreve num
-             programa interativo, \r é Enter; "ESPERAR texto" espera)
+             programa interativo, \r é Enter; "ESPERAR texto" espera;
+             "CONFERIR cmd" tem de dar certo, ou o teste falha no fim;
+             "REINICIAR" reinicia e termina a fase)
 
 Variáveis: LUME_IMG (a imagem), LUME_TESTE_DIR (onde ficam disco NVMe,
 fotos e o socket do monitor), OVMF_CODE/OVMF_VARS, LUME_KVM=1 para usar
@@ -367,8 +369,34 @@ elif fase == "ajustar":
     if r == "Password:":
         enviar(os.environ.get("SENHA_ROOT", "farol123"))
         esperar(P, 60)
+    # "CONFERIR cmd": o comando tem de dar certo (status 0); no fim, o
+    # teste falha se algum não deu. "REINICIAR" reinicia o computador e
+    # termina esta fase (com -no-reboot, o QEMU sai; a fase seguinte boota
+    # de novo).
+    falhas, n_conf, reiniciou = [], 0, False
+    sinal = os.urandom(4).hex()
     for c in os.environ["AJUSTES"].splitlines():
-        if c.startswith("MONITOR "):
+        if c.startswith("CONFERIR "):
+            n_conf += 1
+            cmd = c[9:].strip()
+            # O eco da linha mostra "-$r", não "-OK": só a saída casa.
+            marcador = f"LUME-CONFERE-{sinal}-{n_conf}-"
+            enviar(f"r=OK; ( {cmd} ) || r=FALHOU; echo {marcador}$r")
+            r = esperar_um([marcador + "OK", marcador + "FALHOU"],
+                           int(os.environ.get("AJUSTES_TEMPO", "300")))
+            esperar(P, 60)
+            if r.endswith("FALHOU"):
+                falhas.append(cmd)
+                marca(f"FALHOU: {cmd}")
+            else:
+                marca(f"ok: {cmd}")
+        elif c.strip() == "REINICIAR":
+            enviar("shutdown -r now")
+            esperar("Uptime", 300)
+            marca("reiniciando")
+            reiniciou = True
+            break
+        elif c.startswith("MONITOR "):
             monitor(c[8:].strip())
         elif c.startswith("ENVIAR "):
             # Texto para um programa interativo (sem esperar o prompt);
@@ -380,8 +408,15 @@ elif fase == "ajustar":
             esperar(c[8:].strip(), int(os.environ.get("AJUSTES_TEMPO", "300")))
         elif c.strip():
             comando(c, P, int(os.environ.get("AJUSTES_TEMPO", "300")))
-    enviar("shutdown -p now")
-    esperar("Uptime", 300)
+    if not reiniciou:
+        enviar("shutdown -p now")
+        esperar("Uptime", 300)
+    if falhas:
+        print(f"FALHOU: {len(falhas)} de {n_conf} conferências:", flush=True)
+        for f in falhas:
+            print(f"  - {f}", flush=True)
+        p.kill()
+        sys.exit(1)
 
 elif fase == "desktop":
     senha_do_disco("login: ")

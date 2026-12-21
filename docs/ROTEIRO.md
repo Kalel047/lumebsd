@@ -3,6 +3,10 @@
 A lista de Kalel para o primeiro update grande, e as decisões tomadas
 (novembro de 2026).
 
+Depois da 3.0, os recursos estão congelados até a 4.0: a 3.x é a beta, e o
+caminho até o meio dela está em [ROTEIRO-BETA.md](ROTEIRO-BETA.md). O que
+aparece em "3.x" abaixo volta na 4.0.
+
 ## 2.0
 
 | Item | Como |
@@ -173,7 +177,11 @@ placa de vídeo, o teclado e o mouse ao compositor sem root) e o **modo de
 recuperação** no menu do boot. A atualização atômica (num ambiente de
 boot novo, que volta sozinho se falhar) já existia.
 
-## 3.x
+## 3.1: o começo da beta
+
+O congelamento dos recursos; o Build completo instala a imagem num disco e atualiza a versão anterior publicada antes de publicar; `lume relatorio` e a lista de teste do hardware; o touchpad I2C; o experimental marcado. Veja [ROTEIRO-BETA.md](ROTEIRO-BETA.md).
+
+## 4.0 (o que era 3.x)
 
 
 - **Office com a estética do iWork**: o editor de texto saiu na 2.2 (o
