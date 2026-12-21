@@ -435,6 +435,17 @@ elif fase == "desktop":
     enviar("farol123")
     esperar(P, 60)
     comando("pgrep -lf 'Xorg|plasmashell|kwin' | cut -c1-80", P)
+    # A sessão padrão tem de estar de pé: o Plasma e o KWin rodando como o
+    # usuário que entrou (docs/ROTEIRO-BETA.md, item 5).
+    sinal = os.urandom(4).hex()
+    enviar(f"r=OK; pgrep -q -u kalel plasmashell && pgrep -q -u kalel -f kwin_ || r=FALHOU; echo PLASMA-{sinal}-$r")
+    if esperar_um([f"PLASMA-{sinal}-OK", f"PLASMA-{sinal}-FALHOU"], 60).endswith("FALHOU"):
+        foto("2-plasma-falhou")
+        print("FALHOU: o Plasma não está rodando depois do login", flush=True)
+        p.kill()
+        sys.exit(1)
+    esperar(P, 60)
+    marca("o Plasma e o KWin estão rodando")
     # Abre programas na sessão do kalel (mesmo DISPLAY, Xauthority e D-Bus).
     sessao = ("for n in plasmashell kwin_x11 ksmserver kded6; do pid=$(pgrep -n -u kalel $n); "
               "E=$(procstat -e $pid 2>/dev/null | tr ' ' '\\n' | grep -E '^(DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS|XDG_[A-Z_]*|KDE_[A-Z_]*|QT_[A-Z_]*|LANG)='); [ -n \"$E\" ] && break; done; "

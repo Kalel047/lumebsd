@@ -3,8 +3,9 @@
 # Duas provas no QEMU, como um PC (UEFI, NVMe, KVM), e a Release só sai se
 # as duas passarem (docs/ROTEIRO-BETA.md, itens 2 a 4):
 #   instalação   o pendrive novo instala num disco (ZFS sobre GELI, com o
-#                desktop dos pacotes do FreeBSD), o assistente roda, e o
-#                sistema instalado passa nas conferências;
+#                desktop dos pacotes do FreeBSD), o assistente roda, o
+#                sistema instalado passa nas conferências e a sessão
+#                padrão (o Plasma) sobe depois do login;
 #   atualização  a versão anterior publicada é instalada, atualiza para a
 #                nova pelo "lume atualizar", confirma depois de um boot
 #                saudável e volta com "lume atualizar voltar".
@@ -133,6 +134,14 @@ jobs:
             CONFERIR lume tempo foto
             CONFERIR ls /var/crash/*.core 2>/dev/null | wc -l | grep -qx ' *0'
         run: python3 -u tests/teste-pendrive.py ajustar conferir.log
+
+      # A sessão padrão: a senha na tela de login, o Plasma e o KWin de pé,
+      # o Konsole e o Dolphin abertos (as fotos vão nos registros).
+      - name: Entrar no Plasma
+        env:
+          LUME_KVM: "1"
+          LUME_TESTE_DIR: ${{ runner.temp }}/qemu
+        run: python3 -u tests/teste-pendrive.py desktop desktop.log
 
       - name: Juntar os registros
         if: always()
