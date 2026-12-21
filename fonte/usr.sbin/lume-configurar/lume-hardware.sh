@@ -133,6 +133,9 @@ acpiconf -i 0 >/dev/null 2>&1 && notebook=sim
 if [ "$notebook" = sim ]; then
 	if devinfo 2>/dev/null | grep -qE '^ *(hmt|hms|psm)[0-9]'; then
 		item ok "touchpad" "$(devinfo | grep -oE '(hmt|hms|psm)[0-9]+' | sort -u | tr '\n' ' ')"
+	elif devinfo -v 2>/dev/null | grep -qE 'PNP0C50|ACPI0C50'; then
+		item falha "touchpad" "touchpad I2C sem driver" \
+		    "tente: doas kldload ig4 iichid hmt (e mande o lume relatorio)"
 	else
 		item atencao "touchpad" "não encontrado"
 	fi

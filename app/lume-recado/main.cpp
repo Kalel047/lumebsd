@@ -2965,7 +2965,7 @@ public:
 
 	Janela()
 	{
-		setWindowTitle("Recado");
+		setWindowTitle("Recado (experimental)");
 		resize(900, 600);
 		auto *raiz = new QHBoxLayout(this);
 		raiz->setContentsMargins(0, 0, 0, 0);

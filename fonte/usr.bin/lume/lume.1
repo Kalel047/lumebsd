@@ -27,6 +27,10 @@
 .Nm
 .Cm recuperar
 .Nm
+.Cm relatorio
+.Op Cm hardware
+.Op Ar arquivo
+.Nm
 .Cm atributo
 .Ar arquivo ...
 .Op Ar nome Ns Op = Ns Ar valor ...
@@ -214,6 +218,27 @@ antes do resto do sistema subir: voltar para a versão anterior, voltar o
 sistema para uma foto da máquina do tempo, conferir o disco, atualizar e
 um terminal de root.
 As pastas pessoais não mudam.
+.It Cm relatorio
+Junta num arquivo de texto o que é preciso para entender um problema: as
+versões, o computador, o
+.Cm hardware ,
+os drivers carregados, a rede, a energia, os discos, as atualizações e o
+fim dos registros do vídeo e da sessão.
+Como root
+.Pq Ic doas lume relatorio
+entram também as mensagens do kernel, o
+.Pa /var/log/messages
+e a lista de USB.
+Não leva senhas nem arquivos pessoais; os endereços de rede e o nome da
+rede Wi-Fi saem trocados por x.
+O arquivo fica na pasta pessoal, com a data no nome.
+.Pp
+.Cm relatorio hardware
+grava a lista de teste deste computador, a de
+.Pa docs/hardware/
+no repositório do LumeBSD: a parte automática já preenchida e os itens
+para marcar à mão (vídeo, Wi-Fi, som, touchpad, suspender, monitor
+externo, impressora, atualização).
 .It Cm instalar
 Instala o LumeBSD num disco inteiro, a partir do pendrive: ZFS com
 ambientes de boot, criptografia GELI pedindo senha no boot, swap

@@ -1,7 +1,9 @@
 # Build completo: FreeBSD 15.1 + patches -> imagem do pendrive, testada no
 # QEMU. Roda quando você pede (Actions > Build completo > Run workflow) e
-# todo dia 1º do mês. Com "publicar", vira uma Release com a imagem.
-# Leva de 3 a 5 horas num runner do GitHub.
+# todo dia 1º do mês. Depois do build, o testar.yml instala a imagem num
+# disco e atualiza a versão anterior publicada para esta; com "publicar",
+# e só se os dois testes passarem, vira uma Release com a imagem.
+# Leva de 4 a 6 horas num runner do GitHub (os testes rodam lado a lado).
 name: Build completo
 
 on:
@@ -14,12 +16,13 @@ on:
       tag:
         description: "Tag da Release"
         type: string
-        default: "v3.0.0"
+        default: "v3.1.0"
   schedule:
     - cron: "23 5 1 * *"
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   build:
@@ -119,16 +122,11 @@ jobs:
             fumaca.log
           retention-days: 14
 
-      - name: Publicar a Release
-        if: ${{ inputs.publicar }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          # atualizacao.txt fica em releases/latest/download/, de onde o
-          # "lume atualizar" lê a versão nova.
-          # As novidades (que o app também mostra) e o guia do pendrive.
-          cat docs/novidades.md docs/release.md > notas-release.md
-          gh release create "${{ inputs.tag }}" "$IMG.xz" "$ISO_PUB" SHA256SUMS \
-              atualizacao/atualizacao.txt atualizacao/*.tar.zst atualizacao/*.md \
-              --target "$GITHUB_SHA" --title "LumeBSD $(cat VERSAO) \"Farol\"" \
-              --notes-file notas-release.md
+  # A instalação e a atualização da versão anterior, no QEMU; a Release só
+  # sai se as duas passarem (testar.yml, docs/ROTEIRO-BETA.md).
+  testar:
+    needs: build
+    uses: ./.github/workflows/testar.yml
+    with:
+      publicar: ${{ inputs.publicar == true }}
+      tag: ${{ inputs.tag || '' }}
