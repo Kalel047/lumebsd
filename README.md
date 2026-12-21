@@ -1,4 +1,4 @@
-# LumeBSD 2.0 "Farol"
+# LumeBSD 3.1 "Farol" (beta)
 
 [![Verificar](https://github.com/Kalel047/lumebsd/actions/workflows/verificar.yml/badge.svg)](https://github.com/Kalel047/lumebsd/actions/workflows/verificar.yml)
 [![Build completo](https://github.com/Kalel047/lumebsd/actions/workflows/build.yml/badge.svg)](https://github.com/Kalel047/lumebsd/actions/workflows/build.yml)
@@ -26,7 +26,7 @@ usava no Windows ou no Mac e abre um `.exe` com dois cliques.
    ---  (( ))  ---
      /   _|_   \
         /___\
-        |[_]|        LumeBSD 2.0
+        |[_]|        LumeBSD 3.1
         |===|        "Farol"
         |   |
         |===|
@@ -37,16 +37,31 @@ usava no Windows ou no Mac e abre um `.exe` com dois cliques.
    ~~   ~~~~   ~~
 ```
 
+## Beta
+
+O LumeBSD 3 está em **beta**: dá para usar no dia a dia, com arestas. Os
+recursos estão congelados até a 4.0, e as versões 3.x trazem correções e
+testes (o caminho até o meio da beta, em 31/12/2026, está em
+[docs/ROTEIRO-BETA.md](docs/ROTEIRO-BETA.md)). O que já se sabe que não
+funciona está em [docs/PROBLEMAS-CONHECIDOS.md](docs/PROBLEMAS-CONHECIDOS.md),
+e os computadores testados em [docs/hardware/](docs/hardware/). A sessão
+LumeBSD (o compositor), o Recado e o `lume-macho` são experimentais.
+
+Achou um problema? `doas lume relatorio` grava um arquivo com o que é
+preciso para entender; escreva no começo o que aconteceu e abra um relato
+nas [Issues](https://github.com/Kalel047/lumebsd/issues).
+
 ## Novidades
 
 | | |
 |---|---|
+| **A beta** (3.1) | os recursos congelados até a 4.0; cada versão é instalada num disco e atualizada a partir da anterior no QEMU antes de sair; `lume relatorio` junta o que é preciso para relatar um problema, e `lume relatorio hardware` grava a lista de teste do computador ([docs/hardware/](docs/hardware/)); o touchpad I2C dos notebooks novos; o que é experimental diz isso |
 | **Identidade própria** (2.0) | o farol do LumeBSD no boot, na abertura da sessão, no login, no botão do menu e em "Sobre o sistema"; a decoração de janelas **Papel** |
 | **Abas de janelas** (2.0) | como no BeOS: **Ctrl+Meta+E** empilha janelas no mesmo lugar, com uma aba para cada uma na barra de título |
 | **Atributos nos arquivos** (2.0) | etiquetas, nota, comentário e atributos seus gravados no arquivo (`lume atributo`); editar no botão direito do Dolphin, procurar e salvar a consulta num `.consulta` |
 | **Mercados do LumeBSD** (2.2) | um terminal de mercados numa linha de comando (`PETR4 G`, `VALE3 REL`, `MUNDO`): cotações (cripto e ações dos EUA em tempo real), gráficos, ficha, balanços (CVM e SEC), triagem das companhias da B3, opções com volatilidade implícita, economia (Banco Central e Focus), câmbio, correlações, o ativo oposto, as relações entre empresas com os valores que elas declaram (contratos com partes relacionadas na CVM, clientes no relatório anual da SEC), aviões e navios no mapa, notícias, carteira, alertas, ordens (simulador e corretora Alpaca), conversa, Tesouro Direto e calculadora de títulos |
 | **Páginas** (2.2) | o editor de texto do LumeBSD, com a cara do Pages: a folha na tela página por página, o painel de formatação, modelos de trabalho acadêmico (ABNT), plano de aula, relatório, carta e currículo; abre e salva **.docx** e **.odt** e exporta PDF |
-| **LumeBSD 3.0** | os programas da caixa imprimem, escolhem a cor e abrem links pelo sistema; brilho automático pela luz ambiente; **chamadas de voz** no Recado pela rede local e recados pelo **rádio LoRa**, longe e sem internet; **vários monitores** e a **escala fracionária** (1,5) na sessão LumeBSD; nas Finanças, os **investimentos** de renda fixa lado a lado; nos Mercados, a **carteira** com o preço médio, o imposto do mês das ações e os gráficos |
+| **Os cinco do roteiro** (3.0) | os programas da caixa imprimem, escolhem a cor e abrem links pelo sistema; brilho automático pela luz ambiente; **chamadas de voz** no Recado pela rede local e recados pelo **rádio LoRa**, longe e sem internet; **vários monitores** e a **escala fracionária** (1,5) na sessão LumeBSD; nas Finanças, os **investimentos** de renda fixa lado a lado; nos Mercados, a **carteira** com o preço médio, o imposto do mês das ações e os gráficos |
 | **Avisos do sistema e o seletor de arquivos** (2.13) | a bateria fraca, a tampa, o pendrive, o disco cheio e o computador quente viram avisos e rodam os seus ganchos (`lume-eventos`); nos programas da caixa, "Abrir" e "Salvar" mostram todas as suas pastas e só o arquivo escolhido entra |
 | **Recado, fase 2** (2.12) | fotos e arquivos de até 20 MB, grupos de até 50 pessoas (uma turma, uma equipe) e o cartão em código QR |
 | **Recado** (2.11) | o mensageiro do LumeBSD, pelo **PIN** como no BlackBerry: pela rede local (mesmo sem internet), de mão em mão (os contatos levam os recados, fechados) ou por um correio na internet; cifrado de ponta a ponta, com a chave trocando toda semana e o número de segurança para conferir |
@@ -85,7 +100,7 @@ usava no Windows ou no Mac e abre um `.exe` com dois cliques.
 
 ### 1. Gravar
 
-Baixe `LumeBSD-2.0-Farol-pendrive.img.xz` (ou a `LumeBSD-2.0-Farol.iso`) das
+Baixe `LumeBSD-3.1-Farol-pendrive.img.xz` (ou a `LumeBSD-3.1-Farol.iso`) das
 [Releases](https://github.com/Kalel047/lumebsd/releases) (ou do último
 [Build completo](https://github.com/Kalel047/lumebsd/actions/workflows/build.yml),
 em "Artifacts"), confira o SHA256 com o `SHA256SUMS` que vem junto, extraia
@@ -93,7 +108,7 @@ em "Artifacts"), confira o SHA256 com o `SHA256SUMS` que vem junto, extraia
 
 - **Windows**: [Rufus](https://rufus.ie), escolha a imagem e, quando ele
   perguntar, **modo DD**.
-- **Linux/FreeBSD**: `dd if=LumeBSD-2.0-Farol-pendrive.img of=/dev/SEU_PENDRIVE bs=1M`
+- **Linux/FreeBSD**: `dd if=LumeBSD-3.1-Farol-pendrive.img of=/dev/SEU_PENDRIVE bs=1M`
 
 A `.iso` serve para gravar num DVD, abrir numa máquina virtual (VirtualBox,
 VMware, QEMU, GNOME Boxes) ou num pendrive com o Ventoy; também pode ser
@@ -588,7 +603,7 @@ O script clona o FreeBSD `releng/15.1`, aplica os patches, compila
 userland e kernel `LUME`, instala num diretório de staging sem precisar de
 root, baixa os pacotes essenciais do repositório trimestral do FreeBSD
 (conferindo os hashes), compila os apps contra o `qt6-base`
-do FreeBSD e gera `LumeBSD-2.0-Farol-pendrive.img`, a `LumeBSD-2.0-Farol.iso` e, em `atualizacao/`, o
+do FreeBSD e gera `LumeBSD-3.1-Farol-pendrive.img`, a `LumeBSD-3.1-Farol.iso` e, em `atualizacao/`, o
 pacote de atualização com o índice e as novidades (`docs/novidades.md`).
 Leva várias horas numa máquina de 2 núcleos (o world é a parte longa).
 
