@@ -10,7 +10,12 @@
 //   - pela internet, por um correio (um lume-recado --correio numa máquina
 //     que a internet alcança: guarda os envelopes até o destino buscar);
 //   - de mão em mão: os contatos carregam os envelopes dos outros
-//     (cifrados) e os entregam quando encontram o destino ou o correio.
+//     (cifrados) e os entregam quando encontram o destino ou o correio;
+//   - pelo rádio LoRa (915 MHz, sem licença): os recados curtos vão longe,
+//     sem internet nem rede (veja lora.h).
+//
+// E as chamadas de voz, na rede local, direto entre as duas máquinas, com o
+// som cifrado de ponta a ponta (veja voz.h).
 //
 // A criptografia e os formatos estão em ../comum/recado.h. Qt sem moc.
 //
@@ -23,10 +28,14 @@
 //   lume-recado perto [SEGUNDOS] | adicionar-perto PIN
 //   lume-recado correio [ENDEREÇO:PORTA CARTÃO-DO-CORREIO | nenhum]
 //   lume-recado ser-correio [PORTA | nao] | sincronizar | estado
+//   lume-recado ligar PIN | atender | recusar | desligar | mudo [sim|nao] | chamada
+//   lume-recado lora [DISPOSITIVO [VELOCIDADE [TAXA [USO]]] | nao]
 //   lume-recado --autoteste         confere a criptografia
 
 #include "../comum/qr.h"
 #include "../comum/recado.h"
+#include "lora.h"
+#include "voz.h"
 
 #include <QApplication>
 #include <QClipboard>
@@ -63,6 +72,7 @@
 #include <QSaveFile>
 #include <QScrollBar>
 #include <QSet>
+#include <QSocketNotifier>
 #include <QSplitter>
 #include <QStandardPaths>
 #include <QStyleFactory>
@@ -377,6 +387,55 @@ public:
 	QHash<QByteArray, QPair<qint64, int>> enviosPorDia; // Ed do remetente -> (dia, quantos)
 	bool soCorreio = false; // lume-recado --correio
 
+	// A chamada de voz (uma por vez).
+	struct Chamada {
+		QByteArray id, contato; // contato: o id
+		QString estado;         // chamando, tocando, em-curso (vazio: nenhuma)
+		bool euChamei = false, tocandoLa = false;
+		Sessao *sessao = nullptr; // o canal da chamada
+		QByteArray minhaChave, outraChave;
+		int udp = -1;
+		quint16 outraPorta = 0;
+		qint64 desde = 0, atendida = 0; // ms
+		std::unique_ptr<voz::Midia> midia;
+		QString entrada, saida;
+	} chamada;
+	QTimer relogioChamada;
+	QString ligar(Contato &c);
+	void tratarVoz(Sessao *s, const QByteArray &d);
+	void vozPronta(Sessao *s);
+	void mandarVoz(int pedido, const QByteArray &resto = {});
+	QString atender();
+	void comecarMidia();
+	void encerrarChamada(const QString &porque, int avisarOutro);
+	void sessaoDaChamadaCaiu();
+	QJsonObject estadoChamada();
+
+	// O rádio LoRa.
+	struct Radio {
+		QString dispositivo;
+		int velocidade = 9600, taxa = 2400, uso = 10; // bit/s da serial, bit/s no ar, % do tempo
+		int fd = -1;
+		QSocketNotifier *notif = nullptr;
+		lora::Leitor leitor;
+		lora::Montador montador;
+		QList<QByteArray> fila;   // os quadros esperando a vez
+		qint64 janela = 0;        // o começo da hora contada (ms)
+		qint64 noAr = 0;          // ms no ar nesta hora
+		QHash<QByteArray, QPair<qint64, int>> tentativas; // envelope -> (a última, quantas)
+		int quadrosMandados = 0, quadrosRecebidos = 0, recebidos = 0, entregues = 0;
+		QString erro;
+		QTimer envio;
+	} radio;
+	bool ligarRadio(QString *erro);
+	void desligarRadio();
+	void lerRadio();
+	void radioPreparar();
+	void radioMandar();
+	void tratarQuadroRadio(const QByteArray &q);
+	void entreguePeloRadio(const QByteArray &id);
+	QJsonObject estadoRadio() const;
+
 	QTcpServer rede, correioServidor;
 	QUdpSocket anuncio;
 	quint16 portaRede = 0, portaAnuncio = 0;
@@ -460,6 +519,7 @@ public:
 	QByteArray outroEd, outroId;
 	bool mandeiFim = false, recebiFim = false, pronta = false;
 	bool fica = false; // a conexão com o meu correio fica aberta (ele avisa)
+	bool chamada = false; // o canal de uma chamada de voz (fica aberto)
 	QSet<QByteArray> esperandoRecebi;
 	QTimer limite, ping;
 
@@ -491,8 +551,10 @@ public:
 		limite.stop();
 		ping.stop();
 		// A conexão com o meu correio caiu: tenta de novo em uns 10 s.
-		if (fica && cliente)
+		if (fica && cliente && papel == CORREIO_CLIENTE)
 			sv->tentouCorreio = agora() - 50;
+		if (sv->chamada.sessao == this)
+			sv->sessaoDaChamadaCaiu();
 		s->disconnect();
 		s->close();
 		s->deleteLater();
@@ -529,6 +591,8 @@ public:
 				ping.start(240000);
 			}
 			mandarTenho();
+			if (chamada)
+				sv->vozPronta(this);
 		}
 		// O correio espera o cliente (o dono da caixa pode ficar conectado).
 		if (papel == CORREIO_SERVIDOR && pronta)
@@ -671,6 +735,10 @@ public:
 		case Q_FIM:
 			recebiFim = true;
 			break;
+		case Q_VOZ:
+			if (papel == PAR)
+				sv->tratarVoz(this, d);
+			break;
 		default:
 			break;
 		}
@@ -744,6 +812,10 @@ public:
 Servico::~Servico()
 {
 	fecharTudo();
+	chamada.midia.reset();
+	chamada.sessao = nullptr;
+	chamada.estado.clear();
+	desligarRadio();
 	while (!sessoes.isEmpty())
 		sessoes.first()->fechar({});
 }
@@ -773,6 +845,11 @@ void Servico::carregar()
 	meuCorreio = p["correio"].toString();
 	meuCorreioEd = deb64(p["correio_ed"]);
 	portaCorreioServida = quint16(p["ser_correio"].toInt());
+	const QJsonObject lo = p["lora"].toObject();
+	radio.dispositivo = lo["dispositivo"].toString();
+	radio.velocidade = lo["velocidade"].toInt(9600);
+	radio.taxa = lo["taxa"].toInt(2400);
+	radio.uso = lo["uso"].toInt(10);
 	for (const QJsonValue &v : QJsonDocument::fromJson(ler(eu.pasta + "/contatos.json")).array()) {
 		const QJsonObject o = v.toObject();
 		Contato c;
@@ -888,6 +965,9 @@ void Servico::salvarContatos()
 	gravar(eu.pasta + "/contatos.json", QJsonDocument(a).toJson(), true);
 	QJsonObject p{{"nome", nome}, {"correio", meuCorreio}, {"correio_ed", b64(meuCorreioEd)},
 		      {"ser_correio", int(portaCorreioServida)}};
+	if (!radio.dispositivo.isEmpty())
+		p["lora"] = QJsonObject{{"dispositivo", radio.dispositivo}, {"velocidade", radio.velocidade},
+					{"taxa", radio.taxa}, {"uso", radio.uso}};
 	gravar(eu.pasta + "/perfil.json", QJsonDocument(p).toJson(), true);
 }
 
@@ -1700,6 +1780,465 @@ void Servico::sincronizarTudo(bool forcado)
 	// ele (paraOferecer olha o correio do destino).
 }
 
+// --- as chamadas de voz -------------------------------------------------------
+//
+// O canal da chamada é uma sessão do Recado entre os dois (a do chamador fica
+// aberta até o fim). Os pedidos (Q_VOZ): pedido (1) | a chamada (16) | ...
+//   CONVIDAR  chave (32) | porta UDP (2)      do chamador
+//   TOCANDO                                   a chamada chegou, está tocando
+//   ATENDER   chave (32) | porta UDP (2)      de quem atende
+//   RECUSAR | DESLIGAR | OCUPADO
+
+enum PedidoVoz : uint8_t { V_CONVIDAR = 1, V_TOCANDO = 2, V_ATENDER = 3, V_RECUSAR = 4, V_DESLIGAR = 5, V_OCUPADO = 6 };
+
+QString duracao(qint64 ms)
+{
+	const qint64 s = ms / 1000;
+	return s >= 3600 ? QString("%1:%2:%3").arg(s / 3600).arg((s / 60) % 60, 2, 10, QChar('0')).arg(s % 60, 2, 10, QChar('0'))
+			 : QString("%1:%2").arg(s / 60).arg(s % 60, 2, 10, QChar('0'));
+}
+
+void notificar(const QString &titulo, const QString &texto, bool urgente = false)
+{
+	if (!qEnvironmentVariableIsSet("LUME_RECADO_SEM_AVISO") && !QStandardPaths::findExecutable("notify-send").isEmpty())
+		QProcess::startDetached("notify-send", {"-a", "Recado", "-i", "lume-recado", "-u", urgente ? "critical" : "normal",
+							 titulo, texto.left(200)});
+}
+
+void Servico::mandarVoz(int pedido, const QByteArray &resto)
+{
+	if (chamada.sessao && chamada.sessao->sock && chamada.sessao->pronta)
+		chamada.sessao->mandar(Q_VOZ, QByteArray(1, char(pedido)) + chamada.id + resto);
+}
+
+QString Servico::ligar(Contato &c)
+{
+	if (!chamada.estado.isEmpty())
+		return "já há uma chamada";
+	if (!c.perto() || c.endereco.lastIndexOf(':') < 0)
+		return c.nome + " não está na rede local (a chamada de voz é só na rede local)";
+	const int dp = c.endereco.lastIndexOf(':');
+	chamada = {};
+	chamada.id = aleatorio(16);
+	chamada.contato = c.id;
+	chamada.euChamei = true;
+	chamada.minhaChave = aleatorio(32);
+	chamada.estado = "chamando";
+	chamada.desde = agoraMs();
+	// O canal: uma sessão com o contato, que fica aberta.
+	auto *s = new QTcpSocket;
+	novaSessao(s, true, PAR, c.ed);
+	Sessao *x = sessoes.last();
+	x->fica = true;
+	x->chamada = true;
+	chamada.sessao = x;
+	s->connectToHost(c.endereco.left(dp), quint16(c.endereco.mid(dp + 1).toUInt()));
+	relogioChamada.start(1000);
+	diz("ligando para %1", c.nome);
+	avisar({{"evento", "chamada"}});
+	return {};
+}
+
+// A sessão do chamador ficou pronta: o convite.
+void Servico::vozPronta(Sessao *s)
+{
+	if (chamada.sessao != s || !chamada.euChamei || chamada.estado != "chamando" || chamada.udp >= 0)
+		return;
+	quint16 porta = 0;
+	const bool v6 = s->sock->peerAddress().protocol() == QAbstractSocket::IPv6Protocol &&
+			!s->sock->peerAddress().toIPv4Address();
+	chamada.udp = voz::abrirUdp(v6, &porta);
+	if (chamada.udp < 0)
+		return encerrarChamada("sem porta para o som", 4);
+	mandarVoz(V_CONVIDAR, chamada.minhaChave + char(porta >> 8) + char(porta & 0xff));
+}
+
+void Servico::tratarVoz(Sessao *s, const QByteArray &d)
+{
+	if (d.size() < 17)
+		return;
+	const int pedido = quint8(d[0]);
+	const QByteArray id = d.mid(1, 16), resto = d.mid(17);
+	if (pedido == V_CONVIDAR) {
+		if (resto.size() < 34 || !ehContato(s->outroEd))
+			return;
+		if (!chamada.estado.isEmpty()) {
+			// Ocupado (com outra chamada): diz, e não mexe na que há.
+			s->mandar(Q_VOZ, QByteArray(1, char(V_OCUPADO)) + id);
+			return;
+		}
+		chamada = {};
+		chamada.id = id;
+		chamada.contato = s->outroId;
+		chamada.outraChave = resto.left(32);
+		chamada.outraPorta = quint16((quint8(resto[32]) << 8) | quint8(resto[33]));
+		chamada.estado = "tocando";
+		chamada.desde = agoraMs();
+		chamada.sessao = s;
+		s->chamada = true;
+		s->fica = true;
+		s->limite.stop();
+		mandarVoz(V_TOCANDO);
+		relogioChamada.start(1000);
+		const QString quem = nomeDe(s->outroId);
+		diz("%1 está ligando", quem);
+		avisar({{"evento", "chamada"}});
+		notificar(quem + " está ligando", "Abra o Recado para atender.", true);
+		return;
+	}
+	if (chamada.estado.isEmpty() || id != chamada.id || chamada.sessao != s)
+		return;
+	if (pedido == V_TOCANDO && chamada.euChamei) {
+		chamada.tocandoLa = true;
+		avisar({{"evento", "chamada"}});
+	} else if (pedido == V_ATENDER && chamada.euChamei && chamada.estado == "chamando") {
+		if (resto.size() < 34)
+			return;
+		chamada.outraChave = resto.left(32);
+		chamada.outraPorta = quint16((quint8(resto[32]) << 8) | quint8(resto[33]));
+		comecarMidia();
+	} else if (pedido == V_RECUSAR) {
+		encerrarChamada("recusada", 0);
+	} else if (pedido == V_OCUPADO) {
+		encerrarChamada("ocupado", 0);
+	} else if (pedido == V_DESLIGAR) {
+		encerrarChamada("desligada", 0);
+	}
+}
+
+QString Servico::atender()
+{
+	if (chamada.estado != "tocando" || chamada.euChamei || !chamada.sessao || !chamada.sessao->sock)
+		return "nenhuma chamada tocando";
+	quint16 porta = 0;
+	const QHostAddress a = chamada.sessao->sock->peerAddress();
+	chamada.udp = voz::abrirUdp(a.protocol() == QAbstractSocket::IPv6Protocol && !a.toIPv4Address(), &porta);
+	if (chamada.udp < 0)
+		return "sem porta para o som";
+	chamada.minhaChave = aleatorio(32);
+	mandarVoz(V_ATENDER, chamada.minhaChave + char(porta >> 8) + char(porta & 0xff));
+	comecarMidia();
+	return {};
+}
+
+void Servico::comecarMidia()
+{
+	if (!chamada.sessao || !chamada.sessao->sock || chamada.udp < 0)
+		return encerrarChamada("a conexão caiu", 4);
+	QHostAddress a = chamada.sessao->sock->peerAddress();
+	sockaddr_storage o{};
+	socklen_t t = 0;
+	bool ok = false;
+	const quint32 v4 = a.toIPv4Address(&ok);
+	if (ok && v4) {
+		// O socket UDP é IPv4 quando o outro lado é IPv4.
+		auto *e = reinterpret_cast<sockaddr_in *>(&o);
+		e->sin_family = AF_INET;
+		e->sin_port = htons(chamada.outraPorta);
+		e->sin_addr.s_addr = htonl(v4);
+		t = sizeof(sockaddr_in);
+	} else {
+		auto *e = reinterpret_cast<sockaddr_in6 *>(&o);
+		e->sin6_family = AF_INET6;
+		e->sin6_port = htons(chamada.outraPorta);
+		const Q_IPV6ADDR x = a.toIPv6Address();
+		memcpy(&e->sin6_addr, &x, 16);
+		e->sin6_scope_id = a.scopeId().toUInt();
+		t = sizeof(sockaddr_in6);
+	}
+	const auto k = chamada.euChamei ? voz::chaves(chamada.id, chamada.minhaChave, chamada.outraChave)
+					: voz::chaves(chamada.id, chamada.outraChave, chamada.minhaChave);
+	std::string ce, cs;
+	auto entrada = voz::abrirEntrada(&ce);
+	auto saida = voz::abrirSaida(&cs);
+	chamada.entrada = QString::fromStdString(ce);
+	chamada.saida = QString::fromStdString(cs);
+	chamada.midia = std::make_unique<voz::Midia>(chamada.udp, o, t, chamada.id,
+						     chamada.euChamei ? k.first : k.second,
+						     chamada.euChamei ? k.second : k.first, std::move(entrada), std::move(saida));
+	chamada.udp = -1; // agora é da mídia
+	chamada.estado = "em-curso";
+	chamada.atendida = agoraMs();
+	diz("chamada em curso: %1", chamada.entrada + " -> " + chamada.saida);
+	avisar({{"evento", "chamada"}});
+}
+
+// avisarOutro: 0 não; um pedido (V_RECUSAR, V_DESLIGAR) para mandar antes.
+void Servico::encerrarChamada(const QString &porque, int avisarOutro)
+{
+	if (chamada.estado.isEmpty())
+		return;
+	if (avisarOutro == 3 || avisarOutro == 4)
+		mandarVoz(avisarOutro == 3 ? V_RECUSAR : V_DESLIGAR);
+	const QByteArray conversa = chamada.contato;
+	QString linha;
+	if (chamada.atendida)
+		linha = (chamada.euChamei ? "Você ligou · " : "Chamada recebida · ") + duracao(agoraMs() - chamada.atendida);
+	else if (chamada.euChamei)
+		linha = "Você ligou · " + porque;
+	else
+		linha = porque == "recusada" ? QString("Chamada recusada") : QString("Chamada perdida");
+	if (!chamada.atendida && !chamada.euChamei && porque != "recusada")
+		notificar("Chamada perdida", nomeDe(conversa));
+	chamada.midia.reset(); // (espera a thread do som e fecha o UDP)
+	if (chamada.udp >= 0)
+		close(chamada.udp);
+	Sessao *x = chamada.sessao;
+	chamada = {};
+	relogioChamada.stop();
+	if (x && sessoes.contains(x)) {
+		x->chamada = false;
+		x->fica = false;
+		// Quem chamou fecha o canal (dá tempo de o último pedido sair).
+		if (x->cliente && x->sock) {
+			x->sock->flush();
+			QTcpSocket *so = x->sock;
+			QTimer::singleShot(300, so, [this, x] {
+				if (sessoes.contains(x))
+					x->fechar({});
+			});
+		} else if (x->sock) {
+			x->limite.start(30000);
+		}
+	}
+	avisoNaConversa(conversa, linha);
+	diz("chamada: %1", porque);
+	avisar({{"evento", "chamada"}});
+	avisar({{"evento", "mudou"}});
+}
+
+void Servico::sessaoDaChamadaCaiu()
+{
+	chamada.sessao = nullptr;
+	// O som pode seguir um pouco sem o canal; sem ele, a chamada acaba.
+	QTimer::singleShot(0, &relogioChamada, [this] {
+		encerrarChamada(chamada.atendida ? "a conexão caiu" : "não completou", 0);
+	});
+}
+
+QJsonObject Servico::estadoChamada()
+{
+	if (chamada.estado.isEmpty())
+		return {{"ok", true}, {"estado", ""}};
+	QJsonObject r{{"ok", true}, {"estado", chamada.estado}, {"pin", pinDe(chamada.contato)},
+		      {"nome", nomeDe(chamada.contato)}, {"eu_chamei", chamada.euChamei},
+		      {"tocando_la", chamada.tocandoLa}};
+	if (chamada.midia) {
+		const voz::Midia &m = *chamada.midia;
+		r["duracao"] = duracao(agoraMs() - chamada.atendida);
+		r["mudo"] = bool(m.mudo);
+		r["enviados"] = double(m.enviados.load());
+		r["recebidos"] = double(m.recebidos.load());
+		r["perdidos"] = double(m.perdidos.load());
+		r["recusados"] = double(m.recusados.load());
+		r["atraso_ms"] = m.atrasoMs();
+		r["nivel_entrada"] = double(m.nivelEntrada.load());
+		r["nivel_saida"] = double(m.nivelSaida.load());
+		r["entrada"] = chamada.entrada;
+		r["saida"] = chamada.saida;
+	}
+	return r;
+}
+
+// --- o rádio LoRa ----------------------------------------------------------------
+
+bool Servico::ligarRadio(QString *erro)
+{
+	desligarRadio();
+	radio.fd = lora::abrirSerial(radio.dispositivo, radio.velocidade, erro);
+	if (radio.fd < 0) {
+		radio.erro = *erro;
+		return false;
+	}
+	radio.erro.clear();
+	radio.notif = new QSocketNotifier(radio.fd, QSocketNotifier::Read);
+	QObject::connect(radio.notif, &QSocketNotifier::activated, radio.notif, [this] { lerRadio(); });
+	radio.janela = agoraMs();
+	radio.noAr = 0;
+	diz("o rádio: %1", radio.dispositivo);
+	return true;
+}
+
+void Servico::desligarRadio()
+{
+	delete radio.notif;
+	radio.notif = nullptr;
+	if (radio.fd >= 0)
+		close(radio.fd);
+	radio.fd = -1;
+	radio.fila.clear();
+	radio.envio.stop();
+}
+
+void Servico::lerRadio()
+{
+	char b[4096];
+	for (;;) {
+		const ssize_t n = read(radio.fd, b, sizeof b);
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n <= 0) {
+			if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK)) {
+				// O rádio saiu da USB: tenta abrir de novo no próximo ciclo.
+				radio.erro = n == 0 ? QString("o rádio fechou") : QString::fromLocal8Bit(strerror(errno));
+				diz("o rádio: %1", radio.erro);
+				desligarRadio();
+			}
+			return;
+		}
+		for (const QByteArray &q : radio.leitor.dar(QByteArray(b, int(n)))) {
+			radio.quadrosRecebidos++;
+			tratarQuadroRadio(q);
+		}
+	}
+}
+
+// Escolhe o que mandar pelo rádio: os meus envelopes pequenos, para
+// contatos fora da rede local, que ninguém ainda levou; um de cada vez,
+// e de novo a cada 5 minutos (até 6 vezes) enquanto o "recebi" não vem.
+void Servico::radioPreparar()
+{
+	if (radio.dispositivo.isEmpty())
+		return;
+	if (radio.fd < 0) {
+		QString e;
+		if (!ligarRadio(&e))
+			return;
+	}
+	if (!radio.fila.isEmpty() || radio.envio.isActive())
+		return;
+	const qint64 t = agoraMs();
+	const int msRepetir = qEnvironmentVariableIntValue("LUME_RECADO_LORA_REPETIR");
+	const qint64 repetir = msRepetir > 0 ? msRepetir : 300000;
+	const Guardado *melhor = nullptr;
+	for (auto &[id, g] : guardados) {
+		if (!g.meu || g.expira * 1000 < t || g.dados.size() > lora::MAX_ENVELOPE || !g.comQuem.isEmpty())
+			continue;
+		auto c = contatos.find(g.destino);
+		if (c == contatos.end() || c->second.perto())
+			continue;
+		const auto tt = radio.tentativas.value(id, {0, 0});
+		if (tt.second >= 6 || (tt.second > 0 && t - tt.first < repetir))
+			continue;
+		// O mais antigo primeiro (a ordem da conversa).
+		if (!melhor || g.expira < melhor->expira)
+			melhor = &g;
+	}
+	if (!melhor)
+		return;
+	auto &tt = radio.tentativas[melhor->id];
+	tt = {t, tt.second + 1};
+	radio.fila += lora::pedacos(melhor->dados, melhor->id);
+	diz("o rádio: um envelope para %1", pinDe(melhor->destino) + QString(" (%1 bytes, vez %2)").arg(melhor->dados.size()).arg(tt.second));
+	radioMandar();
+}
+
+// Um quadro, se o rádio está livre e a hora ainda tem tempo no ar.
+void Servico::radioMandar()
+{
+	if (radio.fd < 0 || radio.fila.isEmpty())
+		return;
+	const qint64 t = agoraMs();
+	if (t - radio.janela >= 3600000) {
+		radio.janela = t;
+		radio.noAr = 0;
+	}
+	const QByteArray q = radio.fila.first();
+	const int ar = lora::tempoNoAr(q.size(), radio.taxa);
+	if (radio.noAr + ar > qint64(radio.uso) * 36000) {
+		// Passou do tempo no ar desta hora: espera a próxima.
+		radio.envio.start(int(qMin<qint64>(3600000 - (t - radio.janela) + 100, 600000)));
+		return;
+	}
+	const ssize_t n = write(radio.fd, q.constData(), size_t(q.size()));
+	if (n != q.size()) {
+		// O rádio não aceitou agora: tenta daqui a pouco.
+		radio.envio.start(200);
+		return;
+	}
+	radio.fila.removeFirst();
+	radio.noAr += ar;
+	radio.quadrosMandados++;
+	// O próximo depois deste sair do ar, mais um intervalo ao acaso (dois
+	// rádios que começam juntos não se pisam toda vez).
+	radio.envio.start(ar + 40 + int(quint8(aleatorio(1)[0])) % 160);
+}
+
+void Servico::tratarQuadroRadio(const QByteArray &q)
+{
+	const char tipo = q[3];
+	if (tipo == lora::TIPO_PEDACO) {
+		const QByteArray env = radio.montador.dar(q, agora());
+		if (env.isEmpty() || !pareceEnvelope(env) || destinoDe(env) != eu.id)
+			return; // (os dos outros não: o rádio não leva de mão em mão)
+		const QByteArray id = idEnvelope(env);
+		if (id.left(8) != q.mid(4, 8))
+			return;
+		bool guardou = vistosEnv.contains(id);
+		if (!guardou)
+			receberEnvelope(env, {}, &guardou);
+		if (!guardou)
+			return;
+		radio.recebidos++;
+		// O recebi, assinado (antes de tudo o que está na fila).
+		const QByteArray sig = assinar(eu.ed.secreta, QByteArray("lume-recado lora recebi") + id);
+		radio.fila.prepend(lora::slip(lora::quadro(lora::TIPO_RECEBI, id + sig)));
+		diz("o rádio: chegou um envelope (%1 bytes)", QString::number(env.size()));
+		if (!radio.envio.isActive())
+			radioMandar();
+	} else if (tipo == lora::TIPO_RECEBI && q.size() == 4 + 16 + 64) {
+		const QByteArray id = q.mid(4, 16), sig = q.mid(20, 64);
+		auto g = guardados.find(id);
+		if (g == guardados.end() || !g->second.meu)
+			return;
+		auto c = contatos.find(g->second.destino);
+		if (c == contatos.end() || !conferir(c->second.ed, QByteArray("lume-recado lora recebi") + id, sig))
+			return;
+		entreguePeloRadio(id);
+	}
+}
+
+// O destino disse (assinado) que recebeu: saiu (✓), e não vai mais.
+void Servico::entreguePeloRadio(const QByteArray &id)
+{
+	auto i = guardados.find(id);
+	if (i == guardados.end())
+		return;
+	const QString h = hex(id);
+	for (auto &[cid, linhas] : conversas)
+		for (Linha &l : linhas)
+			if (l.minha && l.pendentes.removeAll(h)) {
+				if (l.pendentes.isEmpty() && l.estado == "saiu")
+					l.estado = "enviada";
+				salvarConversa(cid);
+			}
+	vistosEnv[id] = i->second.expira;
+	guardados.erase(i);
+	radio.tentativas.remove(id);
+	radio.entregues++;
+	// (Se a fila ainda tem pedaços dele, que saiam: o outro já tem; tanto faz.)
+	salvarGuardados();
+	avisar({{"evento", "mudou"}});
+	diz("o rádio: entregue %1", h);
+	QTimer::singleShot(0, &radio.envio, [this] { radioPreparar(); });
+}
+
+QJsonObject Servico::estadoRadio() const
+{
+	if (radio.dispositivo.isEmpty())
+		return {{"ok", true}, {"dispositivo", ""}};
+	int esperando = 0;
+	for (auto &[id, g] : guardados)
+		if (g.meu && g.dados.size() <= lora::MAX_ENVELOPE && radio.tentativas.contains(id))
+			esperando++;
+	return {{"ok", true}, {"dispositivo", radio.dispositivo}, {"aberto", radio.fd >= 0}, {"falha", radio.erro},
+		{"velocidade", radio.velocidade}, {"taxa", radio.taxa}, {"uso", radio.uso},
+		{"no_ar_ms", double(radio.noAr)}, {"quadros_mandados", radio.quadrosMandados},
+		{"quadros_recebidos", radio.quadrosRecebidos}, {"quadros_ruins", radio.leitor.ruins},
+		{"recebidos", radio.recebidos}, {"entregues", radio.entregues}, {"esperando", esperando},
+		{"fila", int(radio.fila.size())}};
+}
+
 // --- o anúncio na rede local ----------------------------------------------------
 //
 //   "LRA1" | marca do dia (16) | porta TCP (2) | visível (1) [| cartão]
@@ -1858,7 +2397,28 @@ bool Servico::iniciar(QString *erro)
 		limpar();
 		anunciar();
 		sincronizarTudo(false);
+		radioPreparar();
 	});
+	// A chamada: sem som do outro lado por 15 s, caiu; ninguém atendeu em 45 s.
+	QObject::connect(&relogioChamada, &QTimer::timeout, &relogioChamada, [this] {
+		if (chamada.estado.isEmpty())
+			return relogioChamada.stop();
+		const qint64 t = agoraMs();
+		if (chamada.estado != "em-curso" && t - chamada.desde > 45000)
+			return encerrarChamada(chamada.euChamei ? "ninguém atendeu" : "perdida", 4);
+		if (chamada.midia && t - chamada.atendida > 15000 &&
+		    voz::agoraNs() - chamada.midia->ultimoPacoteNs.load() > 15000000000LL)
+			return encerrarChamada("o som não chegou", 4);
+		avisar({{"evento", "chamada"}});
+	});
+	// O rádio: um quadro por vez, no ritmo dele.
+	radio.envio.setSingleShot(true);
+	QObject::connect(&radio.envio, &QTimer::timeout, &radio.envio, [this] { radioMandar(); });
+	if (!radio.dispositivo.isEmpty()) {
+		QString e;
+		if (!ligarRadio(&e))
+			diz("o rádio: %1", e);
+	}
 	QTimer::singleShot(200, [this] {
 		limpar();
 		anunciar();
@@ -1886,7 +2446,8 @@ QJsonObject Servico::comando(const QJsonObject &c)
 			{"correio", meuCorreio}, {"ser_correio", int(portaCorreioServida)},
 			{"cartao_correio", portaCorreioServida ? cartaoCorreio(eu.ed.publica) : QString()},
 			{"visivel", qMax<qint64>(0, visivelAte - agora())}, {"perto", perto}, {"porta", int(portaRede)},
-			{"carregando", carregando}, {"esperando", esperando}};
+			{"carregando", carregando}, {"esperando", esperando}, {"chamada", estadoChamada()},
+			{"lora", estadoRadio()}};
 	}
 	if (cmd == "contatos") {
 		QJsonArray a;
@@ -1934,6 +2495,7 @@ QJsonObject Servico::comando(const QJsonObject &c)
 			r["pin"] = k->pin();
 			r["pendente"] = k->pendente;
 			r["numero"] = numeroSeguranca(eu.id, k->id);
+			r["perto"] = k->perto();
 		} else {
 			return erro("PIN desconhecido");
 		}
@@ -2176,7 +2738,56 @@ QJsonObject Servico::comando(const QJsonObject &c)
 	if (cmd == "sincronizar") {
 		anunciar();
 		sincronizarTudo(true);
+		radioPreparar();
 		return {{"ok", true}};
+	}
+	if (cmd == "ligar") {
+		Contato *k = contatoPorPin(c["pin"].toString());
+		if (!k || k->pendente || k->soGrupo)
+			return erro("não é um contato");
+		const QString e = ligar(*k);
+		if (!e.isEmpty())
+			return erro(e);
+		return estadoChamada();
+	}
+	if (cmd == "atender") {
+		const QString e = atender();
+		if (!e.isEmpty())
+			return erro(e);
+		return estadoChamada();
+	}
+	if (cmd == "recusar" || cmd == "desligar") {
+		if (chamada.estado.isEmpty())
+			return erro("nenhuma chamada");
+		encerrarChamada(cmd == "recusar" && chamada.estado == "tocando" ? "recusada" : "desligada",
+				cmd == "recusar" && chamada.estado == "tocando" ? 3 : 4);
+		return {{"ok", true}};
+	}
+	if (cmd == "mudo") {
+		if (!chamada.midia)
+			return erro("nenhuma chamada em curso");
+		chamada.midia->mudo = c["mudo"].toBool(!chamada.midia->mudo);
+		return estadoChamada();
+	}
+	if (cmd == "chamada")
+		return estadoChamada();
+	if (cmd == "lora") {
+		if (c.contains("dispositivo")) {
+			const QString d = c["dispositivo"].toString();
+			desligarRadio();
+			radio.dispositivo = d == "nao" || d == "não" ? QString() : d;
+			radio.velocidade = c["velocidade"].toInt(9600);
+			radio.taxa = qBound(100, c["taxa"].toInt(2400), 1000000);
+			radio.uso = qBound(1, c["uso"].toInt(10), 100);
+			salvarContatos();
+			if (!radio.dispositivo.isEmpty()) {
+				QString e;
+				if (!ligarRadio(&e))
+					return erro(e);
+				radioPreparar();
+			}
+		}
+		return estadoRadio();
 	}
 	return erro("comando desconhecido: " + cmd);
 }
@@ -2343,6 +2954,12 @@ public:
 	QWidget pedido; // antes dos filhos dele (que morrem primeiro)
 	QLabel titulo, rodape, pedidoTexto;
 	QPushButton aceitar{"Aceitar"}, recusar{"Recusar"};
+	// A chamada de voz: o botão de ligar e a barra da chamada.
+	QPushButton ligarB{"Ligar"};
+	QWidget barra; // antes dos filhos dela
+	QLabel barraTexto;
+	QPushButton atenderB{"Atender"}, recusarB{"Recusar"}, desligarB{"Desligar"}, mudoB{"Mudo"};
+	QTimer relogioBarra;
 	QString atual; // PIN da conversa aberta
 	QJsonObject estado;
 
@@ -2370,8 +2987,11 @@ public:
 		titulo.setTextFormat(Qt::RichText);
 		auto *lt = new QHBoxLayout;
 		lt->addWidget(&titulo, 1);
+		lt->addWidget(&ligarB, 0, Qt::AlignTop);
 		lt->addWidget(&membrosB, 0, Qt::AlignTop);
 		membrosB.hide();
+		ligarB.hide();
+		ligarB.setToolTip("Uma chamada de voz (na rede local)");
 		ld->addLayout(lt);
 		// Um pedido: alguém que não está nos contatos mandou um recado.
 		auto *lp = new QHBoxLayout(&pedido);
@@ -2382,6 +3002,40 @@ public:
 		lp->addWidget(&recusar);
 		pedido.hide();
 		ld->addWidget(&pedido);
+		auto *lb = new QHBoxLayout(&barra);
+		lb->setContentsMargins(8, 6, 8, 6);
+		barraTexto.setWordWrap(true);
+		lb->addWidget(&barraTexto, 1);
+		for (QPushButton *b : {&atenderB, &recusarB, &mudoB, &desligarB})
+			lb->addWidget(b);
+		mudoB.setCheckable(true);
+		barra.setObjectName("barraChamada");
+		barra.setStyleSheet(QString("#barraChamada { border: 2px solid %1; }").arg(cores_.tinta.name()));
+		barra.hide();
+		ld->addWidget(&barra);
+		QObject::connect(&ligarB, &QPushButton::clicked, &ligarB, [this] {
+			const QJsonObject r = ctl.pedir({{"cmd", "ligar"}, {"pin", atual}});
+			if (r.contains("erro"))
+				QMessageBox::information(this, "Recado", r["erro"].toString());
+			atualizarChamada();
+		});
+		QObject::connect(&atenderB, &QPushButton::clicked, &atenderB, [this] {
+			ctl.pedir({{"cmd", "atender"}});
+			atualizarChamada();
+		});
+		QObject::connect(&recusarB, &QPushButton::clicked, &recusarB, [this] {
+			ctl.pedir({{"cmd", "recusar"}});
+			atualizarChamada();
+		});
+		QObject::connect(&desligarB, &QPushButton::clicked, &desligarB, [this] {
+			ctl.pedir({{"cmd", "desligar"}});
+			atualizarChamada();
+		});
+		QObject::connect(&mudoB, &QPushButton::clicked, &mudoB, [this](bool m) {
+			ctl.pedir({{"cmd", "mudo"}, {"mudo", m}});
+			atualizarChamada();
+		});
+		QObject::connect(&relogioBarra, &QTimer::timeout, &relogioBarra, [this] { atualizarChamada(); });
 		QObject::connect(&aceitar, &QPushButton::clicked, &aceitar, [this] {
 			ctl.pedir({{"cmd", "aceitar"}, {"pin", atual}});
 			atualizar();
@@ -2420,7 +3074,12 @@ public:
 		// Os arquivos da conversa abrem com o programa de cada um.
 		QObject::connect(&conversa, &QTextBrowser::anchorClicked, &conversa,
 				 [](const QUrl &u) { QDesktopServices::openUrl(u); });
-		ctl.aoEvento = [this](const QJsonObject &) { QTimer::singleShot(0, this, [this] { atualizar(); }); };
+		ctl.aoEvento = [this](const QJsonObject &e) {
+			if (e["evento"].toString() == "chamada")
+				QTimer::singleShot(0, this, [this] { atualizarChamada(); });
+			else
+				QTimer::singleShot(0, this, [this] { atualizar(); });
+		};
 	}
 
 	bool comecar()
@@ -2485,6 +3144,46 @@ public:
 			r += QString(" · levando %1 recado(s) de outros").arg(carregando);
 		rodape.setText(r);
 		mostrarConversa();
+		atualizarChamada();
+	}
+
+	// A barra da chamada: quem, o tempo, e os botões de cada momento.
+	void atualizarChamada()
+	{
+		const QJsonObject c = ctl.pedir({{"cmd", "chamada"}});
+		const QString e = c["estado"].toString();
+		barra.setVisible(!e.isEmpty());
+		ligarB.setEnabled(e.isEmpty());
+		if (e.isEmpty()) {
+			relogioBarra.stop();
+			return;
+		}
+		if (!relogioBarra.isActive())
+			relogioBarra.start(1000);
+		const QString nome = c["nome"].toString().toHtmlEscaped();
+		atenderB.setVisible(e == "tocando");
+		recusarB.setVisible(e == "tocando");
+		desligarB.setVisible(e != "tocando");
+		mudoB.setVisible(e == "em-curso");
+		mudoB.setChecked(c["mudo"].toBool());
+		if (e == "tocando") {
+			barraTexto.setText("<b>" + nome + "</b> está ligando");
+			// Quem está ligando chama a atenção (a janela vem para a frente).
+			if (!isActiveWindow()) {
+				show();
+				raise();
+				activateWindow();
+			}
+		} else if (e == "chamando") {
+			barraTexto.setText((c["tocando_la"].toBool() ? "Tocando para <b>" : "Chamando <b>") + nome + "</b>…");
+		} else {
+			const qint64 perdidos = qint64(c["perdidos"].toDouble()), recebidos = qint64(c["recebidos"].toDouble());
+			QString q;
+			if (recebidos > 50 && perdidos * 20 > recebidos)
+				q = " · a rede está falhando";
+			barraTexto.setText("Em chamada com <b>" + nome + "</b> · " + c["duracao"].toString() +
+					   (c["mudo"].toBool() ? " · mudo" : "") + q);
+		}
 	}
 
 	void mostrarConversa()
@@ -2495,6 +3194,7 @@ public:
 						 "trocar cartões com alguém.</p>").arg(cores_.apagado.name()));
 			campo.setEnabled(false);
 			pedido.hide();
+			ligarB.hide();
 			return;
 		}
 		const QJsonObject c = ctl.pedir({{"cmd", "conversa"}, {"pin", atual}});
@@ -2503,6 +3203,7 @@ public:
 		pedidoTexto.setText("Esta pessoa ainda não está nos seus contatos. Se a conhece, aceite (e confiram o "
 				    "número de segurança: " + c["numero"].toString() + ").");
 		membrosB.setVisible(grupo);
+		ligarB.setVisible(!grupo && !c["pendente"].toBool() && c["perto"].toBool());
 		QString sub = "PIN " + c["pin"].toString();
 		if (grupo) {
 			QStringList ms;
@@ -3061,13 +3762,57 @@ int linhaDeComando(const QStringList &a)
 		falta(3), pedido["porta"] = a[2] == "nao" || a[2] == "não" ? 0 : a[2].toInt();
 	else if (cmd == "perto")
 		pedido["cmd"] = "visivel", pedido["segundos"] = a.size() > 2 ? a[2].toInt() : 120;
+	else if (cmd == "ligar")
+		falta(3), pedido["pin"] = a[2];
+	else if (cmd == "mudo" && a.size() > 2)
+		pedido["mudo"] = a[2] == "sim";
+	else if (cmd == "lora" && a.size() > 2) {
+		pedido["dispositivo"] = a[2];
+		if (a.size() > 3)
+			pedido["velocidade"] = a[3].toInt();
+		if (a.size() > 4)
+			pedido["taxa"] = a[4].toInt();
+		if (a.size() > 5)
+			pedido["uso"] = a[5].toInt();
+	}
 	const QJsonObject r = ctl.pedir(pedido);
 	if (r.contains("erro")) {
 		fprintf(stderr, "lume-recado: %s\n", qPrintable(r["erro"].toString()));
 		return 1;
 	}
 	auto out = [](const QString &s) { printf("%s\n", qPrintable(s)); };
-	if (cmd == "pin")
+	auto mostrarChamada = [&](const QJsonObject &c) {
+		const QString e = c["estado"].toString();
+		if (e.isEmpty())
+			return out("nenhuma chamada");
+		if (e == "chamando")
+			return out("chamando " + c["nome"].toString() + (c["tocando_la"].toBool() ? " (tocando lá)" : ""));
+		if (e == "tocando")
+			return out(c["nome"].toString() + " está ligando (lume-recado atender)");
+		out(QString("em chamada com %1  %2%3").arg(c["nome"].toString(), c["duracao"].toString(),
+							   c["mudo"].toBool() ? "  (mudo)" : ""));
+		out(QString("som: %1 -> %2").arg(c["entrada"].toString(), c["saida"].toString()));
+		out(QString("pacotes: %1 enviados, %2 recebidos, %3 perdidos; atraso %4 ms")
+			    .arg(qint64(c["enviados"].toDouble())).arg(qint64(c["recebidos"].toDouble()))
+			    .arg(qint64(c["perdidos"].toDouble())).arg(c["atraso_ms"].toInt()));
+	};
+	if (cmd == "ligar" || cmd == "atender" || cmd == "chamada" || cmd == "mudo")
+		mostrarChamada(r);
+	else if (cmd == "lora") {
+		if (r["dispositivo"].toString().isEmpty()) {
+			out("sem rádio LoRa (lume-recado lora /dev/cuaU0)");
+		} else {
+			out(QString("rádio: %1 (%2)%3").arg(r["dispositivo"].toString(), r["aberto"].toBool() ? "aberto" : "fechado",
+							    r["falha"].toString().isEmpty() ? QString() : ": " + r["falha"].toString()));
+			out(QString("serial %1 bit/s, no ar %2 bit/s, até %3% do tempo no ar")
+				    .arg(r["velocidade"].toInt()).arg(r["taxa"].toInt()).arg(r["uso"].toInt()));
+			out(QString("nesta hora: %1 s no ar; quadros: %2 mandados, %3 recebidos (%4 estragados)")
+				    .arg(r["no_ar_ms"].toDouble() / 1000, 0, 'f', 1).arg(r["quadros_mandados"].toInt())
+				    .arg(r["quadros_recebidos"].toInt()).arg(r["quadros_ruins"].toInt()));
+			out(QString("recados: %1 chegaram, %2 entregues, %3 esperando o recebi")
+				    .arg(r["recebidos"].toInt()).arg(r["entregues"].toInt()).arg(r["esperando"].toInt()));
+		}
+	} else if (cmd == "pin")
 		out(r["pin"].toString());
 	else if (cmd == "qr") {
 		// O cartão em QR: num PNG, ou no terminal.
@@ -3101,6 +3846,11 @@ int linhaDeComando(const QStringList &a)
 		if (r["ser_correio"].toInt())
 			out("é correio, na porta " + QString::number(r["ser_correio"].toInt()) + ": " + r["cartao_correio"].toString());
 		out(QString("esperando entrega: %1  levando de outros: %2").arg(r["esperando"].toInt()).arg(r["carregando"].toInt()));
+		const QJsonObject lo = r["lora"].toObject();
+		if (!lo["dispositivo"].toString().isEmpty())
+			out("rádio LoRa: " + lo["dispositivo"].toString() + (lo["aberto"].toBool() ? "" : " (fechado)"));
+		if (!r["chamada"].toObject()["estado"].toString().isEmpty())
+			mostrarChamada(r["chamada"].toObject());
 	} else if (cmd == "contatos") {
 		for (const QJsonValue &v : r["contatos"].toArray()) {
 			const QJsonObject o = v.toObject();

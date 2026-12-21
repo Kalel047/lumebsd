@@ -1,5 +1,5 @@
 .\" SPDX-License-Identifier: BSD-2-Clause
-.Dd November 14, 2026
+.Dd December 21, 2026
 .Dt LUME-FINANCAS 1
 .Os LumeBSD
 .Sh NAME
@@ -34,13 +34,17 @@
 .Ar valor meses taxa
 .Op Ar ja-tem
 .Nm
+.Fl -investimento
+.Ar valor dias cdi ipca poupanca
+.Op Ar cdb lci prefixado real
+.Nm
 .Fl -replicante
 .Ar id
 .Op Fl -foto Ar saida.png
 .Sh DESCRIPTION
 Um app para estudantes, professores e profissionais de economia, finanças e
 contabilidade, e para quem quer entender um financiamento.
-Seis capítulos:
+Sete capítulos:
 .Bl -tag -width indent
 .It Juros e taxas
 o valor do dinheiro no tempo (n, i, VP, PMT e VF, na convenção da HP 12C,
@@ -56,9 +60,11 @@ o fluxo de caixa (digitado ou colado da planilha): VPL, TIR (todas, quando
 há mais de uma), TIR modificada, índice de lucratividade, payback simples e
 descontado, VPL por período e o perfil do VPL.
 .It Inflação e índices
-os indicadores do dia (Selic, IPCA em 12 meses, CDI e dólar PTAX) e a
-correção de um valor pelo IPCA, INPC, IGP-M, Selic ou CDI entre dois meses,
-os dois inclusos, como na Calculadora do Cidadão do Banco Central.
+os indicadores do dia (Selic, IPCA em 12 meses, CDI, dólar PTAX e o
+rendimento da poupança), a correção de um valor pelo IPCA, INPC, IGP-M,
+Selic ou CDI entre dois meses, os dois inclusos, como na Calculadora do
+Cidadão do Banco Central, e a história de um indicador em 1, 5, 10 ou 20
+anos, num gráfico, com o menor, o maior e a média.
 .It Estatística e regressão
 dados colados da planilha ou lidos de um CSV; a estatística descritiva, as
 correlações e a regressão por mínimos quadrados ordinários, com erros-padrão,
@@ -71,6 +77,16 @@ com o planejado do último guardado.
 Mostra a sobra, quanto da renda vai para o futuro, a divisão comparada à
 regra 50/30/20, a reserva de emergência (seis meses de essenciais) e quanto
 guardar por mês para chegar a uma meta.
+.It Investimentos
+a renda fixa lado a lado pelo mesmo prazo: a poupança, um CDB e uma LCI ou
+LCA em porcentagem do CDI, e o Tesouro Selic, Prefixado e IPCA+, com o IR
+da tabela regressiva (22,5% até 180 dias, 20% até 360, 17,5% até 720 e 15%
+depois), o IOF dos primeiros 29 dias e a custódia do Tesouro; o líquido, a
+taxa líquida ao ano, quanto isso dá do CDI e o gráfico do líquido em cada
+mês do prazo.
+O CDI, o IPCA e a poupança vêm do Banco Central.
+Os juros correm nos dias úteis, aproximados por 252/365 dos dias corridos;
+a poupança rende a cada 30 dias.
 .El
 .Pp
 Os números são lidos como se escreve no Brasil
@@ -106,6 +122,20 @@ em
 rendendo
 .Ar taxa
 ao ano;
+.Fl -investimento
+compara a renda fixa por
+.Ar dias
+corridos (as taxas em %: o
+.Ar cdi
+e o
+.Ar ipca
+ao ano, a
+.Ar poupanca
+ao mês; o CDB e a LCI em % do CDI, por padrão 100 e 90, o
+.Ar prefixado
+e o juro
+.Ar real
+do IPCA+ ao ano, por padrão 12 e 6);
 .Fl -replicante
 mostra os indicadores do dia na área de trabalho (o replicante que o
 .Dq Pôr na mesa
@@ -114,6 +144,8 @@ da página 4 deixa na mesa; ver
 buscando de novo a cada hora; com
 .Fl -foto ,
 desenha uma vez no arquivo e escreve o que mostrou.
+.Pp
+As contas de investimento comparam; não são recomendação.
 .Sh ENVIRONMENT
 .Bl -tag -width indent
 .It Ev LUME_FINANCAS_SGS
@@ -133,6 +165,7 @@ o orçamento de cada mês
 .Dl lume-financas --projeto 10 -1000 500 400 300 100
 .Dl lume-financas --corrigir ipca 1000 01/2020 12/2020
 .Dl lume-financas --meta 10000 12 10
+.Dl lume-financas --investimento 10000 365 10 4 0,6
 .Sh SEE ALSO
 .Xr lume-mesa 1 ,
 .Xr fetch 1 ,

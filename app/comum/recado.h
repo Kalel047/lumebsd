@@ -834,6 +834,7 @@ enum Quadro : uint8_t {
 	Q_RECEBI = 4,   // ids: guardei (o correio e o destino respondem)
 	Q_FIM = 5,      // não tenho mais nada
 	Q_CARTAO = 6,   // o meu cartão (para quem está adicionando)
+	Q_VOZ = 7,      // uma chamada de voz: o pedido (1) | a chamada (16) | ... (veja lume-recado/voz.h)
 };
 
 } // namespace recado

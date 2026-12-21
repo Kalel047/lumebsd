@@ -203,9 +203,24 @@ sup_confirmar(struct wl_client *c, struct wl_resource *r)
 	}
 	s->p_dx = s->p_dy = 0;
 	s->p_dano = false;
+	/* O viewporter: a parte do buffer e o tamanho na tela. */
+	s->vsx = s->p_vsx;
+	s->vsy = s->p_vsy;
+	s->vsw = s->p_vsw;
+	s->vsh = s->p_vsh;
+	s->vdw = s->p_vdw;
+	s->vdh = s->p_vdh;
 	if (s->tem_buffer) {
-		s->w = s->tw / (s->escala > 0 ? s->escala : 1);
-		s->h = s->th / (s->escala > 0 ? s->escala : 1);
+		if (s->vdw > 0) {
+			s->w = s->vdw;
+			s->h = s->vdh;
+		} else if (s->vsw > 0) {
+			s->w = (int)s->vsw;
+			s->h = (int)s->vsh;
+		} else {
+			s->w = s->tw / (s->escala > 0 ? s->escala : 1);
+			s->h = s->th / (s->escala > 0 ? s->escala : 1);
+		}
 	}
 	wl_list_insert_list(s->quadros.prev, &s->p_quadros);
 	wl_list_init(&s->p_quadros);
@@ -245,6 +260,7 @@ sup_morreu(struct wl_resource *r)
 	struct wl_resource *cb, *tmp;
 
 	assento_sup_morreu(m, s);
+	telas_sup_morreu(s);
 	if (s->xw != NULL)
 		xwm_sup_morreu(m, s);
 	if (s->p_buf != NULL)
@@ -293,6 +309,9 @@ compositor_sup(struct wl_client *c, struct wl_resource *r, uint32_t id)
 	}
 	s->m = m;
 	s->escala = 1;
+	s->tela = -1;
+	s->p_vsx = s->p_vsy = s->p_vsw = s->p_vsh = s->vsx = s->vsy = s->vsw = s->vsh = -1;
+	s->p_vdw = s->p_vdh = s->vdw = s->vdh = -1;
 	wl_list_init(&s->p_quadros);
 	wl_list_init(&s->quadros);
 	wl_list_init(&s->subs);
@@ -472,40 +491,6 @@ subcomp_ligar(struct wl_client *c, void *dados, uint32_t versao, uint32_t id)
 	wl_resource_set_implementation(r, &subcomp_impl, dados, NULL);
 }
 
-/* --- wl_output ------------------------------------------------------------ */
-
-static const struct wl_output_interface saida_impl = {
-	.release = recurso_destruir,
-};
-
-static void
-saida_mandar(struct moldura *m, struct wl_resource *r)
-{
-	int mm_w = m->pw * 254 / (960 * m->escala), mm_h = m->ph * 254 / (960 * m->escala);
-	wl_output_send_geometry(r, 0, 0, mm_w, mm_h, WL_OUTPUT_SUBPIXEL_UNKNOWN,
-	    "LumeBSD", m->drm ? "monitor" : "sem tela", WL_OUTPUT_TRANSFORM_NORMAL);
-	wl_output_send_mode(r, WL_OUTPUT_MODE_CURRENT | WL_OUTPUT_MODE_PREFERRED,
-	    m->pw, m->ph, (int32_t)(m->hz * 1000));
-	if (wl_resource_get_version(r) >= WL_OUTPUT_SCALE_SINCE_VERSION)
-		wl_output_send_scale(r, m->escala);
-	if (wl_resource_get_version(r) >= WL_OUTPUT_DONE_SINCE_VERSION)
-		wl_output_send_done(r);
-}
-
-static void
-saida_ligar(struct wl_client *c, void *dados, uint32_t versao, uint32_t id)
-{
-	struct moldura *m = dados;
-	struct wl_resource *r = wl_resource_create(c, &wl_output_interface, versao, id);
-	if (r == NULL) {
-		wl_client_post_no_memory(c);
-		return;
-	}
-	wl_resource_set_implementation(r, &saida_impl, m, tirar_da_lista);
-	wl_list_insert(&m->saidas, wl_resource_get_link(r));
-	saida_mandar(m, r);
-}
-
 /* --- xdg_positioner ------------------------------------------------------- */
 
 static void
@@ -635,23 +620,27 @@ posicionar(struct moldura *m, struct popup *p)
 	if (p->pai != NULL)
 		xsup_origem(p->pai, &ox, &oy);
 	int sx = ox + x, sy = oy + y;
-	if (sy + q->h > m->h && (q->ajuste & XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_Y) &&
-	    oy + q->ay - q->h >= 0)
+	/* A tela do menu: a da âncora (um menu não fica entre dois monitores). */
+	int tx, ty, tw, th;
+	telas_area(m, telas_em(m, ox + q->ax + q->aw / 2.0, oy + q->ay + q->ah / 2.0), false,
+	    &tx, &ty, &tw, &th);
+	if (sy + q->h > ty + th && (q->ajuste & XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_Y) &&
+	    oy + q->ay - q->h >= ty)
 		sy = oy + q->ay - q->h;
-	if (sx + q->w > m->w && (q->ajuste & XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_X) &&
-	    ox + q->ax - q->w >= 0)
+	if (sx + q->w > tx + tw && (q->ajuste & XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_X) &&
+	    ox + q->ax - q->w >= tx)
 		sx = ox + q->ax - q->w;
 	if (q->ajuste & XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X) {
-		if (sx + q->w > m->w)
-			sx = m->w - q->w;
-		if (sx < 0)
-			sx = 0;
+		if (sx + q->w > tx + tw)
+			sx = tx + tw - q->w;
+		if (sx < tx)
+			sx = tx;
 	}
 	if (q->ajuste & XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_Y) {
-		if (sy + q->h > m->h)
-			sy = m->h - q->h;
-		if (sy < 0)
-			sy = 0;
+		if (sy + q->h > ty + th)
+			sy = ty + th - q->h;
+		if (sy < ty)
+			sy = ty;
 	}
 	p->x = sx - ox;
 	p->y = sy - oy;
@@ -1287,7 +1276,7 @@ protocolo_iniciar(struct moldura *m)
 		return false;
 	return wl_global_create(m->d, &wl_compositor_interface, 4, m, compositor_ligar) &&
 	    wl_global_create(m->d, &wl_subcompositor_interface, 1, m, subcomp_ligar) &&
-	    wl_global_create(m->d, &wl_output_interface, 3, m, saida_ligar) &&
+	    telas_iniciar(m) &&
 	    wl_global_create(m->d, &xdg_wm_base_interface, 3, m, wm_ligar) &&
 	    wl_global_create(m->d, &zxdg_decoration_manager_v1_interface, 1, m,
 	        decoman_ligar);

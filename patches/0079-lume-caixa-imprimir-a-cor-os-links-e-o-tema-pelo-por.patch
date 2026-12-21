@@ -1,0 +1,233 @@
+From a390eb676a2ff0761d0e1fc0d462d3f7b387fb15 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 19:09:16 +0000
+Subject: [PATCH] lume-caixa: imprimir, a cor, os links e o tema pelo portal
+
+O lume-portal mostra, de fora da caixa, os outros dialogos do sistema:
+imprimir (o documento sai por um fd para o CUPS de fora, ou em PDF),
+escolher a cor, abrir links e arquivos com o programa padrao de fora
+(depois do sim da pessoa) e o tema (Papel ou Papel noite). Na caixa, o
+PATH comeca por /usr/libexec/lume-caixa, com o xdg-open e o xdg-email
+que vao pelo portal, e o BROWSER aponta para la.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ usr.sbin/lume-caixa/Makefile                  | 10 ++++-
+ usr.sbin/lume-caixa/lume-caixa.8              | 44 ++++++++++++++++++-
+ usr.sbin/lume-caixa/lume-caixa.c              | 18 ++++++--
+ usr.sbin/lume-caixa/xdg-email.sh              | 18 ++++++++
+ usr.sbin/lume-caixa/xdg-open.sh               | 11 +++++
+ usr.sbin/lume-configurar/ajuda/programas.html |  8 ++++
+ 6 files changed, 103 insertions(+), 6 deletions(-)
+ create mode 100644 usr.sbin/lume-caixa/xdg-email.sh
+ create mode 100644 usr.sbin/lume-caixa/xdg-open.sh
+
+diff --git a/usr.sbin/lume-caixa/Makefile b/usr.sbin/lume-caixa/Makefile
+index beed342f7..327c53cbb 100644
+--- a/usr.sbin/lume-caixa/Makefile
++++ b/usr.sbin/lume-caixa/Makefile
+@@ -4,9 +4,17 @@ LIBADD=	jail
+ 
+ # O menu acha os atalhos dos apps na caixa (lume caixa ligar) antes dos
+ # originais: /var/db/lume/caixas vem primeiro no XDG_DATA_DIRS.
+-FILESGROUPS=	PERFIL
++FILESGROUPS=	PERFIL ABRIR
+ PERFIL=		lume-caixa.sh
+ PERFILDIR=	/etc/profile.d
+ PERFILMODE=	0644
+ 
++# Dentro da caixa, o xdg-open e o xdg-email vão pelo portal (lume-portal
++# --abrir): o PATH do app começa por aqui.
++ABRIR=		xdg-open.sh xdg-email.sh
++ABRIRDIR=	/usr/libexec/lume-caixa
++ABRIRMODE=	0555
++ABRIRNAME_xdg-open.sh=	xdg-open
++ABRIRNAME_xdg-email.sh=	xdg-email
++
+ .include <bsd.prog.mk>
+diff --git a/usr.sbin/lume-caixa/lume-caixa.8 b/usr.sbin/lume-caixa/lume-caixa.8
+index b84356a61..9c91250d5 100644
+--- a/usr.sbin/lume-caixa/lume-caixa.8
++++ b/usr.sbin/lume-caixa/lume-caixa.8
+@@ -211,6 +211,44 @@ nosuid e noexec, só leitura se ela não escreve nele.
+ .Pp
+ Antes de montar, o serviço confere com o usuário da pessoa que ela abre o
+ arquivo, e depois, que o que montou é o que ela abriu.
++.Ss Os outros diálogos do sistema
++O mesmo
++.Xr lume-portal 1
++mostra, de fora da caixa:
++.Bl -bullet
++.It
++.Dq Imprimir :
++as impressoras do CUPS de fora (ou
++.Dq Salvar em PDF ) ;
++o app manda o documento pronto por um descritor de arquivo, e nada de fora
++entra na caixa (o portal Print, que o GTK usa);
++.It
++.Dq Escolher a cor
++(o PickColor do portal Screenshot; a foto da tela inteira é recusada);
++.It
++abrir um link
++.Pq Cm http , https , mailto
++ou um arquivo com o programa padrão de fora, depois de a pessoa dizer que
++sim (o portal OpenURI).
++O arquivo abre fora como uma cópia só para ler; programas, scripts e
++atalhos
++.Pq Pa .desktop
++nunca.
++Na caixa, o
++.Pa PATH
++começa por
++.Pa /usr/libexec/lume-caixa ,
++onde o
++.Nm xdg-open
++e o
++.Nm xdg-email
++vão pelo portal, e o
++.Ev BROWSER
++aponta para lá;
++.It
++o tema (o portal Settings): Papel claro ou Papel noite escuro, e a cor de
++destaque; trocar o tema avisa o app na hora.
++.El
+ .Sh FILES
+ .Bl -tag -width indent -compact
+ .It Pa /usr/share/lume/loja/permissoes/
+@@ -224,7 +262,9 @@ as raízes das caixas abertas
+ .It Pa /var/run/lume-docs/
+ (dentro da caixa) os arquivos que a pessoa deu ao app
+ .It Pa /var/run/lume-portal/bus
+-(dentro da caixa) o barramento do seletor de arquivos
++(dentro da caixa) o barramento dos diálogos do sistema
++.It Pa /usr/libexec/lume-caixa/xdg-open
++(dentro da caixa) abre links e arquivos pelo portal
+ .It Pa /var/db/lume/caixas/applications/
+ os atalhos dos apps ligados à caixa
+ .El
+@@ -249,7 +289,7 @@ Fazer o menu abrir o GIMP pela caixa:
+ O
+ .Nm
+ apareceu no LumeBSD 2.10; o seletor de arquivos e os arquivos dados como
+-argumento, no 2.13.
++argumento, no 2.13; imprimir, escolher a cor, abrir links e o tema, no 3.0.
+ A ideia de cada programa declarar o que usa, com o sistema guardando o
+ teto, vem da documentação pública do sistema do Nintendo 3DS; nenhum
+ código, formato ou nome de lá.
+diff --git a/usr.sbin/lume-caixa/lume-caixa.c b/usr.sbin/lume-caixa/lume-caixa.c
+index b169091f4..a24316ac8 100644
+--- a/usr.sbin/lume-caixa/lume-caixa.c
++++ b/usr.sbin/lume-caixa/lume-caixa.c
+@@ -28,7 +28,12 @@
+  * D-Bus só daquela caixa (o portal FileChooser do freedesktop, que o Qt e o
+  * GTK já usam); o arquivo escolhido é montado (nullfs, um arquivo só) em
+  * /var/run/lume-docs/N/ dentro da caixa. Os arquivos dados como argumento
+- * ("abrir com") entram do mesmo jeito.
++ * ("abrir com") entram do mesmo jeito. O mesmo portal mostra os outros
++ * diálogos do sistema: imprimir (o documento sai por um fd para o CUPS de
++ * fora), escolher a cor, abrir um link ou um arquivo com o programa padrão
++ * de fora (depois de a pessoa dizer que sim; o xdg-open da caixa,
++ * /usr/libexec/lume-caixa/xdg-open, vai pelo portal) e o tema (Papel ou
++ * Papel noite).
+  *
+  * A ideia vem do sistema do Nintendo 3DS (documentação pública): cada
+  * programa declara o que usa, e uma cópia que vem do sistema é o teto.
+@@ -118,6 +123,11 @@ static bool servidor;
+  * environ e o execle querem char *). */
+ static char E_PATH_CURTO[] = "PATH=/usr/local/bin:/usr/bin:/bin";
+ static char E_PATH[] = "PATH=/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin";
++/* Com o portal, o xdg-open (e o xdg-email) da caixa vêm primeiro: os links
++ * saem pelo portal, com o sim da pessoa. */
++static char E_PATH_PORTAL[] = "PATH=/usr/libexec/lume-caixa:/usr/local/bin:/usr/bin:/bin:"
++    "/usr/local/sbin:/usr/sbin:/sbin";
++static char E_BROWSER[] = "BROWSER=/usr/libexec/lume-caixa/xdg-open";
+ static char E_SHELL[] = "SHELL=/bin/sh";
+ static char E_PORTAL_FD[] = "LUME_PORTAL_FD=3";
+ static char E_BARRAMENTO[] = "DBUS_SESSION_BUS_ADDRESS=unix:path=/var/run/lume-portal/bus";
+@@ -1678,7 +1688,7 @@ atender(int s)
+ 		env[ne++] = ln;
+ 		env[ne++] = cx;
+ 		env[ne++] = E_SHELL;
+-		env[ne++] = E_PATH;
++		env[ne++] = portal ? E_PATH_PORTAL : E_PATH;
+ 		if (xauth[0]) {
+ 			snprintf(xa, sizeof(xa), "XAUTHORITY=%s", xauth);
+ 			env[ne++] = xa;
+@@ -1689,7 +1699,8 @@ atender(int s)
+ 				continue;
+ 			if (!m.dbus && strncmp(p.env[i], "DBUS_SESSION_BUS_ADDRESS=", 25) == 0)
+ 				continue;
+-			if (portal && strncmp(p.env[i], "QT_QPA_PLATFORMTHEME=", 21) == 0)
++			if (portal && (strncmp(p.env[i], "QT_QPA_PLATFORMTHEME=", 21) == 0 ||
++			    strncmp(p.env[i], "BROWSER=", 8) == 0 || strncmp(p.env[i], "PATH=", 5) == 0))
+ 				continue;
+ 			env[ne++] = p.env[i];
+ 		}
+@@ -1699,6 +1710,7 @@ atender(int s)
+ 			env[ne++] = E_GTK;
+ 			env[ne++] = E_GDK;
+ 			env[ne++] = E_PLASMA;
++			env[ne++] = E_BROWSER;
+ 			env[ne++] = (tema != NULL && strcmp(tema, "kde") == 0) ?
+ 			    E_TEMA_KDE : E_TEMA_PORTAL;
+ 		}
+diff --git a/usr.sbin/lume-caixa/xdg-email.sh b/usr.sbin/lume-caixa/xdg-email.sh
+new file mode 100644
+index 000000000..be1869b53
+--- /dev/null
++++ b/usr.sbin/lume-caixa/xdg-email.sh
+@@ -0,0 +1,18 @@
++#!/bin/sh
++#
++# O xdg-email dos apps na caixa (lume-caixa): o mailto: vai pelo portal,
++# como um link (o resto dos argumentos do xdg-email fica de fora).
++
++para=
++for a; do
++	case "$a" in
++	mailto:*) para="$a" ;;
++	-*) ;;
++	*@*) para="mailto:$a" ;;
++	esac
++done
++if [ -z "$para" ]; then
++	echo "uso: xdg-email ENDEREÇO | mailto:..." >&2
++	exit 1
++fi
++exec /usr/bin/lume-portal --abrir "$para"
+diff --git a/usr.sbin/lume-caixa/xdg-open.sh b/usr.sbin/lume-caixa/xdg-open.sh
+new file mode 100644
+index 000000000..55ff834b2
+--- /dev/null
++++ b/usr.sbin/lume-caixa/xdg-open.sh
+@@ -0,0 +1,11 @@
++#!/bin/sh
++#
++# O xdg-open dos apps na caixa (lume-caixa): o link (http, https, mailto) ou
++# o arquivo vai pelo portal da caixa, e a pessoa diz se ele abre fora, no
++# programa padrão dela. Um arquivo abre como uma cópia só para ler.
++
++if [ $# -ne 1 ]; then
++	echo "uso: xdg-open LINK | ARQUIVO" >&2
++	exit 1
++fi
++exec /usr/bin/lume-portal --abrir "$1"
+diff --git a/usr.sbin/lume-configurar/ajuda/programas.html b/usr.sbin/lume-configurar/ajuda/programas.html
+index 1d9962562..313c0fd8b 100644
+--- a/usr.sbin/lume-configurar/ajuda/programas.html
++++ b/usr.sbin/lume-configurar/ajuda/programas.html
+@@ -44,6 +44,14 @@ lume caixa apertar telegram camera false  # tira a câmera
+ lume caixa apertar gimp pastas imagens    # só a pasta Imagens
+ lume caixa apertar telegram esquecer      # volta ao que o sistema deixa</code></pre>
+ <p>Para abrir ou salvar um arquivo de outra pasta, use <span class="menu">Arquivo &gt; Abrir</span> (ou <span class="menu">Salvar</span>) no programa, como sempre: a janela que aparece é do sistema e mostra todas as suas pastas. Só o arquivo que você escolher entra na caixa. Quando o programa salva, a mudança vai para o seu arquivo. Abrir um arquivo pelo Dolphin (dois cliques, ou <span class="menu">Abrir com</span>) num programa da caixa funciona do mesmo jeito. Mais em <code>man lume-caixa</code>.</p>
++<p>As outras janelas do sistema também vêm de fora da caixa:</p>
++<ul>
++<li><b>Imprimir</b>: aparecem as impressoras do computador e <span class="menu">Salvar em PDF</span>. O programa manda o documento pronto, e nada de fora entra na caixa. (Programas feitos em Qt não usam essa janela: na caixa, eles imprimem em PDF.)</li>
++<li><b>Escolher a cor</b>: a janela de cores, com as cores do Papel à mão.</li>
++<li><b>Abrir um link</b>: antes de o navegador abrir, o sistema pergunta. Se o programa for de confiança, marque <span class="menu">Abrir os links deste programa sem perguntar</span>. Só links da internet e de e-mail saem da caixa.</li>
++<li><b>Abrir um arquivo com outro programa</b>: o sistema pergunta, e o arquivo abre fora como uma cópia só para ler. Programas e atalhos nunca saem da caixa assim.</li>
++<li><b>O tema</b>: no Papel noite, os programas da caixa que sabem ficam escuros também.</li>
++</ul>
+ 
+ <h2>Pelo terminal</h2>
+ <pre><code>lume loja                    # os kits e o resumo

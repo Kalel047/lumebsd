@@ -211,6 +211,44 @@ nosuid e noexec, só leitura se ela não escreve nele.
 .Pp
 Antes de montar, o serviço confere com o usuário da pessoa que ela abre o
 arquivo, e depois, que o que montou é o que ela abriu.
+.Ss Os outros diálogos do sistema
+O mesmo
+.Xr lume-portal 1
+mostra, de fora da caixa:
+.Bl -bullet
+.It
+.Dq Imprimir :
+as impressoras do CUPS de fora (ou
+.Dq Salvar em PDF ) ;
+o app manda o documento pronto por um descritor de arquivo, e nada de fora
+entra na caixa (o portal Print, que o GTK usa);
+.It
+.Dq Escolher a cor
+(o PickColor do portal Screenshot; a foto da tela inteira é recusada);
+.It
+abrir um link
+.Pq Cm http , https , mailto
+ou um arquivo com o programa padrão de fora, depois de a pessoa dizer que
+sim (o portal OpenURI).
+O arquivo abre fora como uma cópia só para ler; programas, scripts e
+atalhos
+.Pq Pa .desktop
+nunca.
+Na caixa, o
+.Pa PATH
+começa por
+.Pa /usr/libexec/lume-caixa ,
+onde o
+.Nm xdg-open
+e o
+.Nm xdg-email
+vão pelo portal, e o
+.Ev BROWSER
+aponta para lá;
+.It
+o tema (o portal Settings): Papel claro ou Papel noite escuro, e a cor de
+destaque; trocar o tema avisa o app na hora.
+.El
 .Sh FILES
 .Bl -tag -width indent -compact
 .It Pa /usr/share/lume/loja/permissoes/
@@ -224,7 +262,9 @@ as raízes das caixas abertas
 .It Pa /var/run/lume-docs/
 (dentro da caixa) os arquivos que a pessoa deu ao app
 .It Pa /var/run/lume-portal/bus
-(dentro da caixa) o barramento do seletor de arquivos
+(dentro da caixa) o barramento dos diálogos do sistema
+.It Pa /usr/libexec/lume-caixa/xdg-open
+(dentro da caixa) abre links e arquivos pelo portal
 .It Pa /var/db/lume/caixas/applications/
 os atalhos dos apps ligados à caixa
 .El
@@ -249,7 +289,7 @@ Fazer o menu abrir o GIMP pela caixa:
 O
 .Nm
 apareceu no LumeBSD 2.10; o seletor de arquivos e os arquivos dados como
-argumento, no 2.13.
+argumento, no 2.13; imprimir, escolher a cor, abrir links e o tema, no 3.0.
 A ideia de cada programa declarar o que usa, com o sistema guardando o
 teto, vem da documentação pública do sistema do Nintendo 3DS; nenhum
 código, formato ou nome de lá.

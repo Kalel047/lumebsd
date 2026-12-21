@@ -37,7 +37,7 @@ cabecalho()
 {
 	echo
 	echo "  ============================================================"
-	echo "     LumeBSD 2.13 \"Farol\"  -  assistente de configuração"
+	echo "     LumeBSD 3.0 \"Farol\"  -  assistente de configuração"
 	echo "  ============================================================"
 	echo
 }

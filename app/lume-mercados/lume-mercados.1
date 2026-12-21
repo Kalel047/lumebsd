@@ -1,5 +1,5 @@
 .\" SPDX-License-Identifier: BSD-2-Clause
-.Dd November 14, 2026
+.Dd December 21, 2026
 .Dt LUME-MERCADOS 1
 .Os LumeBSD
 .Sh NAME
@@ -40,6 +40,12 @@
 .Ar ativo exercicio dias vol juros
 .Nm
 .Fl -alertas
+.Nm
+.Fl -carteira
+.Op Ar operacoes.json
+.Nm
+.Fl -importar
+.Ar planilha.csv
 .Nm
 .Fl -chave
 .Ar url
@@ -98,6 +104,23 @@ as manchetes sobre um ativo ou um assunto; dois cliques abrem a notícia.
 .It Cm CART
 a carteira: quantidade e preço médio, valor, resultado e peso de cada ativo;
 sem quantidade, o ativo é só acompanhado.
+Com as operações (compras, vendas e proventos, digitadas ou importadas do
+extrato de negociação da Área do Investidor da B3, salvo em CSV), a
+quantidade e o preço médio saem delas, com o resultado de cada venda; o
+imposto do mês das ações da B3 em operações comuns (isentas no mês em que
+as vendas somam até R$ 20 mil; acima, 15% do lucro, descontado o prejuízo
+dos meses anteriores, no DARF 6015); o gráfico de onde está o dinheiro; e
+a evolução do patrimônio dia a dia, com o dinheiro posto e o mesmo
+dinheiro, nas mesmas datas, no Ibovespa.
+O day trade, os fundos imobiliários, os ETFs, as units, os BDRs e os
+ativos de fora têm outras regras: aparecem, mas ficam fora da conta do
+imposto.
+Sem janela,
+.Fl -importar
+junta as operações de uma planilha às guardadas (sem repetir as que já
+estão), e
+.Fl -carteira
+mostra as posições, o resultado das vendas e o imposto de cada mês.
 .It Cm TESOURO
 as taxas e os preços do Tesouro Direto e a curva de juros.
 .It Cm TIT
@@ -175,6 +198,8 @@ o que veio da internet, para abrir sem rede com os últimos dados; some
 depois de oito dias
 .It Pa ~/.local/share/lume-mercados/carteira.json
 a carteira
+.It Pa ~/.local/share/lume-mercados/operacoes.json
+as operações da carteira
 .It Pa ~/.local/share/lume-mercados/alertas.json
 os alertas
 .It Pa ~/.local/share/lume-mercados/simulador.json
@@ -196,6 +221,8 @@ as costas e as fronteiras do mapa (Natural Earth, domínio público)
 .Dl lume-mercados --relacoes-cvm PETR4
 .Dl lume-mercados --triagem
 .Dl lume-mercados --alertas
+.Dl lume-mercados --importar negociacao.csv
+.Dl lume-mercados --carteira
 .Sh SEE ALSO
 .Xr lume-mesa 1 ,
 .Xr lume-financas 1

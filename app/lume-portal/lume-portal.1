@@ -1,28 +1,60 @@
 .\" SPDX-License-Identifier: BSD-2-Clause
-.Dd December 20, 2026
+.Dd December 21, 2026
 .Dt LUME-PORTAL 1
 .Os LumeBSD
 .Sh NAME
 .Nm lume-portal
-.Nd o seletor de arquivos dos apps na caixa
+.Nd os diálogos do sistema dos apps na caixa
+.Sh SYNOPSIS
+.Nm
+.Nm
+.Fl -abrir Ar link | arquivo
 .Sh DESCRIPTION
 Um app da loja que roda na caixa
 .Pq Xr lume-caixa 8
-só vê as pastas que o manifesto dele libera.
-Quando ele pede para abrir ou salvar um arquivo, quem mostra a janela é o
+só vê as pastas que o manifesto dele libera e não fala com nada fora dela.
+Quando ele pede uma janela do sistema, quem a mostra é o
 .Nm ,
-que roda com o usuário, fora da caixa, e vê todas as pastas da pessoa.
-Só o que a pessoa escolhe entra na caixa.
+que roda com o usuário, fora da caixa:
+.Bl -tag -width "Escolher a cor"
+.It Abrir e Salvar
+todas as pastas da pessoa; só o que ela escolhe entra na caixa;
+.It Imprimir
+as impressoras do CUPS
+.Pq Xr lp 1 ,
+ou
+.Dq Salvar em PDF ,
+com as cópias, as páginas, frente e verso, cor e orientação;
+.It Escolher a cor
+a janela de cores, com as do Papel à mão;
+.It Abrir um link
+.Cm http ,
+.Cm https
+e
+.Cm mailto ,
+no navegador de fora, depois de a pessoa dizer que sim (dá para dizer
+.Dq sempre
+para os links de um app);
+.It Abrir um arquivo
+com o programa padrão de fora, como uma cópia só para ler, depois do sim;
+.It O tema
+Papel ou Papel noite, e a cor de destaque, para o app seguir o sistema.
+.El
 .Pp
 O
 .Nm
 fala o protocolo dos portais do freedesktop
-.Pq Li org.freedesktop.portal.FileChooser ,
+.Po Li org.freedesktop.portal.FileChooser ,
+.Li Print ,
+.Li Screenshot ,
+.Li OpenURI
+e
+.Li Settings Pc ,
 que o Qt, o KDE e o GTK já usam, num barramento D-Bus só daquela caixa.
 O serviço da caixa sobe os dois junto com o app e os desce quando ele sai.
 Não é para rodar à mão.
 .Pp
-O que a pessoa escolhe aparece para o app em
+O que a pessoa escolhe no Abrir e no Salvar aparece para o app em
 .Pa /var/run/lume-docs/ Ns Ar N Ns Pa / :
 .Bl -bullet
 .It
@@ -38,6 +70,45 @@ montado (só leitura se ela não escreve nele).
 Os arquivos dados ao app na linha de comando (o
 .Dq abrir com
 do Dolphin) entram do mesmo jeito.
+.Pp
+Para imprimir, o app manda o documento pronto (PDF ou PostScript) por um
+descritor de arquivo; ele é copiado fora e vai para o
+.Xr lp 1 .
+Nada de fora entra na caixa.
+.Pp
+Para abrir fora, só passam links
+.Cm http ,
+.Cm https
+e
+.Cm mailto ;
+.Cm file:// ,
+.Cm smb://
+e os esquemas de outros programas, não.
+Um arquivo chega por um descritor e é copiado para
+.Pa ~/.cache/lume/portal/ Ns Ar APP ,
+só para ler; programas, scripts e atalhos
+.Pq Pa .desktop
+nunca abrem fora.
+A foto da tela inteira
+.Pq Li Screenshot
+e abrir uma pasta de dentro
+.Pq Li OpenDirectory
+são recusados.
+.Ss Dentro da caixa
+.Nm
+.Fl -abrir
+é o
+.Xr xdg-open 1
+da caixa
+.Pq Pa /usr/libexec/lume-caixa/xdg-open ,
+que vem primeiro no
+.Ev PATH
+do app: um link vai pelo
+.Li OpenURI ,
+um arquivo, por um descritor.
+É o caminho dos programas que abrem links pelo
+.Nm xdg-open
+(o Qt fora do Flatpak, o Electron).
 .Sh ENVIRONMENT
 O serviço da caixa diz:
 .Bl -tag -width LUME_PORTAL_BARRAMENTO
@@ -46,7 +117,7 @@ o endereço do barramento da caixa;
 .It Ev LUME_PORTAL_FD
 o socket dos pedidos ao serviço da caixa;
 .It Ev LUME_PORTAL_APP
-o nome do app (vai no título da janela).
+o nome do app (vai no título das janelas).
 .El
 .Pp
 No app, o serviço da caixa liga o portal no Qt
@@ -54,13 +125,33 @@ No app, o serviço da caixa liga o portal no Qt
 ou, no Plasma,
 .Ev PLASMA_INTEGRATION_USE_PORTAL=1 ,
 e no GTK
-.Pq Ev GTK_USE_PORTAL=1 , Ev GDK_DEBUG=portals .
+.Pq Ev GTK_USE_PORTAL=1 , Ev GDK_DEBUG=portals ,
+e o navegador
+.Pq Ev BROWSER
+é o
+.Nm xdg-open
+da caixa.
+.Sh FILES
+.Bl -tag -width indent -compact
+.It Pa ~/.config/lume/portal.conf
+os apps cujos links abrem sem perguntar
+.Pq Li [links-sem-perguntar]
+.It Pa ~/.cache/lume/portal/
+as cópias dos arquivos abertos fora
+.El
 .Sh SEE ALSO
+.Xr lp 1 ,
+.Xr xdg-open 1 ,
 .Xr lume-caixa 8
+.Sh HISTORY
+O seletor de arquivos apareceu no LumeBSD 2.13; imprimir, escolher a cor,
+abrir links e arquivos e o tema, no 3.0.
 .Sh CAVEATS
-Um programa que desenha a própria janela de arquivos, sem pedir ao
-toolkit a do sistema (o GIMP, por exemplo), continua vendo só as pastas
-dele.
+Um programa que desenha a própria janela de arquivos, de impressão ou de
+cores, sem pedir ao toolkit a do sistema (o GIMP, por exemplo), continua
+vendo só as pastas dele.
+A janela de impressão do Qt não usa o portal: na caixa, um app Qt não vê as
+impressoras e imprime em PDF; o GTK imprime pelo portal.
 .Pp
 Um app cujo manifesto libera o D-Bus da sessão
 .Pq Cm dbus = true

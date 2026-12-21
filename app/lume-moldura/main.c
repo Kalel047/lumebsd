@@ -234,7 +234,8 @@ abrir_tela(struct moldura *m, const char *dispositivo)
 		}
 		int fd = assento_abrir(m, d, O_RDWR);
 		if (fd >= 0) {
-			if (motor_saida_drm_fd(&m->tela, fd))
+			/* Todos os monitores ligados nesta placa (até 4). */
+			if (motor_saida_drm_varias(&m->tela, fd, MAX_TELAS, m->ordem[0] ? m->ordem : NULL))
 				return true;
 			fprintf(stderr, "lume-moldura: %s: %s\n", d, motor_saida_erro());
 			close(fd);
@@ -400,8 +401,9 @@ uso(void)
 	fprintf(stderr,
 	    "uso: lume-moldura [--sessao] [--dispositivo /dev/dri/cardN] [--socket NOME]\n"
 	    "                  [--executar COMANDO]...\n"
-	    "     lume-moldura --sem-tela LxA [--entrada] [--socket NOME] [--executar ...]\n"
-	    "     (--sem-x: sem o Xwayland; --escala 1|2: as telas de alta densidade)\n"
+	    "     lume-moldura --sem-tela LxA[@ESCALA][,LxA[@ESCALA]...] [--entrada] [--socket NOME]\n"
+	    "                  [--executar ...]   (várias: monitores lado a lado)\n"
+	    "     (--sem-x: sem o Xwayland; --escala E: 1, 1.25, 1.5, 2... em todas as telas)\n"
 	    "     lume-moldura --foto ARQ | --janelas | --estado | --tecla COMBO | ...\n"
 	    "(man lume-moldura)\n");
 	exit(2);
@@ -413,7 +415,10 @@ main(int argc, char **argv)
 	static struct moldura mold;
 	struct moldura *m = &mold;
 	const char *dispositivo = NULL, *socket = NULL, *executar[16];
-	int nexecutar = 0, sw = 0, sh = 0, escala = 0;
+	int nexecutar = 0, nvirtuais = 0;
+	float escala = 0;
+	saida_tela virtuais[MAX_TELAS];
+	float escalas_virtuais[MAX_TELAS];
 	bool com_sessao = false, entrada = false, com_x = true;
 
 	setlocale(LC_ALL, "");
@@ -429,7 +434,27 @@ main(int argc, char **argv)
 	}
 	for (int i = 1; i < argc; i++) {
 		if (strcmp(argv[i], "--sem-tela") == 0 && i + 1 < argc) {
-			if (sscanf(argv[++i], "%dx%d", &sw, &sh) != 2 || sw < 320 || sh < 240)
+			/* LxA, ou várias telas: 1920x1080,2560x1440@1.5 */
+			char t[256], *ctx;
+			snprintf(t, sizeof(t), "%s", argv[++i]);
+			nvirtuais = 0;
+			for (char *x = strtok_r(t, ",", &ctx); x; x = strtok_r(NULL, ",", &ctx)) {
+				int w, h;
+				float e = 0;
+				if (nvirtuais == MAX_TELAS || sscanf(x, "%dx%d@%f", &w, &h, &e) < 2 ||
+				    w < 320 || h < 240 || (e != 0 && (e < 1 || e > 3)))
+					uso();
+				saida_tela *v = &virtuais[nvirtuais];
+				memset(v, 0, sizeof(*v));
+				snprintf(v->nome, sizeof(v->nome), "Virtual-%d", nvirtuais + 1);
+				v->x = nvirtuais > 0 ? virtuais[nvirtuais - 1].x + virtuais[nvirtuais - 1].w : 0;
+				v->w = w;
+				v->h = h;
+				v->hz = 60;
+				escalas_virtuais[nvirtuais] = e;
+				nvirtuais++;
+			}
+			if (nvirtuais == 0)
 				uso();
 		} else if (strcmp(argv[i], "--dispositivo") == 0 && i + 1 < argc) {
 			dispositivo = argv[++i];
@@ -444,8 +469,8 @@ main(int argc, char **argv)
 		} else if (strcmp(argv[i], "--sem-x") == 0) {
 			com_x = false;
 		} else if (strcmp(argv[i], "--escala") == 0 && i + 1 < argc) {
-			escala = atoi(argv[++i]);
-			if (escala < 1 || escala > 2)
+			escala = strtof(argv[++i], NULL);
+			if (!(escala >= 1 && escala <= 3))
 				uso();
 		} else {
 			uso();
@@ -464,10 +489,24 @@ main(int argc, char **argv)
 	}
 	m->laco = wl_display_get_event_loop(m->d);
 	moldura_config(m);
+	/* A escala de cada tela virtual (LxA@E) vale como "escala.Virtual-N"
+	 * (a última da lista vale: acima da configuração). */
+	for (int i = 0; i < nvirtuais; i++)
+		if (escalas_virtuais[i] > 0) {
+			int k = m->nescalas < 8 ? m->nescalas++ : 7;
+			snprintf(m->escala_nome[k], sizeof(m->escala_nome[0]), "%s", virtuais[i].nome);
+			m->escala_valor[k] = escalas_virtuais[i];
+		}
 
 	/* A tela. */
-	if (sw > 0) {
-		if (!motor_saida_sem_tela(&m->tela, sw, sh)) {
+	if (nvirtuais > 0) {
+		int tw = 0, th = 0;
+		for (int i = 0; i < nvirtuais; i++) {
+			tw += virtuais[i].w;
+			if (virtuais[i].h > th)
+				th = virtuais[i].h;
+		}
+		if (!motor_saida_sem_tela(&m->tela, tw, th)) {
 			fprintf(stderr, "lume-moldura: sem tela: %s\n", motor_saida_erro());
 			return 1;
 		}
@@ -482,18 +521,17 @@ main(int argc, char **argv)
 		m->hz = m->tela.hz;
 		entrada = true;
 	}
-	/* A escala: a da configuração (escala = 1 ou 2), a da opção, ou
-	 * automática (2 nas telas de 3200 pixels de largura ou mais). */
+	/* As telas e a escala de cada uma: a da opção, a da configuração
+	 * (escala.NOME = 1.25, ou escala = 1.5 para todas), ou automática (2
+	 * nas telas de 3200 pixels de largura ou mais). */
 	m->pw = m->tela.w;
 	m->ph = m->tela.h;
-	m->escala = escala > 0 ? escala : m->escala_config > 0 ? m->escala_config :
-	    (m->pw >= 3200 ? 2 : 1);
-	if (m->escala > 2)
-		m->escala = 2;
-	m->w = m->pw / m->escala;
-	m->h = m->ph / m->escala;
-	m->px = m->w / 2.0;
-	m->py = m->h / 2.0;
+	if (nvirtuais > 0)
+		telas_montar(m, nvirtuais, virtuais, escala);
+	else
+		telas_montar(m, m->tela.ntelas, m->tela.telas, escala);
+	m->px = m->telas[0].lx + m->telas[0].lw / 2.0;
+	m->py = m->telas[0].ly + m->telas[0].lh / 2.0;
 	m->vt_ativa = true;
 
 	if (!protocolo_iniciar(m) || !assento_iniciar(m)) {
@@ -553,9 +591,15 @@ main(int argc, char **argv)
 #endif
 	}
 
-	printf("lume-moldura %s: %dx%d a %.0f Hz, escala %d (%s), dmabuf %s, socket %s\n",
-	    VERSAO_MOLDURA, m->pw, m->ph, m->hz, m->escala, m->drm ? "DRM/KMS" : "sem tela",
+	printf("lume-moldura %s: %dx%d a %.0f Hz, escala %g (%s), %d tela%s, dmabuf %s, socket %s\n",
+	    VERSAO_MOLDURA, m->pw, m->ph, m->hz, (double)m->telas[0].escala,
+	    m->drm ? "DRM/KMS" : "sem tela", m->ntelas, m->ntelas == 1 ? "" : "s",
 	    gpu ? "sim" : "não", m->nome_socket);
+	for (int i = 0; i < m->ntelas; i++)
+		printf("  %s: %dx%d em %d,%d (lógico %dx%d), escala %g, %.0f Hz%s%s\n",
+		    m->telas[i].nome, m->telas[i].pw, m->telas[i].ph, m->telas[i].lx,
+		    m->telas[i].ly, m->telas[i].lw, m->telas[i].lh, (double)m->telas[i].escala,
+		    (double)m->telas[i].hz, m->telas[i].modelo[0] ? ", " : "", m->telas[i].modelo);
 	fflush(stdout);
 	if (com_sessao)
 		sessao(m);

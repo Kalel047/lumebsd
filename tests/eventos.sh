@@ -5,7 +5,11 @@
 # a bateria (fraca, crítica, carregada), o pendrive, o disco cheio e a
 # temperatura viram eventos no barramento, avisos (num arquivo, no lugar da
 # tela) e o gancho da pessoa roda; um gancho que outros podem escrever não
-# roda; no Plasma, os avisos que ele já dá ficam com ele.
+# roda; no Plasma, os avisos que ele já dá ficam com ele. A luz ambiente
+# (um sensor de mentira e um backlight de mentira): o brilho segue a luz,
+# devagar; o evento luz-mudou sai na troca de nível (sem ir e voltar numa
+# sombra); mexer no brilho à mão pausa o automático; o comando da pessoa
+# também serve de sensor.
 #
 #   sh tests/eventos.sh ./lume-eventos PASTA
 set -eu
@@ -30,7 +34,8 @@ esperar() {
 }
 export HOME=$T/casa QT_QPA_PLATFORM=offscreen LUME_EVENTOS_DIR=$T/ev LUME_EVENTOS_SYSCTL=$T/sysctl \
 	LUME_EVENTOS_DEVD=$T/devd.pipe LUME_EVENTOS_AVISOS=$T/avisos LUME_EVENTOS_INTERVALO=300 \
-	LUME_EVENTOS_DISCOS=$T LUME_EVENTOS_DEPURAR=1
+	LUME_EVENTOS_DISCOS=$T LUME_EVENTOS_DEPURAR=1 LUME_EVENTOS_LUZ_INTERVALO=150 \
+	LUME_EVENTOS_PAUSA=1500
 unset XDG_CURRENT_DESKTOP DBUS_SESSION_BUS_ADDRESS
 printf 'hw.acpi.battery.life=80\nhw.acpi.battery.state=1\nhw.acpi.acline=0\nhw.acpi.battery.time=200\nhw.acpi.thermal.tz0.temperature=45.0C\n' >"$T/sysctl"
 python3 "$AQUI/devd-falso.py" "$T/devd.pipe" "$T/devd.in" &
@@ -113,4 +118,57 @@ esperar 5 grep -q '"evento":"pendrive-ligado"' "$T/ouvir2.log" || falhou "no Pla
 esperar 5 grep -q '"evento":"quente"' "$T/avisos" || falhou "no Plasma, o aviso de temperatura sumiu"
 grep -q pendrive "$T/avisos" && falhou "no Plasma, o aviso do pendrive repetiu o dele"
 echo "ok: no Plasma, o evento vai para o barramento, e o aviso só do que ele não dá"
+
+# A luz ambiente. O backlight de mentira guarda o brilho num arquivo.
+kill "$(echo $PIDS | awk '{print $(NF-1)}')" "$(echo $PIDS | awk '{print $NF}')"
+sleep 0.5
+mkdir -p "$T/bin"
+cat >"$T/bin/backlight" <<EOS
+#!/bin/sh
+if [ \$# -eq 0 ]; then echo "brightness: \$(cat '$T/brilho')"; else echo "\$1" >'$T/brilho'; echo "\$1" >>'$T/brilhos'; fi
+EOS
+chmod 755 "$T/bin/backlight"
+echo 50 >"$T/brilho"
+echo 'dev.asmc.0.light.left=300' >>"$T/sysctl"
+printf '#!/bin/sh\necho "$LUME_EVENTO $LUME_NIVEL $LUME_ANTES" >>"%s/luz.log"\n' "$T" >"$HOME/.config/lume/eventos/luz-mudou"
+chmod 755 "$HOME/.config/lume/eventos/luz-mudou"
+PATH="$T/bin:$PATH" "$BIN" --servir >>"$T/servico.log" 2>&1 &
+PIDS="$PIDS $!"
+esperar 10 sh -c "'$BIN' estado | grep -q 'luz: 300 lux (interno, sensor dev.asmc.0.light.left)'" || falhou "o estado não mostra a luz"
+"$BIN" ouvir >"$T/ouvir3.log" &
+PIDS="$PIDS $!"
+# Com 300 lux, o alvo é ~83% (luz_max 1000, de 10 a 100): sobe de 10 em 10.
+esperar 10 sh -c "[ \"\$(cat '$T/brilho')\" -ge 79 ]" || falhou "o brilho não subiu com a luz ($(cat "$T/brilho"))"
+grep -qx 60 "$T/brilhos" && grep -qx 70 "$T/brilhos" || falhou "o brilho pulou de uma vez: $(tr '\n' ' ' <"$T/brilhos")"
+echo "ok: o brilho segue a luz ambiente, de 10 em 10 pontos"
+# Escureceu: o evento luz-mudou (interno -> escuro) e o brilho desce.
+sed -i 's/light.left=300/light.left=2/' "$T/sysctl"
+esperar 10 grep -q '"evento":"luz-mudou".*"nivel":"escuro"' "$T/ouvir3.log" || falhou "o evento da luz"
+grep -q '"antes":"interno","evento":"luz-mudou".*"nivel":"meia-luz"' "$T/ouvir3.log" || falhou "a luz não passou pela meia-luz"
+esperar 10 sh -c "[ \"\$(cat '$T/brilho')\" -le 30 ]" || falhou "o brilho não desceu no escuro ($(cat "$T/brilho"))"
+esperar 5 grep -q "luz-mudou escuro" "$T/luz.log" || falhou "o gancho da luz não rodou"
+# Uma sombra rápida não troca o nível (a média e a folga).
+n=$(grep -c luz-mudou "$T/ouvir3.log")
+sed -i 's/light.left=2/light.left=17/' "$T/sysctl"
+sleep 1.2
+[ "$(grep -c luz-mudou "$T/ouvir3.log")" = "$n" ] || falhou "o nível foi e voltou na borda"
+echo "ok: o evento luz-mudou (com o gancho) e o brilho descendo no escuro, sem ir e voltar na borda"
+# A pessoa mexe no brilho: o automático espera.
+echo 90 >"$T/brilho"
+sleep 1
+[ "$(cat "$T/brilho")" = 90 ] || falhou "o automático brigou com a pessoa"
+"$BIN" estado | grep -q "automático esperando" || falhou "o estado não diz que o automático espera"
+esperar 10 sh -c "[ \"\$(cat '$T/brilho')\" -lt 90 ]" || falhou "o automático não voltou depois da pausa"
+echo "ok: mexer no brilho à mão pausa o automático, que depois volta"
+# O comando da pessoa como sensor, e o brilho automático desligado.
+kill "$(echo $PIDS | awk '{print $(NF-1)}')" "$(echo $PIDS | awk '{print $NF}')"
+sleep 0.5
+printf 'disco = 99\nluz_comando = echo 4500,5 lux\nbrilho_auto = nao\n' >"$HOME/.config/lume/eventos.conf"
+echo 40 >"$T/brilho"
+PATH="$T/bin:$PATH" "$BIN" --servir >>"$T/servico.log" 2>&1 &
+PIDS="$PIDS $!"
+esperar 10 sh -c "'$BIN' estado | grep -q 'luz: 4501 lux (claro, sensor comando)'" || falhou "o comando de luz da pessoa"
+sleep 1
+[ "$(cat "$T/brilho")" = 40 ] || falhou "brilho_auto = nao e o brilho mudou"
+echo "ok: um comando da pessoa como sensor; com brilho_auto = nao, o brilho fica"
 echo "eventos: tudo certo"

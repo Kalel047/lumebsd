@@ -22,6 +22,9 @@
  *                 maximizar, as pilhas de abas, os atalhos, o menu
  *   desenho.c     o desenho na GPU (GLES 3), a tinta, a viscosidade
  *   controle.c    o socket de controle (fotos e testes) e os programas
+ *   telas.c       os monitores: o arranjo lado a lado, a escala de cada um
+ *                 (fracionária também), wl_output, xdg_output, o viewporter
+ *                 e a escala fracionária dos clientes
  */
 #ifndef LUME_MOLDURA_H
 #define LUME_MOLDURA_H
@@ -41,7 +44,7 @@
 #include "motor.h"
 #include "saida.h"
 
-#define VERSAO_MOLDURA	"2.8"
+#define VERSAO_MOLDURA	"3.0"
 
 #define BARRA		30	/* a barra de título (as abas) */
 #define PAINEL		30	/* o painel no alto da tela */
@@ -64,6 +67,26 @@ struct item_painel {
 #define MENU_W		400
 #define MENU_ITEM	28
 #define MENU_ITENS	16
+
+#define MAX_TELAS	SAIDA_MAX_TELAS
+
+/* Um monitor. As telas ficam lado a lado, alinhadas no alto, da esquerda
+ * para a direita (a primeira é a principal: o painel e o menu ficam nela).
+ * Cada uma tem a sua escala (1, 1,25, 1,5, 2...): o lógico é o pixel de
+ * verdade dividido por ela. */
+struct tela {
+	struct moldura *m;
+	int indice;
+	char nome[32];			/* eDP-1, HDMI-A-1, Virtual-1 */
+	char modelo[64];
+	int fx, pw, ph;			/* no quadro, em pixels de verdade */
+	float escala;
+	int lx, ly, lw, lh;		/* no espaço lógico */
+	float hz;
+	int mm_w, mm_h;
+	bool interna;
+	struct wl_global *global;	/* o wl_output */
+};
 
 struct moldura;
 struct janela;
@@ -109,6 +132,13 @@ struct sup {
 	struct wl_list subs;		/* struct sub.link, de baixo para cima */
 	struct wl_list link;		/* moldura.sups */
 	int cursor_hx, cursor_hy;
+	/* o viewporter (wp_viewport): a parte do buffer e o tamanho na tela */
+	struct wl_resource *viewport, *fracionaria;
+	double p_vsx, p_vsy, p_vsw, p_vsh;	/* -1: o buffer inteiro */
+	int p_vdw, p_vdh;		/* -1: o tamanho do buffer */
+	double vsx, vsy, vsw, vsh;
+	int vdw, vdh;
+	int tela;			/* em que monitor está (-1: nenhum ainda) */
 };
 
 struct sub {
@@ -255,11 +285,13 @@ struct moldura {
 	saida tela;
 	bool drm;
 	bool vt_ativa;
-	int w, h;			/* a tela em pixels lógicos */
-	int pw, ph;			/* em pixels de verdade */
-	int escala;			/* 1 ou 2 (as telas de alta densidade) */
+	int w, h;			/* todas as telas, em pixels lógicos */
+	int pw, ph;			/* o quadro, em pixels de verdade */
+	float escala;			/* a maior das telas (as peças do motor) */
 	float hz;
 	int tty;
+	struct tela telas[MAX_TELAS];
+	int ntelas;
 
 	/* os recursos dos clientes (wl_resource_get_link) */
 	struct wl_list ponteiros, teclados, saidas, disp_dados;
@@ -347,7 +379,11 @@ struct moldura {
 
 	/* a configuração (~/.config/lume/moldura) */
 	char teclado[64], variante[64];
-	int escala_config;		/* 0: automática */
+	float escala_config;		/* 0: automática */
+	char escala_nome[8][32];	/* escala.NOME = 1.5 */
+	float escala_valor[8];
+	int nescalas;
+	char ordem[256];		/* ordem = HDMI-A-1 eDP-1 */
 	char terminal[256];
 	char excecoes[64][48];
 	int nexcecoes;
@@ -395,6 +431,7 @@ void janelas_redim_inicio(struct moldura *m, struct janela *j, uint32_t bordas);
 void janelas_maximizar(struct moldura *m, struct janela *j, bool sim);
 void janelas_tela_cheia(struct moldura *m, struct janela *j, bool sim);
 void janelas_minimizar(struct moldura *m, struct janela *j);
+void janelas_para_tela(struct moldura *m, struct janela *j, int passo);
 bool janelas_visivel(const struct janela *j);
 /* O que está debaixo do ponteiro: a superfície de um cliente (e a origem
  * dela na tela) ou nada (a moldura, o painel, a área de trabalho). */
@@ -440,6 +477,22 @@ const char *xwm_display(struct moldura *m);
 /* dmabuf.c */
 bool dmabuf_iniciar(struct moldura *m);
 bool dmabuf_textura(struct sup *s, struct wl_resource *buf);
+
+/* telas.c */
+float telas_arredondar(float e);
+float telas_escala_auto(int pw);
+void telas_montar(struct moldura *m, int n, const saida_tela *s, float escala_opcao);
+bool telas_iniciar(struct moldura *m);
+int telas_em(const struct moldura *m, double x, double y);
+int telas_da_janela(const struct moldura *m, const struct janela *j);
+/* A área de um monitor; "util" tira o painel (na principal). */
+void telas_area(const struct moldura *m, int t, bool util, int *x, int *y, int *w, int *h);
+void telas_prender(const struct moldura *m, double *x, double *y);
+void telas_sup(struct moldura *m, struct sup *s, int t);
+void telas_janela(struct moldura *m, struct janela *j);
+void telas_sup_morreu(struct sup *s);
+int telas_painel_w(const struct moldura *m);
+int telas_listar(const struct moldura *m, char *buf, size_t n);
 
 /* desenho.c */
 bool desenho_iniciar(struct moldura *m);

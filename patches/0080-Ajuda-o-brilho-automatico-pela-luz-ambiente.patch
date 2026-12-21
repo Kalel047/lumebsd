@@ -1,0 +1,45 @@
+From 96dbca0f75bac60fa6837e9e17c4b0f3556b22c6 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 19:09:17 +0000
+Subject: [PATCH] Ajuda: o brilho automatico pela luz ambiente
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ usr.sbin/lume-configurar/ajuda/internet.html | 17 +++++++++++++++--
+ 1 file changed, 15 insertions(+), 2 deletions(-)
+
+diff --git a/usr.sbin/lume-configurar/ajuda/internet.html b/usr.sbin/lume-configurar/ajuda/internet.html
+index ce0664d1f..10f071bd2 100644
+--- a/usr.sbin/lume-configurar/ajuda/internet.html
++++ b/usr.sbin/lume-configurar/ajuda/internet.html
+@@ -51,7 +51,7 @@ lume video auto</code></pre>
+ <h2>Impressora</h2>
+ <p>Abra <span class="menu">Configurações do Sistema › Impressoras</span> e clique em <b>Adicionar</b>. Impressoras de rede modernas costumam aparecer sozinhas.</p>
+ 
+-<h2 id="avisos">Avisos do sistema: bateria, pendrive, disco</h2>
++<h2 id="avisos">Avisos do sistema: bateria, pendrive, disco, luz</h2>
+ <p>O LumeBSD avisa quando a bateria fica fraca (20%) ou crítica (7%), quando termina de carregar, quando o carregador entra ou sai, quando um pendrive ou cartão é ligado (um clique no aviso abre a pasta), quando o disco passa de 90% e quando o computador esquenta demais. No Plasma, os avisos de bateria e de pendrive são os dele mesmo.</p>
+ <p>Para mudar os limites, crie <code>~/.config/lume/eventos.conf</code>:</p>
+ <pre><code>bateria_fraca = 25
+@@ -62,7 +62,20 @@ avisos = sempre     # auto, sempre ou nunca</code></pre>
+ <pre><code>mkdir -p ~/.config/lume/eventos
+ printf '#!/bin/sh\nmixer vol 0\n' &gt; ~/.config/lume/eventos/tampa-fechada
+ chmod 755 ~/.config/lume/eventos/tampa-fechada</code></pre>
+-<p><code>lume-eventos ouvir</code> mostra os eventos no terminal enquanto acontecem; <code>lume-eventos estado</code> mostra a bateria, a temperatura e os discos. Mais em <code>man lume-eventos</code>.</p>
++<p><code>lume-eventos ouvir</code> mostra os eventos no terminal enquanto acontecem; <code>lume-eventos estado</code> mostra a bateria, a temperatura, a luz e os discos. Mais em <code>man lume-eventos</code>.</p>
++
++<h2 id="luz">Brilho automático pela luz ambiente</h2>
++<p>Se o computador tem um sensor de luz que o sistema consegue ler, o brilho da tela acompanha a luz do lugar: sobe devagar no sol e desce no escuro. Se você mexer no brilho, o automático espera 10 minutos e segue de onde você deixou. Para ver se o seu computador tem o sensor, rode <code>lume-eventos estado</code> e olhe a linha <b>luz</b>.</p>
++<p>Hoje, o sensor é lido nos Macs (Intel) e onde houver um sensor que apareça como <code>sysctl</code>. Muitos notebooks com Windows trazem o sensor ligado a um chip que o FreeBSD ainda não lê; nesses, dá para usar um sensor USB ou um comando seu que escreva a luz em lux:</p>
++<pre><code>brilho_auto = sim       # ou nao, para desligar
++brilho_min = 15         # o brilho no escuro (%)
++brilho_max = 100        # o brilho no sol (%)
++luz_comando = meu-sensor --lux</code></pre>
++<p>Quando o lugar muda de claridade (escuro, meia-luz, interno, claro, sol), sai o evento <code>luz-mudou</code>. Um exemplo: o tema escuro quando escurece e o claro quando clareia.</p>
++<pre><code>printf '#!/bin/sh
++case "$LUME_NIVEL" in escuro) lume tema escuro ;; claro|sol) lume tema claro ;; esac
++' &gt; ~/.config/lume/eventos/luz-mudou
++chmod 755 ~/.config/lume/eventos/luz-mudou</code></pre>
+ 
+ <footer><a href="index.html">← Ajuda do LumeBSD</a></footer>
+ </main>

@@ -1,0 +1,75 @@
+From 8d407ae1bd3fe904c26b5b46c5799b2276f18b8a Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 19:24:06 +0000
+Subject: [PATCH] Recado: as chamadas de voz e o radio LoRa na Ajuda; o grupo
+ dialer
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ usr.sbin/lume-configurar/ajuda/recado.html | 16 +++++++++++++++-
+ usr.sbin/lume-configurar/lume-desktop.sh   |  6 ++++--
+ 2 files changed, 19 insertions(+), 3 deletions(-)
+
+diff --git a/usr.sbin/lume-configurar/ajuda/recado.html b/usr.sbin/lume-configurar/ajuda/recado.html
+index df0ae0905..e57a11a14 100644
+--- a/usr.sbin/lume-configurar/ajuda/recado.html
++++ b/usr.sbin/lume-configurar/ajuda/recado.html
+@@ -20,6 +20,7 @@
+ <li><b>Na mesma rede</b> (o Wi-Fi da escola, de casa, do escritório, ou um cabo): direto de um computador para o outro. Funciona com a internet caída e não gasta o pacote de dados.</li>
+ <li><b>Pelo correio</b>: um computador que a internet alcança guarda os recados até a pessoa buscar. Com o correio, o recado chega de qualquer lugar. Gasta poucos megabytes por mês.</li>
+ <li><b>De mão em mão</b>: os seus contatos levam recados dos outros, fechados, e entregam quando encontram quem deve receber. O colega que vai para a outra sala, a outra escola, a outra cidade leva junto, sem conseguir ler.</li>
++<li><b>Pelo rádio</b>: com um rádio LoRa na USB, os recados curtos vão longe sem internet nem rede (veja <a href="#radio">abaixo</a>).</li>
+ </ul>
+ <p>Ao lado do que você mandou: <b>◷</b> ainda no seu computador, <b>✓</b> saiu (um contato ou o correio levou), <b>✓✓</b> entregue.</p>
+ 
+@@ -34,6 +35,17 @@
+ <h2 id="grupos">Grupos</h2>
+ <p><span class="menu">Novo grupo</span> junta até 50 pessoas dos seus contatos numa conversa, como uma turma ou uma equipe. Quem cria o grupo põe e tira pessoas (<span class="menu">Membros…</span>); qualquer um pode sair. Os membros não precisam ser contatos uns dos outros: cada um vê o nome dos outros no grupo, e só. O <b>✓✓</b> de uma mensagem do grupo aparece quando todos receberam; antes, aparece quantos já receberam.</p>
+ 
++<h2 id="chamadas">Chamadas de voz</h2>
++<p>Quando o contato está na mesma rede (a bolinha verde ao lado do nome), a conversa mostra o botão <span class="menu">Ligar</span>. Do outro lado, a janela do Recado vem para a frente com <span class="menu">Atender</span> e <span class="menu">Recusar</span>. Durante a chamada, <span class="menu">Mudo</span> cala o seu microfone e <span class="menu">Desligar</span> encerra. O som vai direto de um computador para o outro, cifrado, sem passar por servidor nenhum, e a chamada fica registrada na conversa, com a duração.</p>
++<p>O som usa o microfone do computador. Se o outro lado ouvir a própria voz de volta, abaixe o alto-falante ou use um fone. Por enquanto, as chamadas são só na mesma rede e só entre duas pessoas.</p>
++
++<h2 id="radio">Pelo rádio, sem internet</h2>
++<p>Um rádio LoRa de 915 MHz (a faixa livre no Brasil) ligado na USB, como o <b>Ebyte E22-900T22U</b>, leva recados de texto a alguns quilômetros de distância quando não há internet nem rede: no sítio, numa excursão, depois de uma enchente. Os dois lados precisam de um rádio, configurados no mesmo canal e na mesma velocidade no ar (no programa do fabricante). Depois, em cada computador:</p>
++<pre><code>lume-recado lora /dev/cuaU0        # liga o rádio
++lume-recado lora                   # como ele está
++lume-recado lora nao               # desliga</code></pre>
++<p>Os recados para quem não está na sua rede vão pelo ar, fechados como sempre: quem tiver um rádio ouve, mas não lê nem sabe de quem é. Quando o recado chega, o outro lado responde, e aparece o <b>✓✓</b>. Pelo rádio vão só textos (fotos e arquivos esperam a rede ou o correio), e devagar: alguns segundos por recado. Para não ocupar o ar dos outros, o Recado transmite no máximo 10% do tempo.</p>
++
+ <h2 id="qr">O cartão em QR</h2>
+ <p>Em <span class="menu">Meu PIN</span>, o seu cartão aparece também em código QR: dá para imprimir (para um mural da escola, por exemplo) ou mostrar na tela. Para ler um QR pela câmera ou de uma foto, em <span class="menu">Adicionar</span>, o Recado usa o zbar (instale com <code>doas pkg install zbar</code>).</p>
+ 
+@@ -60,7 +72,9 @@ lume-recado conversa 7C64D55E
+ lume-recado perto                  # quem está visível na rede (para adicionar)
+ lume-recado enviar-arquivo 7C64D55E trabalho.pdf
+ lume-recado grupo-criar "3º ano B" 7C64D55E 2A3B4C5D
+-lume-recado qr                     # o seu cartão em QR, no terminal</code></pre>
++lume-recado qr                     # o seu cartão em QR, no terminal
++lume-recado ligar 7C64D55E         # uma chamada (atender, recusar, desligar, mudo)
++lume-recado lora /dev/cuaU0        # o rádio LoRa</code></pre>
+ <p>Mais em <code>man lume-recado</code>.</p>
+ 
+ <footer><a href="index.html">← Ajuda do LumeBSD</a></footer>
+diff --git a/usr.sbin/lume-configurar/lume-desktop.sh b/usr.sbin/lume-configurar/lume-desktop.sh
+index fc2cfa197..5574a50cc 100644
+--- a/usr.sbin/lume-configurar/lume-desktop.sh
++++ b/usr.sbin/lume-configurar/lume-desktop.sh
+@@ -77,13 +77,15 @@ fi
+ sysrc -q dbus_enable=YES sddm_enable=YES webcamd_enable=YES cupsd_enable=YES \
+     lume_video_enable=YES >/dev/null
+ sysrc -q kld_list+="cuse mac_priority" >/dev/null
+-# Quem é do grupo wheel ganha vídeo, câmera e o tempo real do som (o
+-# servidor de mídia, pelo mac_priority).
++# Quem é do grupo wheel ganha vídeo, câmera, o tempo real do som (o
++# servidor de mídia, pelo mac_priority) e as portas seriais da USB (o rádio
++# LoRa do Recado, em /dev/cuaU*).
+ for u in $(pw groupshow wheel | awk -F: '{print $4}' | tr ',' ' '); do
+ 	[ "$u" = root ] && continue
+ 	pw groupmod video -m "$u" 2>/dev/null
+ 	pw groupmod webcamd -m "$u" 2>/dev/null
+ 	pw groupmod realtime -m "$u" 2>/dev/null
++	pw groupmod dialer -m "$u" 2>/dev/null
+ done
+ 
+ # O indexador de arquivos do KDE (Baloo) sem pasta nenhuma para indexar: o

@@ -18,7 +18,8 @@
 //   VOO      os aviões no ar, no mapa (ADS-B)
 //   NAVIOS   os navios, no mapa (AIS)
 //   NOT      as manchetes
-//   CART     a carteira e a lista de acompanhamento
+//   CART     a carteira: as operações, o preço médio, o imposto do mês,
+//            a divisão e a evolução contra o Ibovespa (carteira.h)
 //   TESOURO  os títulos públicos e a curva de juros
 //   TIT      a calculadora de títulos (preço, taxa, duração, convexidade)
 //
@@ -111,6 +112,8 @@ uso()
 	      "     lume-mercados --balanco ATIVO-DOS-EUA\n"
 	      "     lume-mercados --clientes ATIVO-DOS-EUA\n"
 	      "     lume-mercados --titulo FACE CUPOM% PAGAMENTOS-POR-ANO ANOS TAXA%\n"
+	      "     lume-mercados --carteira [OPERACOES.json]\n"
+	      "     lume-mercados --importar PLANILHA.csv\n"
 	      "     lume-mercados --chave URL\n", stderr);
 	return 2;
 }
@@ -310,6 +313,90 @@ linhaDeComando(QCoreApplication &app, const QStringList &a)
 			app.exit(0);
 		});
 		return app.exec();
+	}
+	if (cmd == "--carteira" && a.size() <= 3) {
+		QString erro;
+		const QString arq = a.size() == 3 ? a[2] : carteira::arquivoOperacoes();
+		const QVector<carteira::Operacao> ops = carteira::lerOperacoes(arq, &erro);
+		if (ops.isEmpty()) {
+			fprintf(stderr, "lume-mercados: nenhuma operação em %s\n", arq.toUtf8().constData());
+			return 1;
+		}
+		const carteira::Resultado r = carteira::apurar(ops);
+		dizer(QStringLiteral("%1 operações. Posições:").arg(ops.size()));
+		dizer(QStringLiteral("  %1%2%3%4%5%6").arg(QStringLiteral("ativo").leftJustified(10),
+		    QStringLiteral("quantidade").rightJustified(12), QStringLiteral("preço médio").rightJustified(14),
+		    QStringLiteral("custo").rightJustified(14), QStringLiteral("resultado").rightJustified(14),
+		    QStringLiteral("proventos").rightJustified(12)));
+		for (const carteira::Posicao &p : r.posicoes)
+			dizer(QStringLiteral("  %1%2%3%4%5%6").arg(p.ativo.leftJustified(10),
+			    num(p.qtd, p.qtd == std::floor(p.qtd) ? 0 : 2).rightJustified(12),
+			    (p.qtd > 0 ? num(p.pm()) : QStringLiteral("—")).rightJustified(14), num(p.custo).rightJustified(14),
+			    num(p.realizado).rightJustified(14), num(p.proventos).rightJustified(12)));
+		dizer(QStringLiteral("Resultado das vendas %1; proventos %2").arg(moeda(r.realizado), moeda(r.proventos)));
+		if (!r.meses.isEmpty())
+			dizer(QStringLiteral("Imposto das ações da B3 (operações comuns):"));
+		for (const carteira::Mes &m : r.meses) {
+			const QString mes = QStringLiteral("%1/%2").arg(QString::fromUtf8(MESES[m.mes.month() - 1])).arg(m.mes.year());
+			QString sit;
+			if (m.vendasAcoes == 0)
+				sit = QStringLiteral("sem venda de ações");
+			else if (m.resultadoAcoes < 0)
+				sit = QStringLiteral("prejuízo: fica para descontar depois (%1 acumulado)").arg(moeda(m.prejuizoDepois));
+			else if (m.isento)
+				sit = QStringLiteral("isento (vendas até R$ 20 mil)");
+			else if (m.imposto > 0) {
+				const QDate venc = m.mes.addMonths(1);
+				sit = QStringLiteral("a pagar %1 (15% de %2%3); DARF 6015 até o último dia útil de %4/%5")
+				    .arg(moeda(m.imposto), num(m.base),
+					m.compensado > 0 ? QStringLiteral(", %1 de prejuízo descontado").arg(num(m.compensado)) : QString(),
+					QString::fromUtf8(MESES[venc.month() - 1])).arg(venc.year());
+			} else
+				sit = QStringLiteral("nada a pagar (o prejuízo de antes cobriu)");
+			dizer(QStringLiteral("  %1 vendas %2  resultado %3  %4").arg(mes.leftJustified(9),
+			    num(m.vendasAcoes).rightJustified(12), num(m.resultadoAcoes).rightJustified(11), sit));
+			if (!m.dayTrade.isEmpty())
+				dizer(QStringLiteral("            day trade (20%, sem isenção; não conta aqui): %1").arg(m.dayTrade.join(", ")));
+			if (!m.outros.isEmpty())
+				dizer(QStringLiteral("            outras regras (fundos imobiliários, ETFs, units, BDRs, de fora): %1, resultado %2")
+				    .arg(m.outros.join(", "), num(m.resultadoOutros)));
+		}
+		for (const QString &x : r.avisos)
+			dizer(QStringLiteral("aviso: %1").arg(x));
+		return 0;
+	}
+	if (cmd == "--importar" && a.size() == 3) {
+		QFile f(a[2]);
+		if (!f.open(QIODevice::ReadOnly)) {
+			fprintf(stderr, "lume-mercados: não abri %s\n", a[2].toUtf8().constData());
+			return 1;
+		}
+		QStringList avisos;
+		const QVector<carteira::Operacao> novas = carteira::importarCsv(QString::fromUtf8(f.readAll()), &avisos);
+		for (const QString &x : avisos)
+			fprintf(stderr, "lume-mercados: %s\n", x.toUtf8().constData());
+		if (novas.isEmpty())
+			return 1;
+		const QString arq = carteira::arquivoOperacoes();
+		QVector<carteira::Operacao> ops = carteira::lerOperacoes(arq);
+		const int antes = ops.size();
+		int iguais = 0;
+		for (const carteira::Operacao &o : novas) {
+			bool ja = false;
+			for (const carteira::Operacao &x : ops)
+				ja |= x.data == o.data && x.ativo == o.ativo && x.tipo == o.tipo && x.qtd == o.qtd && x.preco == o.preco;
+			if (ja)
+				iguais++;
+			else
+				ops << o;
+		}
+		if (!carteira::gravarOperacoes(arq, ops)) {
+			fprintf(stderr, "lume-mercados: não gravei %s\n", arq.toUtf8().constData());
+			return 1;
+		}
+		dizer(QStringLiteral("%1 operações novas (%2 já estavam); %3 no total, em %4")
+		    .arg(ops.size() - antes).arg(iguais).arg(ops.size()).arg(arq));
+		return 0;
 	}
 	if (cmd == "--cotacao" && a.size() >= 3) {
 		QStringList s;

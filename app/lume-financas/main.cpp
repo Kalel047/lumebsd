@@ -818,6 +818,112 @@ correlacao(const QVector<double> &a, const QVector<double> &b)
 	return saa > 0 && sbb > 0 ? sab / std::sqrt(saa * sbb) : NAO;
 }
 
+// --- Investimentos: a renda fixa lado a lado ---
+//
+// O prazo em dias corridos; os juros correm nos dias úteis, aproximados por
+// 252/365 dos corridos. O IR é a tabela regressiva da renda fixa (22,5% até
+// 180 dias, 20% até 360, 17,5% até 720 e 15% depois), sobre o rendimento
+// depois do IOF, que só vale nos primeiros 29 dias (de 96% a 3% do
+// rendimento). A poupança, a LCI e a LCA são isentas de IR. A poupança
+// rende no aniversário: um mês a cada 30 dias. O Tesouro paga a custódia
+// da B3 (por padrão 0,20% ao ano, sobre o valor aplicado, pelos dias).
+
+struct ParamInvestimento {
+	double valor = 10000;
+	int dias = 365;
+	double cdi = 0.10;		// ao ano
+	double ipca = 0.04;		// ao ano, o esperado
+	double poupanca = 0.005;	// ao mês
+	double pctCdb = 1.0;		// do CDI
+	double pctLci = 0.9;
+	double prefixado = 0.12;	// ao ano
+	double ipcaReal = 0.06;		// o juro real do IPCA+, ao ano
+	double custodia = 0.002;	// ao ano, a do Tesouro
+};
+
+struct Aplicacao {
+	QString nome;
+	double bruto = 0, iof = 0, ir = 0, custodia = 0, liquido = 0;
+	bool isento = false;
+};
+
+static double
+aliquotaIr(int dias)
+{
+	return dias <= 180 ? 0.225 : dias <= 360 ? 0.20 : dias <= 720 ? 0.175 : 0.15;
+}
+
+static double
+aliquotaIof(int dias)
+{
+	static const int t[] = {96, 93, 90, 86, 83, 80, 76, 73, 70, 66, 63, 60, 56, 53, 50, 46, 43, 40,
+	    36, 33, 30, 26, 23, 20, 16, 13, 10, 6, 3};
+	return dias >= 1 && dias <= 29 ? t[dias - 1] / 100.0 : 0;
+}
+
+static int
+diasUteis(int dias)
+{
+	return int(std::lround(dias * 252.0 / 365.0));
+}
+
+// Uma aplicação: o fator bruto, se é isenta, se paga a custódia.
+static Aplicacao
+aplicar(const QString &nome, const ParamInvestimento &p, double fator, bool isento, bool custodia)
+{
+	Aplicacao a;
+	a.nome = nome;
+	a.isento = isento;
+	a.bruto = p.valor * fator;
+	const double rend = a.bruto - p.valor;
+	if (!isento && rend > 0) {
+		a.iof = rend * aliquotaIof(p.dias);
+		a.ir = (rend - a.iof) * aliquotaIr(p.dias);
+	}
+	if (custodia)
+		a.custodia = p.valor * p.custodia * p.dias / 365.0;
+	a.liquido = a.bruto - a.iof - a.ir - a.custodia;
+	return a;
+}
+
+static double
+fatorCdi(double cdi, double pct, int du)
+{
+	const double dia = std::pow(1 + cdi, 1.0 / 252) - 1;
+	return std::pow(1 + dia * pct, du);
+}
+
+static QVector<Aplicacao>
+investimentos(const ParamInvestimento &p)
+{
+	const int du = diasUteis(p.dias);
+	const double anos = du / 252.0;
+	QVector<Aplicacao> r;
+	r << aplicar(QStringLiteral("Poupança"), p, std::pow(1 + p.poupanca, p.dias / 30), true, false);
+	r << aplicar(QStringLiteral("CDB %1 do CDI").arg(pct(p.pctCdb, 0)), p, fatorCdi(p.cdi, p.pctCdb, du), false, false);
+	r << aplicar(QStringLiteral("LCI/LCA %1 do CDI").arg(pct(p.pctLci, 0)), p, fatorCdi(p.cdi, p.pctLci, du), true, false);
+	r << aplicar(QStringLiteral("Tesouro Selic"), p, fatorCdi(p.cdi, 1.0, du), false, true);
+	r << aplicar(QStringLiteral("Tesouro Prefixado %1").arg(pct(p.prefixado)), p, std::pow(1 + p.prefixado, anos), false, true);
+	r << aplicar(QStringLiteral("Tesouro IPCA+ %1").arg(pct(p.ipcaReal)), p,
+	    std::pow((1 + p.ipca) * (1 + p.ipcaReal), anos), false, true);
+	return r;
+}
+
+// O rendimento líquido como parte do CDI bruto do período (o "rende X% do
+// CDI" das conversas sobre investimento).
+static double
+doCdi(const ParamInvestimento &p, const Aplicacao &a)
+{
+	const double cdi = fatorCdi(p.cdi, 1.0, diasUteis(p.dias)) - 1;
+	return cdi > 0 ? (a.liquido / p.valor - 1) / cdi : NAO;
+}
+
+static double
+liquidoAoAno(const ParamInvestimento &p, const Aplicacao &a)
+{
+	return p.dias > 0 ? std::pow(a.liquido / p.valor, 365.0 / p.dias) - 1 : NAO;
+}
+
 } // namespace contas
 
 // --- Tabelas de dados (CSV e o que se cola da planilha) ---------------------
@@ -973,6 +1079,23 @@ static const Indicador INDICADORES[] = {
 	{"IPCA em 12 meses", 13522, true, "a inflação acumulada"},
 	{"CDI", 4389, true, "ao ano (252 dias úteis)"},
 	{"Dólar (PTAX)", 1, false, "venda, do Banco Central"},
+};
+
+// As séries da "história" (capítulo 4).
+struct Historico {
+	const char *nome;
+	int serie;
+	bool porcento;
+	const char *eixo;
+};
+static const Historico HISTORICOS[] = {
+	{"Selic (meta)", 432, true, "% ao ano"},
+	{"IPCA em 12 meses", 13522, true, "% em 12 meses"},
+	{"IPCA no mês", 433, true, "% no mês"},
+	{"IGP-M no mês", 189, true, "% no mês"},
+	{"CDI", 4389, true, "% ao ano"},
+	{"Poupança", 195, true, "% no mês"},
+	{"Dólar (PTAX)", 1, false, "R$ por dólar"},
 };
 
 static QVector<Ponto>
@@ -1448,6 +1571,8 @@ uso()
 	      "                   [--regressao ARQUIVO.csv Y X1 [X2 ...] [--log]]\n"
 	      "                   [--orcamento [AAAA-MM]]\n"
 	      "                   [--meta VALOR MESES TAXA%-AO-ANO [JA-TEM]]\n"
+	      "                   [--investimento VALOR DIAS CDI% IPCA% POUPANCA%-AO-MES\n"
+	      "                                   [CDB%-DO-CDI LCI%-DO-CDI PREFIXADO% IPCA+REAL%]]\n"
 	      "                   [--replicante ID [--foto SAIDA.png]]   (da mesa: lume-mesa)\n", stderr);
 	return 2;
 }
@@ -1628,6 +1753,43 @@ linhaDeComando(QCoreApplication &app, const QStringList &a)
 		dizer(QStringLiteral("Para juntar %1 em %2 meses a %3 ao ano: guardar %4 por mês")
 		    .arg(moeda(alvo), num(meses, 0), pct(anual / 100), moeda(p)));
 		dizer(QStringLiteral("  você põe %1; os juros, %2").arg(moeda(p * meses + ja), moeda(alvo - p * meses - ja)));
+		return 0;
+	}
+	if (cmd == "--investimento") {
+		contas::ParamInvestimento p;
+		double v[9];
+		const int n = a.size() - 2;
+		if (n != 5 && n != 9)
+			return uso();
+		for (int k = 0; k < n; k++)
+			if (!numero(a[k + 2], &v[k]))
+				return uso();
+		if (v[0] <= 0 || v[1] < 1)
+			return uso();
+		p.valor = v[0];
+		p.dias = int(v[1]);
+		p.cdi = v[2] / 100;
+		p.ipca = v[3] / 100;
+		p.poupanca = v[4] / 100;
+		if (n == 9) {
+			p.pctCdb = v[5] / 100;
+			p.pctLci = v[6] / 100;
+			p.prefixado = v[7] / 100;
+			p.ipcaReal = v[8] / 100;
+		}
+		dizer(QStringLiteral("%1 por %2 dias (%3 úteis): IR de %4%5")
+		    .arg(moeda(p.valor)).arg(p.dias).arg(contas::diasUteis(p.dias)).arg(pct(contas::aliquotaIr(p.dias), 1),
+			contas::aliquotaIof(p.dias) > 0 ? QStringLiteral(", IOF de %1 do rendimento").arg(pct(contas::aliquotaIof(p.dias), 0))
+							: QString()));
+		dizer(QStringLiteral("  %1%2%3%4%5%6%7").arg(QStringLiteral("aplicação").leftJustified(26),
+		    QStringLiteral("bruto").rightJustified(14), QStringLiteral("impostos").rightJustified(12),
+		    QStringLiteral("custódia").rightJustified(10), QStringLiteral("líquido").rightJustified(14),
+		    QStringLiteral("ao ano").rightJustified(10), QStringLiteral("do CDI").rightJustified(9)));
+		for (const auto &x : contas::investimentos(p))
+			dizer(QStringLiteral("  %1%2%3%4%5%6%7").arg(x.nome.leftJustified(26), num(x.bruto).rightJustified(14),
+			    num(x.ir + x.iof).rightJustified(12), num(x.custodia).rightJustified(10),
+			    num(x.liquido).rightJustified(14), pct(contas::liquidoAoAno(p, x)).rightJustified(10),
+			    pct(contas::doCdi(p, x), 1).rightJustified(9)));
 		return 0;
 	}
 	if (cmd == "--orcamento") {
@@ -2882,9 +3044,10 @@ public:
 		  "Quanto vale hoje o dinheiro de antes, e os números do dia, direto do Banco Central.")
 	{
 		parte("Os indicadores");
-		indicadores_ = new Quadro(4);
+		indicadores_ = new Quadro(5);
 		for (const Indicador &i : INDICADORES)
 			indicadores_->item(QString::number(i.serie), QString::fromUtf8(i.nome));
+		indicadores_->item(QStringLiteral("195"), QStringLiteral("Poupança"));
 		v->addWidget(indicadores_);
 		auto *h = new QHBoxLayout;
 		auto *atualizar = botao("Atualizar");
@@ -2941,7 +3104,34 @@ public:
 		grafico_ = new Grafico;
 		grafico_->formatoY = [](double y) { return rotuloEixo(y, 1); };
 		v->addWidget(grafico_);
+
+		parte("A história", "Um indicador ao longo dos anos, do Banco Central.");
+		auto *h3 = new QHBoxLayout;
+		serie_ = new QComboBox;
+		for (const Historico &x : HISTORICOS)
+			serie_->addItem(QString::fromUtf8(x.nome));
+		anos_ = new QComboBox;
+		for (const char *x : {"1 ano", "5 anos", "10 anos", "20 anos"})
+			anos_->addItem(QString::fromUtf8(x));
+		anos_->setCurrentIndex(1);
+		auto *ver = botao("Ver");
+		h3->addWidget(serie_);
+		h3->addWidget(anos_);
+		h3->addWidget(ver);
+		h3->addStretch(1);
+		v->addLayout(h3);
+		historia_ = new Quadro(4);
+		historia_->item("ultimo", "Último");
+		historia_->item("min", "Menor");
+		historia_->item("max", "Maior");
+		historia_->item("media", "Média");
+		v->addWidget(historia_);
+		grafHist_ = new Grafico(QStringLiteral("Escolha um indicador e o período."));
+		v->addWidget(grafHist_);
+		fonteHist_ = rotulo(QString(), "detalhe");
+		v->addWidget(fonteHist_);
 		v->addStretch(1);
+		connect(ver, &QPushButton::clicked, this, [this] { buscarHistoria(); });
 
 		connect(atualizar, &QPushButton::clicked, this, [this] { buscarIndicadores(); });
 		connect(mesa, &QPushButton::clicked, this, [this] {
@@ -2965,6 +3155,13 @@ private:
 	void buscarIndicadores()
 	{
 		fonteInd_->setText("Buscando no Banco Central…");
+		buscarSgs(195, true, this, [this](const QVector<Ponto> &p, const QString &) {
+			if (p.isEmpty())
+				indicadores_->valor("195", QStringLiteral("—"));
+			else
+				indicadores_->valor("195", num(p.last().valor, 4) + "%",
+				    QStringLiteral("no mês, a partir de %1").arg(p.last().data.toString("dd/MM/yyyy")));
+		});
 		auto *faltam = new int(int(sizeof INDICADORES / sizeof INDICADORES[0]));
 		auto *avisos = new QStringList;
 		for (const Indicador &i : INDICADORES)
@@ -3035,9 +3232,58 @@ private:
 		});
 	}
 
+	void buscarHistoria()
+	{
+		const Historico h = HISTORICOS[serie_->currentIndex()];
+		const int anos = QList<int>{1, 5, 10, 20}.value(anos_->currentIndex(), 5);
+		fonteHist_->setText(QStringLiteral("Buscando no Banco Central…"));
+		QPointer<PaginaInflacao> eu(this);
+		buscarSgs(h.serie, false, this, [eu, h, anos](const QVector<Ponto> &p, const QString &aviso) {
+			if (!eu)
+				return;
+			if (p.isEmpty()) {
+				eu->fonteHist_->setText(aviso);
+				eu->grafHist_->limpar();
+				eu->historia_->limpar();
+				return;
+			}
+			const QDate desde = p.last().data.addYears(-anos);
+			Serie s{QString::fromUtf8(h.nome), {}, Serie::Linha, false, false};
+			double lo = INFINITY, hi = -INFINITY, soma = 0;
+			QDate dlo, dhi;
+			int n = 0;
+			for (const Ponto &x : p) {
+				if (x.data < desde)
+					continue;
+				s.pontos << QPointF(desde.daysTo(x.data), x.valor);
+				soma += x.valor;
+				n++;
+				if (x.valor < lo) {
+					lo = x.valor;
+					dlo = x.data;
+				}
+				if (x.valor > hi) {
+					hi = x.valor;
+					dhi = x.data;
+				}
+			}
+			auto fmt = [h](double v) { return h.porcento ? num(v) + "%" : moeda(v); };
+			eu->historia_->valor("ultimo", fmt(p.last().valor), p.last().data.toString("dd/MM/yyyy"));
+			eu->historia_->valor("min", fmt(lo), dlo.toString("dd/MM/yyyy"));
+			eu->historia_->valor("max", fmt(hi), dhi.toString("dd/MM/yyyy"));
+			eu->historia_->valor("media", fmt(soma / n), QStringLiteral("%1 dados").arg(n));
+			eu->grafHist_->formatoX = [desde](double x) { return mesAno(desde.addDays(qint64(std::lround(x)))); };
+			eu->grafHist_->definir(QString(), QString::fromUtf8(h.eixo), {s});
+			eu->fonteHist_->setText((aviso.isEmpty() ? QString() : aviso + " ") +
+			    QStringLiteral("Fonte: Banco Central do Brasil, série %1 do SGS.").arg(h.serie));
+		});
+	}
+
 	bool primeira_ = true;
-	Quadro *indicadores_, *quadro_;
-	QLabel *fonteInd_, *aviso_;
+	Quadro *indicadores_, *quadro_, *historia_;
+	QLabel *fonteInd_, *aviso_, *fonteHist_;
+	QComboBox *serie_, *anos_;
+	Grafico *grafHist_;
 	QLineEdit *valor_;
 	QComboBox *indice_;
 	QDateEdit *ini_, *fim_;
@@ -3780,6 +4026,187 @@ private:
 
 // --- A janela ---------------------------------------------------------------
 
+// --- 7. Investimentos ---
+
+class PaginaInvestimentos : public Pagina {
+public:
+	PaginaInvestimentos()
+	    : Pagina("7", "Investimentos",
+		  "A renda fixa lado a lado: quanto sobra depois do IR, do IOF e da custódia.")
+	{
+		parte("O dinheiro e as taxas",
+		    "O CDI, o IPCA e a poupança vêm do Banco Central quando a página abre; dá para mudar.");
+		auto *g = new QGridLayout;
+		g->setHorizontalSpacing(16);
+		g->setVerticalSpacing(8);
+		const QList<std::tuple<QLineEdit **, const char *, const char *>> campos = {
+			{&valor_, "valor (R$)", "10.000"},
+			{&dias_, "prazo (dias corridos)", "365"},
+			{&cdi_, "CDI (% ao ano)", "10"},
+			{&ipca_, "IPCA esperado (% ao ano)", "4"},
+			{&poup_, "poupança (% ao mês)", "0,5"},
+			{&cdb_, "CDB (% do CDI)", "100"},
+			{&lci_, "LCI/LCA (% do CDI)", "90"},
+			{&pre_, "Tesouro Prefixado (% ao ano)", "12"},
+			{&real_, "Tesouro IPCA+ (juro real, % ao ano)", "6"},
+			{&cust_, "custódia do Tesouro (% ao ano)", "0,20"},
+		};
+		int k = 0;
+		for (const auto &c : campos) {
+			*std::get<0>(c) = campo(QString::fromUtf8(std::get<2>(c)));
+			g->addWidget(rotulo(QString::fromUtf8(std::get<1>(c))), k / 2, (k % 2) * 2);
+			g->addWidget(*std::get<0>(c), k / 2, (k % 2) * 2 + 1);
+			connect(*std::get<0>(c), &QLineEdit::returnPressed, this, [this] { comparar(); });
+			k++;
+		}
+		g->setColumnStretch(1, 1);
+		g->setColumnStretch(3, 1);
+		v->addLayout(g);
+		auto *h = new QHBoxLayout;
+		auto *b = botao("Comparar", "primario");
+		h->addWidget(b);
+		fonte_ = rotulo(QString(), "detalhe");
+		h->addWidget(fonte_, 1);
+		v->addLayout(h);
+		aviso_ = rotulo(QString(), "aviso");
+		v->addWidget(aviso_);
+
+		parte("Lado a lado");
+		quadro_ = new Quadro(3);
+		quadro_->item("melhor", "Rende mais");
+		quadro_->item("ir", "Imposto de renda");
+		quadro_->item("cdi", "CDI no período");
+		v->addWidget(quadro_);
+		t_ = tabela({"aplicação", "bruto", "IR e IOF", "custódia", "líquido", "líquido ao ano", "do CDI"}, 200);
+		t_->verticalHeader()->setVisible(false);
+		v->addWidget(t_);
+		parte("O líquido ao longo do prazo", "Quanto se leva para casa resgatando em cada mês.");
+		grafico_ = new Grafico;
+		grafico_->formatoY = [](double y) { return rotuloEixo(y, 100); };
+		v->addWidget(grafico_);
+		v->addWidget(rotulo("Uma conta para comparar, não uma recomendação. A poupança rende no aniversário; "
+				    "a LCI e a LCA têm prazo mínimo (veja no banco); o Tesouro Selic anda junto do CDI; "
+				    "o IPCA+ e o Prefixado vendidos antes do vencimento seguem o preço do dia, que pode ser "
+				    "menor. O Fundo Garantidor de Créditos cobre o CDB, a LCI e a LCA até o limite dele.",
+		    "detalhe"));
+		v->addStretch(1);
+		connect(b, &QPushButton::clicked, this, [this] { comparar(); });
+	}
+
+	void mostrada()
+	{
+		if (!primeira_)
+			return;
+		primeira_ = false;
+		fonte_->setText("Buscando o CDI, o IPCA e a poupança no Banco Central…");
+		struct Alvo {
+			int serie;
+			QLineEdit *e;
+		};
+		auto *faltam = new int(3);
+		for (const Alvo &x : {Alvo{4389, cdi_}, Alvo{13522, ipca_}, Alvo{195, poup_}}) {
+			QPointer<QLineEdit> e(x.e);
+			const int serie = x.serie;
+			buscarSgs(serie, true, this, [this, e, serie, faltam](const QVector<Ponto> &p, const QString &) {
+				if (e && !p.isEmpty())
+					e->setText(num(p.last().valor, serie == 195 ? 4 : 2));
+				if (--*faltam == 0) {
+					delete faltam;
+					fonte_->setText("O CDI, o IPCA em 12 meses e a poupança do último dado do Banco Central (SGS).");
+					comparar();
+				}
+			});
+		}
+	}
+
+private:
+	bool ler(contas::ParamInvestimento *p)
+	{
+		double x[10];
+		QLineEdit *e[] = {valor_, dias_, cdi_, ipca_, poup_, cdb_, lci_, pre_, real_, cust_};
+		for (int k = 0; k < 10; k++) {
+			bool ok;
+			x[k] = valorDe(e[k], &ok);
+			if (!ok) {
+				aviso_->setText(QStringLiteral("Preencha todos os campos com números."));
+				e[k]->setFocus();
+				return false;
+			}
+		}
+		if (x[0] <= 0 || x[1] < 1 || x[1] > 365 * 40) {
+			aviso_->setText("O valor e o prazo (de 1 dia a 40 anos) precisam ser positivos.");
+			return false;
+		}
+		p->valor = x[0];
+		p->dias = int(x[1]);
+		p->cdi = x[2] / 100;
+		p->ipca = x[3] / 100;
+		p->poupanca = x[4] / 100;
+		p->pctCdb = x[5] / 100;
+		p->pctLci = x[6] / 100;
+		p->prefixado = x[7] / 100;
+		p->ipcaReal = x[8] / 100;
+		p->custodia = x[9] / 100;
+		aviso_->clear();
+		return true;
+	}
+
+	void comparar()
+	{
+		contas::ParamInvestimento p;
+		if (!ler(&p))
+			return;
+		const auto r = contas::investimentos(p);
+		t_->setRowCount(0);
+		int melhor = 0;
+		for (int k = 0; k < r.size(); k++) {
+			const auto &a = r[k];
+			if (a.liquido > r[melhor].liquido)
+				melhor = k;
+			t_->insertRow(k);
+			auto *n = celula(a.nome);
+			n->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+			t_->setItem(k, 0, n);
+			t_->setItem(k, 1, celula(num(a.bruto)));
+			t_->setItem(k, 2, celula(a.isento ? QStringLiteral("isento") : num(a.ir + a.iof)));
+			t_->setItem(k, 3, celula(a.custodia > 0 ? num(a.custodia) : QStringLiteral("—")));
+			t_->setItem(k, 4, celula(num(a.liquido)));
+			t_->setItem(k, 5, celula(pct(contas::liquidoAoAno(p, a))));
+			t_->setItem(k, 6, celula(pct(contas::doCdi(p, a), 1)));
+		}
+		quadro_->valor("melhor", r[melhor].nome, QStringLiteral("%1 líquidos, %2 a mais que a poupança")
+		    .arg(moeda(r[melhor].liquido), moeda(r[melhor].liquido - r[0].liquido)));
+		quadro_->valor("ir", pct(contas::aliquotaIr(p.dias), 1),
+		    contas::aliquotaIof(p.dias) > 0
+			? QStringLiteral("e IOF de %1 do rendimento (menos de 30 dias)").arg(pct(contas::aliquotaIof(p.dias), 0))
+			: QStringLiteral("a tabela regressiva, por %1 dias").arg(p.dias));
+		quadro_->valor("cdi", pct(contas::fatorCdi(p.cdi, 1, contas::diasUteis(p.dias)) - 1),
+		    QStringLiteral("%1 dias úteis").arg(contas::diasUteis(p.dias)));
+		// A curva: o líquido resgatando no fim de cada mês (ou de cada dia,
+		// num prazo curto).
+		QVector<Serie> series;
+		const int passo = p.dias <= 90 ? 1 : 30;
+		for (int k = 0; k < r.size(); k++) {
+			Serie s{r[k].nome, {}, Serie::Linha, k == 0, k == 0};
+			for (int d = passo; d <= p.dias; d += passo) {
+				contas::ParamInvestimento q = p;
+				q.dias = d;
+				s.pontos << QPointF(d, contas::investimentos(q)[k].liquido);
+			}
+			series << s;
+		}
+		grafico_->formatoX = [](double x) { return num(x, 0); };
+		grafico_->definir(QStringLiteral("dias"), QStringLiteral("líquido (R$)"), series, {}, false, true);
+	}
+
+	bool primeira_ = true;
+	QLineEdit *valor_, *dias_, *cdi_, *ipca_, *poup_, *cdb_, *lci_, *pre_, *real_, *cust_;
+	QLabel *fonte_, *aviso_;
+	Quadro *quadro_;
+	QTableWidget *t_;
+	Grafico *grafico_;
+};
+
 class Janela : public QWidget {
 public:
 	Janela()
@@ -3809,6 +4236,7 @@ public:
 		indice->setFocusPolicy(Qt::NoFocus);
 		auto *paginas = new QStackedWidget;
 		auto *inflacao = new PaginaInflacao;
+		auto *investimentos = new PaginaInvestimentos;
 		const QList<QPair<QString, QWidget *>> capitulos = {
 			{"1   Juros e taxas", new PaginaJuros},
 			{"2   Financiamento", new PaginaFinanciamento},
@@ -3816,6 +4244,7 @@ public:
 			{"4   Inflação e índices", inflacao},
 			{"5   Estatística e regressão", new PaginaEstatistica},
 			{"6   Orçamento", new PaginaOrcamento},
+			{"7   Investimentos", investimentos},
 		};
 		for (const auto &c : capitulos) {
 			indice->addItem(c.first);
@@ -3836,10 +4265,12 @@ public:
 		corpo->addWidget(paginas, 1);
 		v->addLayout(corpo, 1);
 
-		connect(indice, &QListWidget::currentRowChanged, this, [paginas, inflacao](int k) {
+		connect(indice, &QListWidget::currentRowChanged, this, [paginas, inflacao, investimentos](int k) {
 			paginas->setCurrentIndex(k);
 			if (paginas->currentWidget() == inflacao)
 				inflacao->mostrada();
+			if (paginas->currentWidget() == investimentos)
+				investimentos->mostrada();
 		});
 		indice->setCurrentRow(0);
 		indice_ = indice;
@@ -3905,7 +4336,7 @@ main(int argc, char *argv[])
 	Janela j;
 	const int c = a.indexOf("--capitulo");
 	if (c >= 0 && c + 1 < a.size())
-		j.irPara(std::clamp(a[c + 1].toInt() - 1, 0, 5));
+		j.irPara(std::clamp(a[c + 1].toInt() - 1, 0, 6));
 	j.show();
 	return app.exec();
 }

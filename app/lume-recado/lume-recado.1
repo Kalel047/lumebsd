@@ -1,5 +1,5 @@
 .\" SPDX-License-Identifier: BSD-2-Clause
-.Dd December 4, 2026
+.Dd December 21, 2026
 .Dt LUME-RECADO 1
 .Os LumeBSD
 .Sh NAME
@@ -43,6 +43,14 @@
 .Cm ser-correio Ar porta | Cm nao
 .Nm
 .Cm sincronizar
+.Nm
+.Cm ligar Ar pin
+.Nm
+.Cm atender | recusar | desligar | chamada
+.Nm
+.Cm mudo Op Cm sim | nao
+.Nm
+.Cm lora Op Ar dispositivo Oo Ar velocidade Oo Ar taxa Oo Ar uso Oc Oc Oc | Cm nao
 .Nm
 .Fl -servir
 .Nm
@@ -150,6 +158,53 @@ Num servidor, sem sessão gráfica,
 .Fl -correio
 roda só o correio.
 Cada caixa guarda até 50 MB, por até 14 dias.
+.Ss As chamadas de voz
+Na rede local, dá para ligar para um contato que está perto (o botão
+.Dq Ligar
+da conversa, ou
+.Cm ligar Ar pin ) .
+Toca do outro lado (a janela vem para a frente, com
+.Dq Atender
+e
+.Dq Recusar ) ;
+atendida, o som vai direto entre as duas máquinas, por UDP, cifrado de
+ponta a ponta (ChaCha20-Poly1305, com chaves que só as duas pontas
+conhecem, combinadas pelo canal do Recado).
+O som é de 16 kHz (melhor que o de um telefone), em quadros de 20 ms
+(IMA ADPCM, 64 kbit/s); um pacote que falta é coberto pelo anterior.
+O microfone é o
+.Pa /dev/dsp
+.Pq Xr pcm 4 ;
+a voz do outro lado sai pelo servidor de mídia
+.Pq Xr lume-midia 1 ,
+onde a mesa de som a vê, ou direto pelo
+.Pa /dev/dsp .
+A chamada e a duração ficam na conversa; uma chamada perdida avisa.
+.Ss O rádio LoRa
+Um rádio LoRa de 915 MHz na USB (os módulos Ebyte E22-900T22U e
+parecidos, no modo transparente) leva os recados curtos longe, sem
+internet nem rede: alguns quilômetros com visada, menos na cidade.
+.Dl lume-recado lora /dev/cuaU0
+liga o rádio (a pessoa precisa estar no grupo
+.Li dialer ) .
+Os recados de texto e os ✓✓ para os contatos que não estão na rede local
+vão pelo ar, em pedaços de 160 bytes, cifrados como sempre (quem ouve o
+rádio não lê nada nem sabe de quem é); o destino responde com um
+.Dq recebi
+assinado, e o que não teve resposta vai de novo a cada 5 minutos, até 6
+vezes.
+Arquivos e envelopes de mais de 2,5 KB não vão pelo rádio.
+.Pp
+A
+.Ar velocidade
+é a da serial (9600, o padrão do E22), a
+.Ar taxa
+é a do rádio no ar (2400 bit/s, o padrão do E22; os dois rádios precisam da
+mesma, e do mesmo canal) e o
+.Ar uso
+é a parte de cada hora que o Recado pode ficar transmitindo (10%, por
+padrão): o ar é de todos.
+O rádio se configura no programa do fabricante; o Recado só usa.
 .Ss \&Os comandos
 Sem argumentos, abre a janela.
 Os comandos falam com o serviço (que entra com a sessão; se não estiver
@@ -191,6 +246,23 @@ sem correio.
 Esta máquina passa a ser (ou deixa de ser) um correio.
 .It Cm sincronizar
 Conversa já com quem está perto e com os correios.
+.It Cm ligar Ar pin
+Liga para um contato na rede local.
+.It Cm atender , recusar
+A chamada que está tocando.
+.It Cm desligar
+A chamada em curso (ou que está chamando).
+.It Cm mudo Op Cm sim | nao
+Cala (ou não) o microfone; sem argumento, troca.
+.It Cm chamada
+A chamada: com quem, o tempo, de onde vem e para onde vai o som, e os
+pacotes mandados, recebidos e perdidos.
+.It Cm lora Op Ar dispositivo Oo Ar velocidade Oo Ar taxa Oo Ar uso Oc Oc Oc
+Sem argumentos, o estado do rádio (os quadros, o tempo no ar nesta hora,
+os recados que chegaram e os entregues); com o dispositivo, liga o rádio;
+com
+.Cm nao ,
+desliga.
 .It Fl -servir
 O serviço (o
 .Pa lume-recado-servico.desktop
@@ -225,6 +297,15 @@ quem.
 .It
 Na rede local, cada máquina anuncia uma marca que muda todo dia e que só
 os contatos reconhecem.
+.It
+O som das chamadas vai cifrado por chaves que as duas pontas sorteiam e
+trocam dentro do canal; cada pacote é autenticado (um pacote mexido, de
+outra chamada ou repetido, é descartado).
+.It
+Pelo rádio vão só os envelopes já selados; o
+.Dq recebi
+é assinado pela identidade do destino (ninguém cala uma entrega fingindo
+que ela chegou).
 .El
 .Pp
 As conversas ficam em
@@ -245,6 +326,16 @@ Onde guardar os arquivos que chegam (no lugar de
 .Pa ~/Downloads/Recado ) .
 .It Ev LUME_RECADO_DEPURAR
 Conta o que faz, no erro padrão.
+.It Ev LUME_RECADO_MICROFONE
+O microfone das chamadas (no lugar de
+.Pa /dev/dsp ) .
+.It Ev LUME_RECADO_VOZ_ENTRADA , LUME_RECADO_VOZ_SAIDA
+Nos testes: arquivos
+.Pa .wav
+no lugar do microfone e da saída.
+.It Ev LUME_RECADO_LORA_REPETIR
+Nos testes: de quanto em quanto tempo (ms) um recado vai de novo pelo
+rádio.
 .El
 .Sh FILES
 .Bl -tag -width indent -compact
@@ -264,12 +355,31 @@ ana$ lume-recado adicionar-perto 7C64D55E
 bia$ lume-recado adicionar-perto B61A4DB8
 ana$ lume-recado enviar 7C64D55E Prova amanhã às 8h.
 .Ed
+.Pp
+Uma chamada e um rádio:
+.Bd -literal -offset indent
+ana$ lume-recado ligar 7C64D55E
+bia$ lume-recado atender
+ana$ lume-recado desligar
+ana$ lume-recado lora /dev/cuaU0
+.Ed
 .Sh SEE ALSO
-.Xr lume 1
+.Xr lume 1 ,
+.Xr lume-midia 1 ,
+.Xr pcm 4 ,
+.Xr ucom 4
 .Sh HISTORY
 O
 .Nm
-apareceu no LumeBSD 2.11; os arquivos, os grupos e o QR, no 2.12.
+apareceu no LumeBSD 2.11; os arquivos, os grupos e o QR, no 2.12; as
+chamadas de voz e o rádio LoRa, no 3.0.
 .Sh CAVEATS
 O correio precisa de uma máquina que a internet alcance; sem ele, o
 Recado anda pela rede local e de mão em mão.
+.Pp
+As chamadas são só na rede local e só a dois (pela internet e em grupo,
+ainda não); o som não tem cancelamento de eco: com o alto-falante alto, o
+outro lado pode se ouvir de volta (um fone resolve).
+.Pp
+O rádio não passa recados adiante (cada um fala só com quem o alcança);
+só o modo transparente dos módulos é usado, sem a configuração deles.
