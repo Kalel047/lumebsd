@@ -5,6 +5,7 @@
 # LumeBSD: ajustes de notebook no boot.
 #  - fechar a tampa suspende, se o computador tiver S3;
 #  - teclas da ThinkPad (acpi_ibm) mandam brilho e volume ao devd;
+#  - o touchpad I2C, se o devmatch não carregou o driver;
 #  - CPU Intel com Speed Shift: equilíbrio entre desempenho e bateria.
 #
 
@@ -26,6 +27,13 @@ lume_notebook_start()
 	case "$(sysctl -n hw.acpi.supported_sleep_state 2>/dev/null)" in
 	*S3*)	sysctl -q hw.acpi.lid_switch_state=S3 >/dev/null ;;
 	esac
+	# Touchpad I2C (HID sobre I2C, como nos Dell Inspiron e nos ThinkPad
+	# novos): o devmatch costuma carregar o ig4 e o iichid sozinho; se não
+	# carregou, carrega aqui.
+	if devinfo -v 2>/dev/null | grep -qE 'PNP0C50|ACPI0C50' &&
+	    ! kldstat -q -m iichid; then
+		kldload -n ig4 iichid hmt 2>/dev/null
+	fi
 	if [ "$(kenv -q smbios.system.maker)" = "LENOVO" ]; then
 		kldstat -q -m acpi_ibm || kldload -n acpi_ibm 2>/dev/null
 		# Eventos de brilho (0x10, 0x11) para o devd e para o desktop.

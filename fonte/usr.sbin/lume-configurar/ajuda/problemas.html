@@ -36,10 +36,10 @@ lume tempo voltar 3    # como root: volta para a foto 3</code></pre>
 <p>No menu do boot (aparece por alguns segundos ao ligar), aperte <kbd>L</kbd>: <b>Recuperar o sistema</b>. Antes de tudo subir, um menu só com o que conserta: voltar para a versão anterior do sistema, voltar o sistema para uma foto da máquina do tempo, conferir o disco, atualizar e um terminal de root. <b>Continuar o boot</b> segue normal. Nada ali apaga as suas pastas pessoais. Com o sistema de pé, <code>lume recuperar</code> (como root) abre o mesmo menu.</p>
 
 <h2>7. Nada disso resolveu</h2>
-<p>No menu de boot do LumeBSD (logo depois de ligar), a opção de ambientes de boot permite iniciar qualquer versão guardada do sistema. E para pedir ajuda, abra um relato em <a href="https://github.com/Kalel047/lumebsd/issues">github.com/Kalel047/lumebsd/issues</a> com a saída de:</p>
-<pre><code>lume
-lume hardware
-lume atualizar estado</code></pre>
+<p>No menu de boot do LumeBSD (logo depois de ligar), a opção de ambientes de boot permite iniciar qualquer versão guardada do sistema. E para pedir ajuda, abra um relato em <a href="https://github.com/Kalel047/lumebsd/issues">github.com/Kalel047/lumebsd/issues</a> e junte o relatório do problema:</p>
+<pre><code>doas lume relatorio</code></pre>
+<p>Ele grava na sua pasta pessoal um arquivo <code>lumebsd-relatorio-</code><i>data</i><code>.txt</code> com as versões, o computador, os drivers, a rede, a energia, os discos, as atualizações e o fim dos registros. Não leva senhas nem arquivos seus, e os endereços de rede saem trocados por x; leia antes de mandar. No começo do arquivo, escreva o que você fez e o que aconteceu.</p>
+<p class="nota">O LumeBSD 3 está em <b>beta</b>: dá para usar no dia a dia, mas ainda tem arestas. Os problemas que já se conhecem estão em <a href="https://github.com/Kalel047/lumebsd/blob/main/docs/PROBLEMAS-CONHECIDOS.md">docs/PROBLEMAS-CONHECIDOS.md</a>. Para testar um computador inteiro, <code>lume relatorio hardware</code> grava a lista de teste dele.</p>
 
 <footer><a href="index.html">← Ajuda do LumeBSD</a></footer>
 </main>
