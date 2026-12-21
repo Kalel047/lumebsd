@@ -116,8 +116,9 @@ fn libs_app(nome: &str) -> &'static [&'static str] {
         // O Palco também toca vídeo (o Qt Multimedia, que vem com o KWin).
         "lume-palco" => &["-lz", "-lQt6Multimedia"],
         "lume-midia" => &["-lpthread"],
-        // O Recado: a rede do Qt e a criptografia do OpenSSL da base.
-        "lume-recado" => &["-lQt6Network", "-lcrypto"],
+        // O Recado: a rede do Qt, a criptografia do OpenSSL da base e a
+        // thread do som das chamadas.
+        "lume-recado" => &["-lQt6Network", "-lcrypto", "-lpthread"],
         // Os eventos (o barramento, os avisos pelo D-Bus) e o portal (D-Bus).
         "lume-eventos" => &["-lQt6Network", "-lQt6DBus"],
         "lume-portal" => &["-lQt6DBus"],
