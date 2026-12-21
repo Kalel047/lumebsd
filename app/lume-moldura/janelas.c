@@ -12,6 +12,7 @@
  *   Alt+Tab                a próxima janela
  *   Alt+F4                 fecha a janela
  *   Super+Cima / Baixo     maximiza (ou volta) / minimiza
+ *   Super+Shift+Esq / Dir  leva a janela para o monitor ao lado
  *   Super+T                liga e desliga a tinta do e-ink
  *   Ctrl+Super+E           empilha a janela ativa sobre a anterior
  *   Ctrl+Super+Shift+E     tira a janela ativa da pilha
@@ -140,7 +141,7 @@ janelas_painel(struct moldura *m, struct item_painel *itens, int max)
 		}
 	if (n > max)
 		n = max;
-	int x0 = 150, util = m->w - x0 - 190;
+	int x0 = 150, util = telas_painel_w(m) - x0 - 190;
 	int w = n > 0 ? util / n : 0;
 	if (w > 220)
 		w = 220;
@@ -237,26 +238,46 @@ janelas_mapeou(struct moldura *m, struct janela *j)
 {
 	if (!j->colocada) {
 		int w = janelas_largura(j), h = janelas_altura(j);
-		int topo = PAINEL + (tem_barra(j) ? BARRA : 0);
+		/* Na tela do pai, ou na do ponteiro. */
+		int t = j->pai != NULL && j->pai->mapeada ? telas_da_janela(m, j->pai) :
+		    telas_em(m, m->px, m->py);
+		int ax, ay, aw, ah;
+		telas_area(m, t, true, &ax, &ay, &aw, &ah);
+		int topo = ay + (tem_barra(j) ? BARRA : 0);
 		if (j->pai != NULL && j->pai->mapeada) {
 			j->x = j->pai->x + (janelas_largura(j->pai) - w) / 2;
 			j->y = j->pai->y + (janelas_altura(j->pai) - h) / 2;
 		} else {
 			/* No meio, em cascata. */
 			static int cascata;
-			j->x = (m->w - w) / 2 + (cascata % 6) * 28 - 70;
-			j->y = topo + (m->h - topo - h) / 2 + (cascata % 6) * 28 - 70;
+			j->x = ax + (aw - w) / 2 + (cascata % 6) * 28 - 70;
+			j->y = topo + (ay + ah - topo - h) / 2 + (cascata % 6) * 28 - 70;
 			cascata++;
 		}
-		if (j->x + w > m->w)
-			j->x = m->w - w;
-		if (j->x < 0)
-			j->x = 0;
-		if (j->y + h > m->h)
-			j->y = m->h - h;
+		if (j->x + w > ax + aw)
+			j->x = ax + aw - w;
+		if (j->x < ax)
+			j->x = ax;
+		if (j->y + h > ay + ah)
+			j->y = ay + ah - h;
 		if (j->y < topo)
 			j->y = topo;
 		j->colocada = true;
+		/* Maximizada ou em tela cheia desde antes de aparecer (o app
+		 * pediu): de novo, agora na tela certa. */
+		if (j->max || j->cheia) {
+			int bx = j->antes_x, by = j->antes_y, bw = j->antes_w, bh = j->antes_h;
+			bool cheia = j->cheia, max = j->max;
+			j->max = j->cheia = false;
+			if (max)
+				janelas_maximizar(m, j, true);
+			if (cheia)
+				janelas_tela_cheia(m, j, true);
+			j->antes_x = bx;
+			j->antes_y = by;
+			j->antes_w = bw;
+			j->antes_h = bh;
+		}
 	}
 	janelas_tinta_de(m, j);
 	if (j->xw != NULL)
@@ -386,20 +407,24 @@ janelas_maximizar(struct moldura *m, struct janela *j, bool sim)
 		j->antes_y = j->y;
 		j->antes_w = janelas_largura(j);
 		j->antes_h = janelas_altura(j);
+		int ax, ay, aw, ah;
+		telas_area(m, telas_da_janela(m, j), true, &ax, &ay, &aw, &ah);
 		j->max = true;
-		j->x = 0;
-		j->y = PAINEL + (tem_barra(j) ? BARRA : 0);
+		j->x = ax;
+		j->y = ay + (tem_barra(j) ? BARRA : 0);
 		mesma_geometria(j);
-		pilha_tamanho(j, m->w, m->h - j->y);
+		pilha_tamanho(j, aw, ay + ah - j->y);
 	} else {
 		j->max = false;
 		/* Maximizada desde que abriu (o app pediu), o "antes" não vale:
 		 * dois terços da tela, no meio. */
 		if (j->antes_w < 200 || j->antes_h < 120) {
-			j->antes_w = m->w * 2 / 3;
-			j->antes_h = (m->h - PAINEL - BARRA) * 2 / 3;
-			j->antes_x = (m->w - j->antes_w) / 2;
-			j->antes_y = PAINEL + BARRA + (m->h - PAINEL - BARRA - j->antes_h) / 2;
+			int ax, ay, aw, ah;
+			telas_area(m, telas_da_janela(m, j), true, &ax, &ay, &aw, &ah);
+			j->antes_w = aw * 2 / 3;
+			j->antes_h = (ah - BARRA) * 2 / 3;
+			j->antes_x = ax + (aw - j->antes_w) / 2;
+			j->antes_y = ay + BARRA + (ah - BARRA - j->antes_h) / 2;
 		}
 		j->x = j->antes_x;
 		j->y = j->antes_y;
@@ -421,10 +446,12 @@ janelas_tela_cheia(struct moldura *m, struct janela *j, bool sim)
 			j->antes_w = janelas_largura(j);
 			j->antes_h = janelas_altura(j);
 		}
+		int ax, ay, aw, ah;
+		telas_area(m, telas_da_janela(m, j), false, &ax, &ay, &aw, &ah);
 		j->cheia = true;
-		j->x = 0;
-		j->y = 0;
-		pedir_tamanho(j, m->w, m->h);
+		j->x = ax;
+		j->y = ay;
+		pedir_tamanho(j, aw, ah);
 		janelas_ativar(m, j);
 	} else {
 		j->cheia = false;
@@ -505,17 +532,19 @@ janelas_desempilhar(struct moldura *m, struct janela *j)
 	/* Volta ao tamanho de antes de entrar na pilha (ou dois terços da
 	 * tela), um pouco ao lado. */
 	int w = j->antes_w, h = j->antes_h;
-	if (w <= 0 || h <= 0 || w >= m->w || h >= m->h - PAINEL - BARRA) {
-		w = m->w * 2 / 3;
-		h = (m->h - PAINEL - BARRA) * 2 / 3;
+	int ax, ay, aw, ah;
+	telas_area(m, telas_da_janela(m, j), true, &ax, &ay, &aw, &ah);
+	if (w <= 0 || h <= 0 || w >= aw || h >= ah - BARRA) {
+		w = aw * 2 / 3;
+		h = (ah - BARRA) * 2 / 3;
 	}
 	j->max = false;
 	j->x += 40;
 	j->y += 40;
-	if (j->x + w > m->w)
-		j->x = m->w - w;
-	if (j->y + h > m->h)
-		j->y = m->h - h;
+	if (j->x + w > ax + aw)
+		j->x = ax + aw - w;
+	if (j->y + h > ay + ah)
+		j->y = ay + ah - h;
 	pedir_tamanho(j, w, h);
 	if (fica != NULL)
 		fica->barra_suja = true;
@@ -574,7 +603,14 @@ static bool
 painel_visivel(struct moldura *m)
 {
 	struct janela *c = de_cima(m, NULL);
-	return c == NULL || !c->cheia;
+	return c == NULL || !c->cheia || telas_da_janela(m, c) != 0;
+}
+
+/* O painel: no alto da tela principal. */
+static bool
+no_painel(struct moldura *m, double x, double y)
+{
+	return y < PAINEL && x < telas_painel_w(m) && painel_visivel(m);
 }
 
 struct sup *
@@ -603,7 +639,7 @@ janelas_sup_em(struct moldura *m, double x, double y, double *ox, double *oy)
 		if (s != NULL)
 			return s;
 	}
-	if (y < PAINEL && painel_visivel(m))
+	if (no_painel(m, x, y))
 		return NULL;
 	wl_list_for_each_reverse(j, &m->janelas, link) {
 		if (!janelas_visivel(j))
@@ -680,7 +716,10 @@ janelas_arrastar(struct moldura *m)
 	if (j == NULL)
 		return;
 	int dx = (int)(m->px - m->ix), dy = (int)(m->py - m->iy);
-	int topo = PAINEL + (tem_barra(j) ? BARRA : 0);
+	/* O alto da tela debaixo do ponteiro (o painel só na principal). */
+	int ax, ay, aw, ah;
+	telas_area(m, telas_em(m, m->px, m->py), true, &ax, &ay, &aw, &ah);
+	int topo = ay + (tem_barra(j) ? BARRA : 0);
 
 	if (m->inter == I_MOVER) {
 		if (j->max) {
@@ -703,8 +742,8 @@ janelas_arrastar(struct moldura *m)
 		j->y = m->jy + dy;
 		if (j->y < topo)
 			j->y = topo;
-		if (j->y > m->h - 20)
-			j->y = m->h - 20;
+		if (j->y > ay + ah - 20)
+			j->y = ay + ah - 20;
 		mesma_geometria(j);
 	} else if (m->inter == I_REDIM) {
 		int w = m->jw, h = m->jh;
@@ -831,7 +870,7 @@ clique_menu(struct moldura *m, bool apertou)
 static bool
 clique_painel(struct moldura *m, bool apertou)
 {
-	if (m->py >= PAINEL || !painel_visivel(m))
+	if (!no_painel(m, m->px, m->py))
 		return false;
 	if (!apertou)
 		return true;
@@ -958,6 +997,43 @@ proxima(struct moldura *m)
 		}
 }
 
+/* Leva a janela para o monitor ao lado, no mesmo lugar relativo (e
+ * maximizada ou em tela cheia de novo lá, se estava). */
+void
+janelas_para_tela(struct moldura *m, struct janela *j, int passo)
+{
+	int de = telas_da_janela(m, j);
+	int para = ((de + passo) % m->ntelas + m->ntelas) % m->ntelas;
+	if (para == de)
+		return;
+	bool max = j->max, cheia = j->cheia;
+	if (cheia)
+		janelas_tela_cheia(m, j, false);
+	if (max)
+		janelas_maximizar(m, j, false);
+	int ax, ay, aw, ah, bx, by, bw, bh;
+	telas_area(m, de, true, &ax, &ay, &aw, &ah);
+	telas_area(m, para, true, &bx, &by, &bw, &bh);
+	int w = janelas_largura(j), h = janelas_altura(j);
+	int topo = by + (tem_barra(j) ? BARRA : 0);
+	j->x = bx + (int)((long)(j->x - ax) * bw / (aw > 0 ? aw : 1));
+	j->y = by + (int)((long)(j->y - ay) * bh / (ah > 0 ? ah : 1));
+	if (j->x + w > bx + bw)
+		j->x = bx + bw - w;
+	if (j->x < bx)
+		j->x = bx;
+	if (j->y + h > by + bh)
+		j->y = by + bh - h;
+	if (j->y < topo)
+		j->y = topo;
+	mesma_geometria(j);
+	if (max)
+		janelas_maximizar(m, j, true);
+	if (cheia)
+		janelas_tela_cheia(m, j, true);
+	desenho_mudou(m);
+}
+
 bool
 janelas_atalho(struct moldura *m, xkb_keysym_t sym, uint32_t tecla)
 {
@@ -1021,6 +1097,12 @@ janelas_atalho(struct moldura *m, xkb_keysym_t sym, uint32_t tecla)
 	case XKB_KEY_Down:
 		if (m->ativa)
 			janelas_minimizar(m, m->ativa);
+		return true;
+	case XKB_KEY_Left:
+	case XKB_KEY_Right:
+		if (!shift || m->ativa == NULL || m->ntelas < 2)
+			return false;
+		janelas_para_tela(m, m->ativa, sym == XKB_KEY_Right ? 1 : -1);
 		return true;
 	case XKB_KEY_t:
 	case XKB_KEY_T:

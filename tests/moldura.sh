@@ -23,12 +23,21 @@
 #
 #   - um buffer da GPU (dmabuf, pelo tests/dmabuf-cliente.c): a moldura
 #     importa, e as cores chegam certas (sem a tinta);
+#   - dois monitores (1280x800 e 1920x1200 em 1,5), pelo
+#     tests/telas-cliente.c: um wl_output e um xdg_output para cada um, com
+#     a posição e o tamanho lógicos; a janela abre na tela do ponteiro, entra
+#     nela (wl_surface.enter), recebe a escala 1,5 (wp_fractional_scale) e
+#     desenha um buffer 1,5x com o tamanho lógico pelo viewporter, que a foto
+#     mostra pixel a pixel (nítido); Super+Shift+Esquerda leva para a outra
+#     tela (leave, enter, a escala 1 e um buffer novo); o Páginas maximiza na
+#     segunda tela e a preenche;
 #
-#   sh tests/moldura.sh LUME-MOLDURA PASTA LUME-PAGINAS LUME-SOM [DMABUF-CLIENTE]
+#   sh tests/moldura.sh LUME-MOLDURA PASTA LUME-PAGINAS LUME-SOM [DMABUF-CLIENTE [TELAS-CLIENTE]]
 set -eu
 
 MOLDURA=$(realpath "$1"); PASTA=$2; PAGINAS=$(realpath "$3"); SOM=$(realpath "$4")
 DMABUF=${5:+$(realpath "$5")}
+TELAS=${6:+$(realpath "$6")}
 mkdir -p "$PASTA"
 PASTA=$(realpath "$PASTA")
 export XDG_RUNTIME_DIR="$PASTA/rt"
@@ -323,5 +332,94 @@ if [ -z "$n" ]; then ok "partida automática: Hidden (a da pessoa ganha), OnlySh
 m --sair
 espera 10 sh -c "! kill -0 $PID 2>/dev/null" || true
 trap - EXIT
+# 13. Dois monitores: 1280x800 (escala 1) e 1920x1200 (escala 1,5), lado a
+# lado. O espaço lógico é 2560x800.
+if [ -n "$TELAS" ]; then
+	export WAYLAND_DISPLAY=lume-teste-telas
+	"$MOLDURA" --sem-tela 1280x800,1920x1200@1.5 --sem-x --socket lume-teste-telas \
+	    > "$PASTA/moldura-telas.log" 2>&1 &
+	PID=$!
+	trap 'kill $PID 2>/dev/null || true' EXIT
+	espera 20 test -S "$XDG_RUNTIME_DIR/lume-teste-telas.lume" || { cat "$PASTA/moldura-telas.log"; exit 1; }
+	if [ "$(campo_estado telas)" = 2 ] && [ "$(campo_estado tela)" = 2560x800 ] &&
+	    m --telas | grep -q "^tela 1 nome=Virtual-2 x=1280 y=0 w=1280 h=800 pixels=1920x1200 escala=1.5"; then
+		ok "duas telas lado a lado: 2560x800 lógicos, a segunda em 1,5"
+	else
+		falhou "as duas telas ($(estado); $(m --telas | tr '\n' ';'))"
+	fi
+	L="$PASTA/telas-cliente.log"
+	rm -f "$L"
+	m --mover 1900 400
+	m --abrir "$TELAS $L 400 300"
+	espera 20 grep -q "^buffer 600x450" "$L" || true
+	if grep -q "^saida Virtual-1 0,0 1280x800 escala 1$" "$L" &&
+	    grep -q "^saida Virtual-2 1280,0 1280x800 escala 2$" "$L"; then
+		ok "um wl_output e um xdg_output por tela (a escala 1,5 arredondada para 2 no wl_output)"
+	else
+		falhou "as saídas ($(tr '\n' ';' < "$L" 2>/dev/null))"
+	fi
+	if grep -q "^entrou Virtual-2$" "$L" && grep -q "^escala 180$" "$L" && grep -q "^buffer 600x450$" "$L"; then
+		ok "a janela abriu na tela do ponteiro: entrou nela, escala 1,5 (180/120), buffer 600x450"
+	else
+		falhou "a escala fracionária ($(tr '\n' ';' < "$L" 2>/dev/null))"
+	fi
+	set -- $(janelas | awk -F'\t' '$2 == "telas-cliente" { print $4, $5, $6, $7 }')
+	if [ "${3:-}" = 400 ] && [ "${4:-}" = 300 ] && [ "${1:-0}" -ge 1280 ]; then
+		ok "o viewporter: 400x300 lógicos com o buffer de 600x450, na segunda tela ($1,$2)"
+	else
+		falhou "o tamanho pelo viewporter ($(janelas | grep telas-cliente))"
+	fi
+	m --tinta nao
+	sleep 0.5
+	m --foto "$PASTA/moldura-10-duas-telas.png"
+	m --tinta sim
+	# No quadro: a segunda tela começa no pixel 1280, em 1,5.
+	if [ -n "${1:-}" ]; then
+		px=$((1280 + ($1 - 1280) * 3 / 2 + 20)); py=$(($2 * 3 / 2 + 100))
+		cores=$(python3 "$(dirname "$0")/pixel.py" "$PASTA/moldura-10-duas-telas.png" \
+		    $px $py $((px + 1)) $py $((px + 2)) $py $((px + 3)) $py | awk '{ print $1 }' | tr '\n' ' ')
+		set -- $cores
+		if { [ "$1" -gt 200 ] && [ "$2" -lt 50 ] && [ "$3" -gt 200 ] && [ "$4" -lt 50 ]; } ||
+		    { [ "$1" -lt 50 ] && [ "$2" -gt 200 ] && [ "$3" -lt 50 ] && [ "$4" -gt 200 ]; }; then
+			ok "nítido em 1,5: as colunas de um pixel chegam pixel a pixel ($cores)"
+		else
+			falhou "o buffer 1,5x foi esticado ($cores)"
+		fi
+	fi
+	m --tecla super+shift+esquerda
+	espera 10 grep -q "^buffer 400x300" "$L" || true
+	if grep -q "^saiu Virtual-2$" "$L" && grep -q "^entrou Virtual-1$" "$L" &&
+	    grep -q "^escala 120$" "$L" && grep -q "^buffer 400x300$" "$L"; then
+		ok "Super+Shift+Esquerda: a janela foi para a primeira tela (leave, enter, escala 1, buffer 400x300)"
+	else
+		falhou "a troca de tela ($(tr '\n' ';' < "$L"))"
+	fi
+	m --mover 2000 400
+	m --abrir "$PAGINAS"
+	if espera 30 tem_janela "lume-paginas"; then
+		# O Páginas abre maximizado: na tela do ponteiro, inteira (o painel
+		# fica na primeira). Super+Cima volta e maximiza de novo.
+		sleep 1
+		set -- $(janelas | awk -F'\t' '$2 == "lume-paginas" { print $4, $5, $6, $7 }')
+		a="$*"
+		m --tecla super+cima
+		sleep 1
+		b=$(janelas | awk -F'\t' '$2 == "lume-paginas" { print $4 }')
+		m --tecla super+cima
+		sleep 1
+		set -- $(janelas | awk -F'\t' '$2 == "lume-paginas" { print $4, $5, $6, $7 }')
+		if [ "$a" = "1280 30 1280 770" ] && [ "$*" = "1280 30 1280 770" ] && [ "${b:-0}" -gt 1280 ]; then
+			ok "o Páginas maximizado na segunda tela: 1280x770 a partir de 1280 (o painel fica na primeira)"
+		else
+			falhou "maximizar na segunda tela ($a; $b; $(janelas | grep lume-paginas))"
+		fi
+	else
+		falhou "o Páginas não abriu na segunda tela"
+	fi
+	m --sair
+	espera 10 sh -c "! kill -0 $PID 2>/dev/null" || true
+	trap - EXIT
+fi
+
 echo
 if [ $falhas -eq 0 ]; then echo "moldura: tudo certo"; else echo "moldura: $falhas falha(s)"; cat "$PASTA/moldura.log"; exit 1; fi

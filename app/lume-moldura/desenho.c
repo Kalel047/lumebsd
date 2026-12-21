@@ -13,6 +13,10 @@
  *   3. os menus dos programas e o menu de programas;
  *   4. a viscosidade: o quadro novo assenta sobre o anterior;
  *   5. o cursor por cima, já na tela (sem assentar: ele segue a mão).
+ *
+ * Com vários monitores, os passos 1 a 3 e o 5 vão uma vez por tela, cada
+ * uma na sua parte do quadro e na sua escala (o espaço é lógico; o
+ * viewport de cada passo leva a parte lógica da tela aos pixels dela).
  */
 #include <math.h>
 #include <stdio.h>
@@ -31,11 +35,15 @@
 static const char VS[] = GLSL
     "in vec2 pos;\n"
     "in vec2 uv;\n"
-    "uniform vec2 tela;\n"
+    "uniform vec4 tela;\n"
+    "uniform float escala;\n"
     "out vec2 vUv;\n"
     "void main() {\n"
     "    vUv = uv;\n"
-    "    gl_Position = vec4(pos.x / tela.x * 2.0 - 1.0, 1.0 - pos.y / tela.y * 2.0, 0.0, 1.0);\n"
+    /* os cantos no pixel de verdade mais perto: numa escala fracionária,
+     * um buffer na escala da tela cai pixel a pixel (nítido) */
+    "    vec2 p = floor((pos - tela.xy) * escala + 0.5) / escala;\n"
+    "    gl_Position = vec4(p.x / tela.z * 2.0 - 1.0, 1.0 - p.y / tela.w * 2.0, 0.0, 1.0);\n"
     "}\n";
 
 /* O conteúdo de uma janela (o buffer do cliente: BGRA, com o alfa
@@ -180,7 +188,7 @@ static void
 fazer_seta(struct moldura *m)
 {
 	/* Desenhada no tamanho da escala (nítida numa tela 2x). */
-	const int e = m->escala, W = 20 * e, H = 28 * e;
+	const int e = (int)ceilf(m->escala - 0.001f), W = 20 * e, H = 28 * e;
 	unsigned char *px = malloc((size_t)(W * H * 4));
 	if (px == NULL)
 		return;
@@ -244,6 +252,13 @@ abrir_fonte(void)
 	return NULL;
 }
 
+/* Um tamanho lógico em pixels das peças do motor. */
+static int
+px_motor(const struct moldura *m, int logico)
+{
+	return (int)ceilf((float)logico * m->escala - 0.01f);
+}
+
 static motor *
 criar_motor(struct moldura *m, int w, int h)
 {
@@ -277,8 +292,9 @@ desenho_iniciar(struct moldura *m)
 	glBindVertexArray(0);
 
 	/* As texturas da tela são em pixels de verdade (m->pw x m->ph); o
-	 * resto do desenho é em pixels lógicos (m->w x m->h), que a escala
-	 * (1 ou 2) multiplica. */
+	 * resto do desenho é em pixels lógicos (m->w x m->h), que a escala de
+	 * cada tela multiplica. As peças do motor (as barras, o painel, o
+	 * menu) vão na maior das escalas. */
 	alvo(&m->fb_quadro, &m->tex_quadro, m->pw, m->ph);
 	alvo(&m->fb_hist[0], &m->tex_hist[0], m->pw, m->ph);
 	alvo(&m->fb_hist[1], &m->tex_hist[1], m->pw, m->ph);
@@ -290,16 +306,17 @@ desenho_iniciar(struct moldura *m)
 		fprintf(stderr, "lume-moldura: nenhuma fonte (LUME_MOLDURA_FONTE)\n");
 		return false;
 	}
-	int e = m->escala;
-	m->mot_barra = criar_motor(m, m->pw, BARRA * e);
-	m->mot_painel = criar_motor(m, m->pw, PAINEL * e);
-	m->mot_menu = criar_motor(m, MENU_W * e, (MENU_ITEM + 8 + (MENU_ITENS + 1) * MENU_ITEM + 8) * e);
+	int lm = px_motor(m, m->w), mw = px_motor(m, MENU_W);
+	int mh = px_motor(m, MENU_ITEM + 8 + (MENU_ITENS + 1) * MENU_ITEM + 8);
+	m->mot_barra = criar_motor(m, lm, px_motor(m, BARRA));
+	m->mot_painel = criar_motor(m, lm, px_motor(m, PAINEL));
+	m->mot_menu = criar_motor(m, mw, mh);
 	if (!m->mot_barra || !m->mot_painel || !m->mot_menu)
 		return false;
 	GLuint fb;
-	alvo(&fb, &m->painel_tex, m->pw, PAINEL * e);
+	alvo(&fb, &m->painel_tex, lm, px_motor(m, PAINEL));
 	glDeleteFramebuffers(1, &fb);
-	alvo(&fb, &m->menu_tex, MENU_W * e, (MENU_ITEM + 8 + (MENU_ITENS + 1) * MENU_ITEM + 8) * e);
+	alvo(&fb, &m->menu_tex, mw, mh);
 	glDeleteFramebuffers(1, &fb);
 	m->painel_sujo = m->menu_sujo = true;
 	m->ultimo_quadro = motor_saida_agora_ms();
@@ -340,7 +357,7 @@ renderizar(struct moldura *m, motor *mot, const motor_cena *c, GLuint tex)
 	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
 	motor_cena_enviar(mot, c);
 	motor_reiniciar_historico(mot);
-	motor_quadro(mot, (float)m->escala, 0, 0, 16);
+	motor_quadro(mot, m->escala, 0, 0, 16);
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 	glDeleteFramebuffers(1, &fb);
 }
@@ -380,7 +397,7 @@ desenhar_barra(struct moldura *m, struct janela *j)
 		w = m->w;
 	if (!j->barra_tex) {
 		GLuint fb;
-		alvo(&fb, &j->barra_tex, m->pw, BARRA * m->escala);
+		alvo(&fb, &j->barra_tex, px_motor(m, m->w), px_motor(m, BARRA));
 		glDeleteFramebuffers(1, &fb);
 	}
 	motor_cena_iniciar(&c);
@@ -459,8 +476,9 @@ desenhar_painel(struct moldura *m)
 	}
 	strftime(t, sizeof(t), "%a %d %b  %H:%M", localtime(&agora));
 	float lt = motor_fonte_largura(m->fonte, t, 14);
-	motor_cena_texto(&c, m->fonte, t, m->w - lt - 14, 20, 14, 0, 0, 0, 0, 0, 0.9f);
-	motor_cena_retangulo(&c, 0, PAINEL - 1, (float)m->w, 1);
+	float pw = (float)telas_painel_w(m);
+	motor_cena_texto(&c, m->fonte, t, pw - lt - 14, 20, 14, 0, 0, 0, 0, 0, 0.9f);
+	motor_cena_retangulo(&c, 0, PAINEL - 1, pw, 1);
 	motor_cena_pintar(&c, 0, 0, 0, 0.30f);
 	renderizar(m, m->mot_painel, &c, m->painel_tex);
 	motor_cena_liberar(&c);
@@ -519,12 +537,38 @@ quad(struct moldura *m, float x, float y, float w, float h, float u0, float v0, 
 	glDrawArrays(GL_TRIANGLES, 0, 6);
 }
 
+/* A parte lógica que o passo de agora desenha (a de uma tela). */
+static float vista[4] = { 0, 0, 1, 1 }, vista_escala = 1;
+
 static void
 usar(struct moldura *m, GLuint p)
 {
 	glUseProgram(p);
-	glUniform2f(glGetUniformLocation(p, "tela"), (float)m->w, (float)m->h);
+	glUniform4f(glGetUniformLocation(p, "tela"), vista[0], vista[1], vista[2], vista[3]);
+	glUniform1f(glGetUniformLocation(p, "escala"), vista_escala);
 	glBindVertexArray(m->vao);
+}
+
+/* O passo de uma tela: o viewport na parte dela do quadro (alinhada no
+ * alto; o GL conta de baixo) e a parte lógica dela. */
+static void
+vista_tela(struct moldura *m, const struct tela *t)
+{
+	glViewport(t->fx, m->ph - t->ph, t->pw, t->ph);
+	vista[0] = (float)t->lx;
+	vista[1] = (float)t->ly;
+	vista[2] = (float)t->lw;
+	vista[3] = (float)t->lh;
+	vista_escala = (float)t->pw / (float)t->lw;
+}
+
+static void
+vista_inteira(struct moldura *m)
+{
+	glViewport(0, 0, m->pw, m->ph);
+	vista[0] = vista[1] = 0;
+	vista[2] = vista[3] = 1;
+	vista_escala = 1;
 }
 
 static void
@@ -567,10 +611,19 @@ arvore(struct moldura *m, struct sup *s, float x, float y, float intensidade)
 		glUniform1f(glGetUniformLocation(m->p_janela, "opaca"), s->opaca ? 1.0f : 0.0f);
 		glUniform1f(glGetUniformLocation(m->p_janela, "troca"), s->gpu ? 0.0f : 1.0f);
 		glUniform1f(glGetUniformLocation(m->p_janela, "intensidade"), intensidade);
+		/* A parte do buffer (o viewporter), em coordenadas da superfície. */
+		float u0 = 0, v0 = 0, u1 = 1, v1 = 1;
+		if (s->vsw > 0 && s->tw > 0 && s->th > 0) {
+			float e = (float)(s->escala > 0 ? s->escala : 1);
+			u0 = (float)s->vsx * e / s->tw;
+			v0 = (float)s->vsy * e / s->th;
+			u1 = (float)(s->vsx + s->vsw) * e / s->tw;
+			v1 = (float)(s->vsy + s->vsh) * e / s->th;
+		}
 		if (s->invertida)
-			quad(m, x, y, (float)s->w, (float)s->h, 0, 1, 1, 0);
+			quad(m, x, y, (float)s->w, (float)s->h, u0, 1 - v0, u1, 1 - v1);
 		else
-			quad(m, x, y, (float)s->w, (float)s->h, 0, 0, 1, 1);
+			quad(m, x, y, (float)s->w, (float)s->h, u0, v0, u1, v1);
 	}
 	struct sub *f;
 	wl_list_for_each(f, &s->subs, link)
@@ -595,6 +648,18 @@ intensidade_de(struct moldura *m, const struct janela *j)
 	return m->tinta_ligada && j != NULL ? m->tinta * j->tinta : 0.0f;
 }
 
+static void
+cursor(struct moldura *m)
+{
+	if (m->cursor != NULL && m->cursor->tem_buffer && m->cursor->tex && !m->cursor_nosso) {
+		struct sup *c = m->cursor;
+		textura(m, c->tex, (float)(m->px - c->cursor_hx), (float)(m->py - c->cursor_hy),
+		    (float)c->w, (float)c->h, 0, 0, 1, 1, !c->gpu);
+	} else if (m->cursor_nosso || (!m->cursor_escondido && m->cursor == NULL)) {
+		textura(m, m->tex_seta, (float)m->px - 1, (float)m->py - 1, 20, 28, 0, 0, 1, 1, false);
+	}
+}
+
 static struct janela *
 janela_do_popup(struct popup *p)
 {
@@ -607,33 +672,10 @@ janela_do_popup(struct popup *p)
 	return NULL;
 }
 
-void
-desenho_quadro(struct moldura *m)
+/* O que vai numa tela: o fundo, o painel, as janelas, os menus. */
+static void
+cena_tela(struct moldura *m, const struct tela *t)
 {
-	double agora = motor_saida_agora_ms();
-	double dt = agora - m->ultimo_quadro;
-	struct janela *j;
-	struct popup *p;
-
-	m->agendado = false;
-	if (!m->vt_ativa)
-		return;
-	m->ultimo_quadro = agora;
-	bool mudou = m->sujo;
-	m->sujo = false;
-
-	/* As peças do motor que mudaram. */
-	if (m->painel_sujo)
-		desenhar_painel(m);
-	if (m->menu_aberto && m->menu_sujo)
-		desenhar_menu(m);
-	wl_list_for_each(j, &m->janelas, link)
-		if (janelas_visivel(j) && j->ssd &&
-		    (j->barra_suja || j->barra_w != (janelas_largura(j) < m->w ? janelas_largura(j) : m->w)))
-			desenhar_barra(m, j);
-
-	glBindFramebuffer(GL_FRAMEBUFFER, m->fb_quadro);
-	glViewport(0, 0, m->pw, m->ph);
 	glDisable(GL_DEPTH_TEST);
 	glDisable(GL_BLEND);
 	usar(m, m->p_fundo);
@@ -643,15 +685,18 @@ desenho_quadro(struct moldura *m)
 	glEnable(GL_BLEND);
 	glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 
-	struct janela *cheia = NULL;
+	struct janela *j, *cheia = NULL;
+	struct popup *p;
 	wl_list_for_each_reverse(j, &m->janelas, link)
 		if (janelas_visivel(j)) {
 			if (j->cheia)
 				cheia = j;
 			break;
 		}
-	if (cheia == NULL)
-		textura(m, m->painel_tex, 0, 0, (float)m->w, PAINEL, 0, 1, 1, 0, false);
+	/* O painel, na tela principal (some com uma janela em tela cheia
+	 * nela). */
+	if (t->indice == 0 && (cheia == NULL || telas_da_janela(m, cheia) != 0))
+		textura(m, m->painel_tex, 0, 0, (float)t->lw, PAINEL, 0, 1, (float)t->lw / m->w, 0, false);
 
 	wl_list_for_each(j, &m->janelas, link) {
 		if (!janelas_visivel(j))
@@ -684,11 +729,48 @@ desenho_quadro(struct moldura *m)
 	if (m->arrasto != NULL && m->arrasto->icone != NULL && m->arrasto->icone->tem_buffer)
 		conteudo(m, m->arrasto->icone, (float)(m->px - m->arrasto->icone->cursor_hx),
 		    (float)(m->py - m->arrasto->icone->cursor_hy), 0);
-	if (m->menu_aberto) {
+	if (m->menu_aberto && t->indice == 0) {
 		int alt = janelas_menu_altura(m);
 		int total = MENU_ITEM + 8 + (MENU_ITENS + 1) * MENU_ITEM + 8;
 		textura(m, m->menu_tex, MENU_X, PAINEL, MENU_W, (float)alt, 0, 1, 1,
 		    1.0f - (float)alt / total, false);
+	}
+
+}
+
+void
+desenho_quadro(struct moldura *m)
+{
+	double agora = motor_saida_agora_ms();
+	double dt = agora - m->ultimo_quadro;
+	struct janela *j;
+
+	m->agendado = false;
+	if (!m->vt_ativa)
+		return;
+	m->ultimo_quadro = agora;
+	bool mudou = m->sujo;
+	m->sujo = false;
+	/* Em que tela está cada janela (o enter, o leave e a escala). */
+	if (mudou)
+		wl_list_for_each(j, &m->janelas, link)
+			if (janelas_visivel(j))
+				telas_janela(m, j);
+
+	/* As peças do motor que mudaram. */
+	if (m->painel_sujo)
+		desenhar_painel(m);
+	if (m->menu_aberto && m->menu_sujo)
+		desenhar_menu(m);
+	wl_list_for_each(j, &m->janelas, link)
+		if (janelas_visivel(j) && j->ssd &&
+		    (j->barra_suja || j->barra_w != (janelas_largura(j) < m->w ? janelas_largura(j) : m->w)))
+			desenhar_barra(m, j);
+
+	glBindFramebuffer(GL_FRAMEBUFFER, m->fb_quadro);
+	for (int i = 0; i < m->ntelas; i++) {
+		vista_tela(m, &m->telas[i]);
+		cena_tela(m, &m->telas[i]);
 	}
 
 	/* A viscosidade. */
@@ -702,6 +784,7 @@ desenho_quadro(struct moldura *m)
 	int escrito = 1 - m->lido;
 	glDisable(GL_BLEND);
 	glBindFramebuffer(GL_FRAMEBUFFER, m->fb_hist[escrito]);
+	vista_inteira(m);
 	usar(m, m->p_mistura);
 	glActiveTexture(GL_TEXTURE0);
 	glBindTexture(GL_TEXTURE_2D, m->tex_quadro);
@@ -710,7 +793,7 @@ desenho_quadro(struct moldura *m)
 	glUniform1i(glGetUniformLocation(m->p_mistura, "novo"), 0);
 	glUniform1i(glGetUniformLocation(m->p_mistura, "antes"), 1);
 	glUniform1f(glGetUniformLocation(m->p_mistura, "f"), f);
-	quad(m, 0, 0, (float)m->w, (float)m->h, 0, 0, 0, 0);
+	quad(m, 0, 0, 1, 1, 0, 0, 0, 0);
 	glActiveTexture(GL_TEXTURE0);
 	m->lido = escrito;
 	m->hist_limpo = false;
@@ -723,12 +806,9 @@ desenho_quadro(struct moldura *m)
 	glBindFramebuffer(GL_FRAMEBUFFER, tela);
 	glEnable(GL_BLEND);
 	glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-	if (m->cursor != NULL && m->cursor->tem_buffer && m->cursor->tex && !m->cursor_nosso) {
-		struct sup *c = m->cursor;
-		textura(m, c->tex, (float)(m->px - c->cursor_hx), (float)(m->py - c->cursor_hy),
-		    (float)c->w, (float)c->h, 0, 0, 1, 1, !c->gpu);
-	} else if (m->cursor_nosso || (!m->cursor_escondido && m->cursor == NULL)) {
-		textura(m, m->tex_seta, (float)m->px - 1, (float)m->py - 1, 20, 28, 0, 0, 1, 1, false);
+	for (int i = 0; i < m->ntelas; i++) {
+		vista_tela(m, &m->telas[i]);
+		cursor(m);
 	}
 	glDisable(GL_BLEND);
 

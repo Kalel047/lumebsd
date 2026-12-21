@@ -1,7 +1,7 @@
 .\"
 .\" SPDX-License-Identifier: BSD-2-Clause
 .\"
-.Dd December 2, 2026
+.Dd December 21, 2026
 .Dt LUME-MOLDURA 1
 .Os
 .Sh NAME
@@ -11,14 +11,14 @@
 .Nm
 .Op Fl -sessao
 .Op Fl -dispositivo Pa /dev/dri/cardN
-.Op Fl -escala Cm 1|2
+.Op Fl -escala Ar E
 .Op Fl -sem-x
 .Op Fl -socket Ar NOME
 .Op Fl -executar Ar COMANDO ...
 .Nm
-.Fl -sem-tela Ar LxA
+.Fl -sem-tela Ar LxA Ns Oo @ Ns Ar E Oc Ns Op , Ns Ar LxA Ns Oo @ Ns Ar E Oc ...
 .Op Fl -entrada
-.Op Fl -escala Cm 1|2
+.Op Fl -escala Ar E
 .Op Fl -sem-x
 .Op Fl -socket Ar NOME
 .Op Fl -executar Ar COMANDO ...
@@ -64,14 +64,20 @@ se existir.
 .It Fl -dispositivo
 A placa de vídeo (sem esta opção, a primeira de
 .Pa /dev/dri ) .
+Todos os monitores ligados nela entram, até quatro.
 .It Fl -sem-tela Ar LxA
 Sem tela: num contexto EGL sem janela, para testes e fotos.
+Várias telas separadas por vírgula fazem monitores lado a lado, cada um
+com a sua escala depois de
+.Dq @
+.Pq ex.: Li 1280x800,1920x1200@1.5 ;
+elas se chamam Virtual-1, Virtual-2...
 Com
 .Fl -entrada ,
 lê também o teclado e o mouse.
-.It Fl -escala
-A escala da tela: 2 nas telas de alta densidade (os programas desenham em
-dobro, e as molduras, o painel e o cursor saem nítidos).
+.It Fl -escala Ar E
+A escala de todas as telas, de 1 a 3: 2 nas telas de alta densidade, ou
+uma fracionária (1.25, 1.5, 1.75).
 Sem esta opção, a da configuração, ou 2 a partir de 3200 pixels de
 largura.
 .It Fl -sem-x
@@ -94,6 +100,8 @@ a próxima janela
 fecha a janela
 .It Super+Cima, Super+Baixo
 maximiza (ou volta), minimiza
+.It Super+Shift+Esquerda/Direita
+leva a janela para o monitor ao lado
 .It Super+T
 liga e desliga a tinta do e-ink
 .It Ctrl+Super+E
@@ -120,6 +128,32 @@ da pilha; dois cliques maximizam; o botão do meio no resto da barra manda
 a janela para trás.
 No painel: um clique numa tarefa traz a janela, ou a minimiza se ela já
 está na frente.
+.Ss Vários monitores
+Os monitores ligados na mesma placa ficam lado a lado, da esquerda para a
+direita, alinhados no alto: a tela do notebook primeiro (ou a ordem de
+.Cm ordem
+na configuração).
+A primeira é a principal: o painel e o menu de programas ficam nela.
+Uma janela nova abre na tela do ponteiro; maximizar e a tela cheia
+ocupam a tela da janela; o ponteiro passa de uma para a outra pela borda.
+.Pp
+Cada tela tem a sua escala.
+Numa fracionária
+.Pq 1,25 ou 1,5 ,
+os programas que conhecem a escala fracionária
+.Pq wp_fractional_scale_v1 e wp_viewporter: o Qt 6.5 ou mais novo, o GTK 4, o Firefox
+desenham nela, e o quadro sai nítido, pixel a pixel; os outros desenham
+na escala inteira de cima
+.Pq 2
+e a moldura reduz.
+Os programas sabem em que tela estão
+.Pq wl_surface.enter
+e onde cada tela fica
+.Pq xdg_output .
+.Pp
+.Dl lume-moldura --telas
+mostra as telas: o nome, o lugar e o tamanho lógicos, os pixels, a escala
+e a taxa.
 .Ss Os programas do X11
 Os programas que só falam X11 abrem pelo
 .Xr Xwayland 1 ,
@@ -149,6 +183,8 @@ uma foto da tela
 as janelas: id, app, título, lugar, tamanho e estado
 .It Fl -estado
 a tela, a saída, as janelas e o teclado
+.It Fl -telas
+os monitores
 .It Fl -mover Ar X Y , Fl -clicar Op esq|dir|meio , Fl -apertar , Fl -soltar , Fl -rolar Ar N
 o ponteiro
 .It Fl -tecla Ar COMBO , Fl -texto Ar TEXTO
@@ -178,7 +214,15 @@ e
 .Cm viscosidade
 (ms; 0 desliga),
 .Cm escala
-(1, 2 ou auto),
+(de 1 a 3, fracionária também, ou auto; para todas as telas),
+.Cm escala. Ns Ar NOME
+(a de um monitor: ex.:
+.Li escala.HDMI-A-1 = 1.25 ;
+os nomes saem em
+.Fl -telas ) ,
+.Cm ordem
+(os monitores da esquerda para a direita: ex.:
+.Li ordem = HDMI-A-1 eDP-1 ) ,
 .Cm tema
 .Pq dia ou noite
 e
@@ -195,7 +239,15 @@ o mesmo, para todos
 Apareceu no LumeBSD 2.8, a fase 2 das janelas do roteiro: o compositor
 próprio sobre o motor.
 No 2.9: o Xwayland, arrastar e soltar, a escala e os buffers da GPU.
+No 3.0, a fase 3: vários monitores, a escala de cada um e a escala
+fracionária.
 .Sh BUGS
-Ainda não há mais de um monitor, nem a escala fracionária (1,5).
+Os monitores precisam estar na mesma placa de vídeo: num notebook com duas
+placas, um monitor ligado só na outra
+.Pq a NVIDIA, em muitos
+não aparece.
+Não dá para arranjar as telas em cima e embaixo, nem girar uma tela.
+As molduras e o painel são desenhados na maior das escalas e reduzidos nas
+outras telas.
 Arrastar e soltar entre um programa do X11 e um do Wayland não funciona;
 a área de transferência entre eles passa só texto.

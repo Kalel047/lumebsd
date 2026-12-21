@@ -151,7 +151,14 @@ ler_config(struct moldura *m, const char *caminho)
 		else if (strcmp(k, "viscosidade") == 0)
 			m->viscosidade = strtof(v, NULL);
 		else if (strcmp(k, "escala") == 0)
-			m->escala_config = strcmp(v, "auto") == 0 ? 0 : atoi(v);
+			m->escala_config = strcmp(v, "auto") == 0 ? 0 : telas_arredondar(strtof(v, NULL));
+		else if (strncmp(k, "escala.", 7) == 0 && k[7] && m->nescalas < 7) {
+			/* A escala de um monitor: escala.HDMI-A-1 = 1.25 */
+			snprintf(m->escala_nome[m->nescalas], sizeof(m->escala_nome[0]), "%s", k + 7);
+			m->escala_valor[m->nescalas++] = strcmp(v, "auto") == 0 ? 0 :
+			    telas_arredondar(strtof(v, NULL));
+		} else if (strcmp(k, "ordem") == 0)
+			snprintf(m->ordem, sizeof(m->ordem), "%s", v);
 		else if (strcmp(k, "tema") == 0)
 			m->noite = strcmp(v, "noite") == 0;
 		else if (strcmp(k, "cores") == 0 && m->nexcecoes < 64)
@@ -243,12 +250,17 @@ responder(struct moldura *m, int c, char *linha)
 			np += p->mapeado;
 		wl_list_for_each(xj, &m->xjans, link)
 			np += xj->solta && xj->mapeada_x && xj->s != NULL;
-		dprintf(c, "ok escala=%d tela=%dx%d hz=%.0f saida=%s janelas=%d menus=%d menu=%s tinta=%s "
-		    "ponteiro=%.0f,%.0f teclado=%s%s%s socket=%s x11=%s soltos=%d\n", m->escala, m->w, m->h, m->hz,
+		dprintf(c, "ok escala=%g tela=%dx%d hz=%.0f saida=%s janelas=%d menus=%d menu=%s tinta=%s "
+		    "ponteiro=%.0f,%.0f teclado=%s%s%s socket=%s x11=%s soltos=%d telas=%d\n",
+		    (double)m->telas[0].escala, m->w, m->h, m->hz,
 		    m->drm ? "drm" : "sem-tela", n, np, m->menu_aberto ? "aberto" : "fechado",
 		    m->tinta_ligada ? "sim" : "nao", m->px, m->py,
 		    m->teclado[0] ? m->teclado : "us", m->variante[0] ? ":" : "", m->variante,
-		    m->nome_socket, xwm_display(m) ? xwm_display(m) : "nao", m->soltos);
+		    m->nome_socket, xwm_display(m) ? xwm_display(m) : "nao", m->soltos, m->ntelas);
+	} else if (strcmp(verbo, "telas") == 0) {
+		char t[2048];
+		telas_listar(m, t, sizeof(t));
+		dprintf(c, "%sfim\n", t);
 	} else if (strcmp(verbo, "mover") == 0 && b != NULL) {
 		assento_ponteiro_mover(m, atof(a), atof(b), ms);
 		dprintf(c, "ok\n");
@@ -526,6 +538,8 @@ controle_cliente(int argc, char **argv)
 		return pedir("janelas%s%s\n", "", "", true);
 	if (strcmp(op, "--estado") == 0)
 		return pedir("estado%s%s\n", "", "", true);
+	if (strcmp(op, "--telas") == 0)
+		return pedir("telas%s%s\n", "", "", true);
 	if (strcmp(op, "--mover") == 0 && a && b)
 		return pedir("mover %s %s\n", a, b, false);
 	if (strcmp(op, "--clicar") == 0) {

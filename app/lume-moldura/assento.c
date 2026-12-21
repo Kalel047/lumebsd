@@ -307,10 +307,9 @@ assento_ponteiro_mover(struct moldura *m, double x, double y, uint32_t ms)
 	double ox = 0, oy = 0;
 	struct sup *s;
 
-	if (x < 0) x = 0;
-	if (y < 0) y = 0;
-	if (x > m->w - 1) x = m->w - 1;
-	if (y > m->h - 1) y = m->h - 1;
+	/* Dentro de alguma tela (entre dois monitores de alturas diferentes,
+	 * o ponteiro passa pela parte que existe). */
+	telas_prender(m, &x, &y);
 	m->px = x;
 	m->py = y;
 	desenho_agendar(m);	/* o cursor */

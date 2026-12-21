@@ -3,9 +3,11 @@
  *
  * Onde o lume-motor desenha:
  *   - DRM/KMS: direto na tela, sem X11 nem Wayland. Abre /dev/dri/cardN,
- *     escolhe o monitor ligado e o modo da resolução preferida com a maior
- *     taxa de atualização (180 Hz, se o painel tiver), e troca os quadros
- *     no vblank (page flip), com GBM e EGL;
+ *     escolhe os monitores ligados e, em cada um, o modo da resolução
+ *     preferida com a maior taxa de atualização (180 Hz, se o painel
+ *     tiver), e troca os quadros no vblank (page flip), com GBM e EGL; com
+ *     vários monitores, um quadro largo, que cada um mostra a partir do seu
+ *     x;
  *   - sem tela (surfaceless): o mesmo motor num contexto EGL sem janela,
  *     para testes e para gerar imagens (PNG).
  */
@@ -214,66 +216,199 @@ motor_saida_drm(saida *s, const char *dispositivo)
 bool
 motor_saida_drm_fd(saida *s, int fd)
 {
+	return motor_saida_drm_varias(s, fd, 1, NULL);
+}
+
+static const char *const TIPOS_CONECTOR[] = { "Unknown", "VGA", "DVI-I", "DVI-D", "DVI-A",
+	"Composite", "SVIDEO", "LVDS", "Component", "DIN", "DP", "HDMI-A", "HDMI-B", "TV",
+	"eDP", "Virtual", "DSI", "DPI", "Writeback", "SPI", "USB" };
+
+/* O nome do monitor no EDID (o descritor 0xFC). */
+static void
+modelo_edid(int fd, drmModeConnector *con, char *saida, size_t n)
+{
+	saida[0] = '\0';
+	for (int i = 0; i < con->count_props; i++) {
+		drmModePropertyRes *p = drmModeGetProperty(fd, con->props[i]);
+		if (p == NULL)
+			continue;
+		if (strcmp(p->name, "EDID") == 0 && (p->flags & DRM_MODE_PROP_BLOB)) {
+			drmModePropertyBlobRes *b = drmModeGetPropertyBlob(fd, (uint32_t)con->prop_values[i]);
+			if (b != NULL && b->length >= 128) {
+				const unsigned char *e = b->data;
+				for (int d = 54; d + 18 <= 126; d += 18)
+					if (e[d] == 0 && e[d + 1] == 0 && e[d + 3] == 0xfc) {
+						size_t k = 0;
+						for (int c = 5; c < 18 && e[d + c] != '\n' && k + 1 < n; c++)
+							saida[k++] = (char)e[d + c];
+						saida[k] = '\0';
+						while (k > 0 && saida[k - 1] == ' ')
+							saida[--k] = '\0';
+					}
+			}
+			drmModeFreePropertyBlob(b);
+		}
+		drmModeFreeProperty(p);
+	}
+}
+
+/* A posição do nome em "ordem" (ou um número grande). */
+static int
+posicao_em(const char *ordem, const char *nome)
+{
+	if (ordem == NULL)
+		return 1000;
+	char t[256];
+	snprintf(t, sizeof(t), "%s", ordem);
+	int i = 0;
+	for (char *ctx, *x = strtok_r(t, " ,;", &ctx); x; x = strtok_r(NULL, " ,;", &ctx), i++)
+		if (strcmp(x, nome) == 0)
+			return i;
+	return 1000;
+}
+
+bool
+motor_saida_drm_varias(saida *s, int fd, int max, const char *ordem)
+{
 	memset(s, 0, sizeof(*s));
 	s->fd = fd;
+	if (max < 1)
+		max = 1;
+	if (max > SAIDA_MAX_TELAS)
+		max = SAIDA_MAX_TELAS;
 	drmModeRes *res = drmModeGetResources(s->fd);
 	if (res == NULL) {
 		snprintf(erro, sizeof(erro), "não é um dispositivo KMS (o driver de vídeo está carregado? lume video)");
 		return false;
 	}
-	drmModeConnector *con = NULL;
-	for (int i = 0; i < res->count_connectors; i++) {
-		con = drmModeGetConnector(s->fd, res->connectors[i]);
-		if (con && con->connection == DRM_MODE_CONNECTED && con->count_modes > 0)
-			break;
+	/* Os monitores ligados, com nome, modo e tamanho. */
+	saida_tela achadas[16];
+	int nachadas = 0;
+	for (int i = 0; i < res->count_connectors && nachadas < 16; i++) {
+		drmModeConnector *con = drmModeGetConnector(s->fd, res->connectors[i]);
+		if (con == NULL || con->connection != DRM_MODE_CONNECTED || con->count_modes == 0) {
+			drmModeFreeConnector(con);
+			continue;
+		}
+		saida_tela *t = &achadas[nachadas];
+		memset(t, 0, sizeof(*t));
+		const char *tipo = con->connector_type < sizeof(TIPOS_CONECTOR) / sizeof(TIPOS_CONECTOR[0]) ?
+		    TIPOS_CONECTOR[con->connector_type] : "Unknown";
+		snprintf(t->nome, sizeof(t->nome), "%s-%u", tipo, con->connector_type_id);
+		t->interna = con->connector_type == DRM_MODE_CONNECTOR_eDP ||
+		    con->connector_type == DRM_MODE_CONNECTOR_LVDS || con->connector_type == DRM_MODE_CONNECTOR_DSI;
+		t->conector = con->connector_id;
+		t->mm_w = (int)con->mmWidth;
+		t->mm_h = (int)con->mmHeight;
+		modelo_edid(s->fd, con, t->modelo, sizeof(t->modelo));
+		/* A resolução preferida, na maior taxa que o painel tem nela. */
+		drmModeModeInfo *pref = &con->modes[0];
+		for (int k = 0; k < con->count_modes; k++)
+			if (con->modes[k].type & DRM_MODE_TYPE_PREFERRED) {
+				pref = &con->modes[k];
+				break;
+			}
+		t->modo = *pref;
+		for (int k = 0; k < con->count_modes; k++) {
+			drmModeModeInfo *mo = &con->modes[k];
+			if (mo->hdisplay == pref->hdisplay && mo->vdisplay == pref->vdisplay &&
+			    taxa(mo) > taxa(&t->modo))
+				t->modo = *mo;
+		}
+		t->hz = taxa(&t->modo) / 1000.0f;
+		t->w = t->modo.hdisplay;
+		t->h = t->modo.vdisplay;
+		/* Os encoders que servem (para achar um CRTC livre). */
+		t->crtc = 0;
+		drmModeEncoder *enc = con->encoder_id ? drmModeGetEncoder(s->fd, con->encoder_id) : NULL;
+		if (enc && enc->crtc_id)
+			t->crtc = enc->crtc_id; /* o atual, se ninguém mais pegar */
+		drmModeFreeEncoder(enc);
+		nachadas++;
 		drmModeFreeConnector(con);
-		con = NULL;
 	}
-	if (con == NULL) {
+	if (nachadas == 0) {
+		drmModeFreeResources(res);
 		snprintf(erro, sizeof(erro), "nenhum monitor ligado");
 		return false;
 	}
-	/* A resolução preferida, na maior taxa que o painel tem nela. */
-	drmModeModeInfo *pref = &con->modes[0];
-	for (int i = 0; i < con->count_modes; i++)
-		if (con->modes[i].type & DRM_MODE_TYPE_PREFERRED) {
-			pref = &con->modes[i];
-			break;
+	/* A ordem: a que a pessoa disse; depois a tela do notebook; depois a
+	 * ordem dos conectores. */
+	for (int i = 1; i < nachadas; i++)
+		for (int k = i; k > 0; k--) {
+			saida_tela *a = &achadas[k - 1], *b = &achadas[k];
+			int pa = posicao_em(ordem, a->nome), pb = posicao_em(ordem, b->nome);
+			bool trocar = pb < pa || (pb == pa && b->interna && !a->interna);
+			if (!trocar)
+				break;
+			saida_tela x = *a;
+			*a = *b;
+			*b = x;
 		}
-	s->modo = *pref;
-	for (int i = 0; i < con->count_modes; i++) {
-		drmModeModeInfo *m = &con->modes[i];
-		if (m->hdisplay == pref->hdisplay && m->vdisplay == pref->vdisplay &&
-		    taxa(m) > taxa(&s->modo))
-			s->modo = *m;
-	}
-	s->hz = taxa(&s->modo) / 1000.0f;
-	s->conector = con->connector_id;
-	/* O CRTC: o do encoder atual, ou o primeiro que serve. */
-	drmModeEncoder *enc = con->encoder_id ? drmModeGetEncoder(s->fd, con->encoder_id) : NULL;
-	if (enc && enc->crtc_id) {
-		s->crtc = enc->crtc_id;
-	} else {
-		for (int e = 0; e < con->count_encoders && !s->crtc; e++) {
-			drmModeEncoder *x = drmModeGetEncoder(s->fd, con->encoders[e]);
-			for (int c = 0; x && c < res->count_crtcs; c++)
-				if (x->possible_crtcs & (1u << c)) {
-					s->crtc = res->crtcs[c];
-					break;
+	/* Um CRTC para cada (o atual, se livre; senão o primeiro que o encoder
+	 * aceita e ninguém usa). */
+	uint32_t usados[SAIDA_MAX_TELAS];
+	int nusados = 0;
+	for (int i = 0; i < nachadas && s->ntelas < max; i++) {
+		saida_tela *t = &achadas[i];
+		bool livre = t->crtc != 0;
+		for (int u = 0; u < nusados; u++)
+			if (usados[u] == t->crtc)
+				livre = false;
+		if (!livre) {
+			t->crtc = 0;
+			drmModeConnector *con = drmModeGetConnector(s->fd, t->conector);
+			for (int e = 0; con && e < con->count_encoders && !t->crtc; e++) {
+				drmModeEncoder *x = drmModeGetEncoder(s->fd, con->encoders[e]);
+				for (int c = 0; x && c < res->count_crtcs && !t->crtc; c++) {
+					if (!(x->possible_crtcs & (1u << c)))
+						continue;
+					bool usado = false;
+					for (int u = 0; u < nusados; u++)
+						usado |= usados[u] == res->crtcs[c];
+					if (!usado)
+						t->crtc = res->crtcs[c];
 				}
-			drmModeFreeEncoder(x);
+				drmModeFreeEncoder(x);
+			}
+			drmModeFreeConnector(con);
 		}
+		if (!t->crtc)
+			continue; /* sem CRTC (a placa tem menos que os monitores) */
+		usados[nusados++] = t->crtc;
+		s->telas[s->ntelas++] = *t;
 	}
-	drmModeFreeEncoder(enc);
-	drmModeFreeConnector(con);
-	drmModeFreeResources(res);
-	if (!s->crtc) {
+	if (s->ntelas == 0) {
+		drmModeFreeResources(res);
 		snprintf(erro, sizeof(erro), "nenhum CRTC para o monitor");
 		return false;
 	}
-	s->crtc_antes = drmModeGetCrtc(s->fd, s->crtc);
-	s->w = s->modo.hdisplay;
-	s->h = s->modo.vdisplay;
+	/* O quadro: lado a lado, alinhados no alto; se passar do que a placa
+	 * aceita, fica com os que couberem. */
+	int x = 0, h = 0;
+	for (int i = 0; i < s->ntelas; i++) {
+		saida_tela *t = &s->telas[i];
+		if (res->max_width > 0 && (uint32_t)(x + t->w) > res->max_width) {
+			s->ntelas = i;
+			break;
+		}
+		t->x = x;
+		x += t->w;
+		if (t->h > h)
+			h = t->h;
+	}
+	drmModeFreeResources(res);
+	for (int i = 0; i < s->ntelas; i++)
+		s->telas[i].antes = drmModeGetCrtc(s->fd, s->telas[i].crtc);
+	s->w = x;
+	s->h = h;
+	s->conector = s->telas[0].conector;
+	s->crtc = s->telas[0].crtc;
+	s->modo = s->telas[0].modo;
+	s->hz = s->telas[0].hz;
+	for (int i = 1; i < s->ntelas; i++)
+		if (s->telas[i].hz < s->hz)
+			s->hz = s->telas[i].hz; /* o quadro vai no ritmo do mais lento */
 
 	s->gbm = gbm_create_device(s->fd);
 	s->superficie = gbm_surface_create(s->gbm, s->w, s->h, GBM_FORMAT_XRGB8888,
@@ -293,6 +428,34 @@ motor_saida_drm_fd(saida *s, int fd)
 	return true;
 }
 
+/* Liga o modo em todos os monitores (o mesmo buffer, cada um no seu x).
+ * Falso se nem o primeiro ligou. */
+static bool
+ligar_modos(saida *s, uint32_t fb)
+{
+	for (int i = 0; i < s->ntelas; i++) {
+		saida_tela *t = &s->telas[i];
+		if (drmModeSetCrtc(s->fd, t->crtc, fb, (uint32_t)t->x, 0, &t->conector, 1, &t->modo) != 0) {
+			if (i == 0)
+				return false;
+			/* Um monitor a mais que não ligou: fica de fora. */
+			fprintf(stderr, "lume-motor: o monitor %s não ligou: %s\n", t->nome, strerror(errno));
+		}
+	}
+	return true;
+}
+
+/* A troca em todos os monitores; quantas ficaram pendentes. */
+static int
+trocar_todos(saida *s, uint32_t fb, void *dados)
+{
+	int n = 0;
+	for (int i = 0; i < s->ntelas; i++)
+		if (drmModePageFlip(s->fd, s->telas[i].crtc, fb, DRM_MODE_PAGE_FLIP_EVENT, dados) == 0)
+			n++;
+	return n;
+}
+
 static void
 virou(int fd, unsigned int seq, unsigned int seg, unsigned int us, void *dados)
 {
@@ -300,7 +463,7 @@ virou(int fd, unsigned int seq, unsigned int seg, unsigned int us, void *dados)
 	(void)seq;
 	(void)seg;
 	(void)us;
-	*(bool *)dados = false;
+	(*(int *)dados)--;
 }
 
 double
@@ -324,19 +487,19 @@ motor_saida_mostrar(saida *s)
 		return false;
 	}
 	if (!s->modo_ligado) {
-		if (drmModeSetCrtc(s->fd, s->crtc, fb, 0, 0, &s->conector, 1, &s->modo) != 0) {
+		if (!ligar_modos(s, fb)) {
 			snprintf(erro, sizeof(erro), "DRM: não ligou o modo (outro programa usa a tela? rode num console sem o X)");
 			return false;
 		}
 		s->modo_ligado = true;
 	} else {
-		bool esperando = true;
-		if (drmModePageFlip(s->fd, s->crtc, fb, DRM_MODE_PAGE_FLIP_EVENT, &esperando) != 0) {
+		int esperando = trocar_todos(s, fb, &esperando);
+		if (esperando == 0) {
 			snprintf(erro, sizeof(erro), "DRM: page flip: %s", strerror(errno));
 			return false;
 		}
 		drmEventContext ev = { .version = 2, .page_flip_handler = virou };
-		while (esperando) {
+		while (esperando > 0) {
 			struct pollfd p = { .fd = s->fd, .events = POLLIN };
 			if (poll(&p, 1, 1000) <= 0)
 				break;
@@ -357,6 +520,9 @@ virou_contar(int fd, unsigned int seq, unsigned int seg, unsigned int us, void *
 	(void)seq;
 	(void)seg;
 	(void)us;
+	/* Com vários monitores, o quadro só termina quando todos trocaram. */
+	if (--s->pendentes > 0)
+		return;
 	if (s->bo_anterior)
 		gbm_surface_release_buffer(s->superficie, s->bo_anterior);
 	s->bo_anterior = s->bo_proximo;
@@ -379,7 +545,7 @@ motor_saida_trocar(saida *s)
 		return -1;
 	}
 	if (!s->modo_ligado) {
-		if (drmModeSetCrtc(s->fd, s->crtc, fb, 0, 0, &s->conector, 1, &s->modo) != 0) {
+		if (!ligar_modos(s, fb)) {
 			gbm_surface_release_buffer(s->superficie, bo);
 			snprintf(erro, sizeof(erro), "DRM: não ligou o modo: %s", strerror(errno));
 			return -1;
@@ -387,16 +553,19 @@ motor_saida_trocar(saida *s)
 		s->modo_ligado = true;
 		/* Sem troca pendente: o quadro já está na tela. */
 		s->bo_proximo = bo;
+		s->pendentes = 1;
 		virou_contar(s->fd, 0, 0, 0, s);
 		s->viradas--;
 		return 0;
 	}
-	if (drmModePageFlip(s->fd, s->crtc, fb, DRM_MODE_PAGE_FLIP_EVENT, s) != 0) {
+	s->bo_proximo = bo;
+	s->pendentes = trocar_todos(s, fb, s);
+	if (s->pendentes == 0) {
+		s->bo_proximo = NULL;
 		gbm_surface_release_buffer(s->superficie, bo);
 		snprintf(erro, sizeof(erro), "DRM: page flip: %s", strerror(errno));
 		return -1;
 	}
-	s->bo_proximo = bo;
 	return 1;
 }
 
@@ -418,10 +587,12 @@ motor_saida_religar(saida *s)
 void
 motor_saida_fechar(saida *s)
 {
-	if (s->crtc_antes) {
-		drmModeCrtc *c = s->crtc_antes;
+	for (int i = 0; i < s->ntelas; i++) {
+		drmModeCrtc *c = s->telas[i].antes;
+		if (c == NULL)
+			continue;
 		drmModeSetCrtc(s->fd, c->crtc_id, c->buffer_id, c->x, c->y,
-		    &s->conector, 1, &c->mode);
+		    &s->telas[i].conector, 1, &c->mode);
 		drmModeFreeCrtc(c);
 	}
 	if (s->dpy != EGL_NO_DISPLAY && s->dpy) {
