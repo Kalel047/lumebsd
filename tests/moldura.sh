@@ -31,13 +31,21 @@
 #     mostra pixel a pixel (nítido); Super+Shift+Esquerda leva para a outra
 #     tela (leave, enter, a escala 1 e um buffer novo); o Páginas maximiza na
 #     segunda tela e a preenche;
+#   - o horário dos quadros e a ociosidade, pelo tests/ocioso-cliente.c: o
+#     wp_presentation (presented com o relógio e o refresh, discarded em
+#     dois commits seguidos, a janela minimizada segura o pedido), o
+#     ext_idle_notifier_v1 (idled e resumed, com o "ocioso" e o "mover" do
+#     controle) e o zwp_idle_inhibit_manager_v1 (a comum não fica ociosa
+#     com o inibidor na janela visível; a de entrada fica); o --estado
+#     (ocioso, apagada) e a chave "apagar" da configuração;
 #
-#   sh tests/moldura.sh LUME-MOLDURA PASTA LUME-PAGINAS LUME-SOM [DMABUF-CLIENTE [TELAS-CLIENTE]]
+#   sh tests/moldura.sh LUME-MOLDURA PASTA LUME-PAGINAS LUME-SOM [DMABUF-CLIENTE [TELAS-CLIENTE [OCIOSO-CLIENTE]]]
 set -eu
 
 MOLDURA=$(realpath "$1"); PASTA=$2; PAGINAS=$(realpath "$3"); SOM=$(realpath "$4")
 DMABUF=${5:+$(realpath "$5")}
 TELAS=${6:+$(realpath "$6")}
+OCIOSO=${7:+$(realpath "$7")}
 mkdir -p "$PASTA"
 PASTA=$(realpath "$PASTA")
 export XDG_RUNTIME_DIR="$PASTA/rt"
@@ -415,6 +423,48 @@ if [ -n "$TELAS" ]; then
 		fi
 	else
 		falhou "o Páginas não abriu na segunda tela"
+	fi
+	m --sair
+	espera 10 sh -c "! kill -0 $PID 2>/dev/null" || true
+	trap - EXIT
+fi
+
+# 14. O horário dos quadros e a ociosidade (wp_presentation,
+# ext_idle_notifier_v1, zwp_idle_inhibit_manager_v1), com "apagar = 3" na
+# configuração (sem tela, só conta o tempo: nada apaga).
+if [ -n "$OCIOSO" ]; then
+	export WAYLAND_DISPLAY=lume-teste-ocioso
+	C="$PASTA/ocioso-casa"
+	mkdir -p "$C/.config/lume"
+	echo "apagar = 3" > "$C/.config/lume/moldura"
+	HOME="$C" "$MOLDURA" --sem-tela 1280x800 --sem-x --socket lume-teste-ocioso \
+	    > "$PASTA/moldura-ocioso.log" 2>&1 &
+	PID=$!
+	trap 'kill $PID 2>/dev/null || true' EXIT
+	espera 20 test -S "$XDG_RUNTIME_DIR/lume-teste-ocioso.lume" || { cat "$PASTA/moldura-ocioso.log"; exit 1; }
+	if [ "$(campo_estado apagar)" = 3 ] && [ "$(campo_estado apagada)" = nao ] &&
+	    [ "$(campo_estado ocioso)" -lt 30 ]; then
+		ok "a configuração: apagar = 3; o --estado mostra ocioso e apagada"
+	else
+		falhou "o estado da ociosidade ($(estado))"
+	fi
+	m --ocioso 400
+	if [ "$(campo_estado ocioso)" -ge 400 ] && [ "$(campo_estado apagada)" = nao ]; then
+		ok "--ocioso 400: ociosa há $(campo_estado ocioso) s, e sem tela nada apaga"
+	else
+		falhou "--ocioso ($(estado))"
+	fi
+	m --mover 10 10
+	if [ "$(campo_estado ocioso)" -lt 2 ]; then
+		ok "o mouse (de mentira) conta como atividade"
+	else
+		falhou "a atividade não zerou a ociosidade ($(estado))"
+	fi
+	if timeout 60 "$OCIOSO" > "$PASTA/ocioso-cliente.log" 2>&1; then
+		cat "$PASTA/ocioso-cliente.log"
+	else
+		cat "$PASTA/ocioso-cliente.log"
+		falhou "o ocioso-cliente"
 	fi
 	m --sair
 	espera 10 sh -c "! kill -0 $PID 2>/dev/null" || true
