@@ -303,15 +303,21 @@ atualizar_janela(struct xjan *x)
 	struct janela *j = x->j;
 	if (j == NULL)
 		return;
+	bool mudou = false;
 	if (strcmp(j->titulo, x->titulo) != 0) {
 		snprintf(j->titulo, sizeof(j->titulo), "%s", x->titulo);
 		j->barra_suja = true;
 		x->m->painel_sujo = true;
+		mudou = true;
 	}
 	if (strcmp(j->app, x->classe) != 0) {
 		snprintf(j->app, sizeof(j->app), "%s", x->classe);
 		janelas_tinta_de(x->m, j);
+		mudou = true;
 	}
+	/* A lista das janelas (captura.c). */
+	if (mudou)
+		captura_janela_mudou(j);
 	j->ssd = !x->sem_moldura;
 	j->min_w = x->min_w;
 	j->min_h = x->min_h;

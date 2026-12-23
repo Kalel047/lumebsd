@@ -37,6 +37,9 @@
  *   camadas.c     os painéis e papéis de parede de outros programas
  *                 (zwlr_layer_shell_v1): as quatro camadas, a âncora, as
  *                 zonas exclusivas e a área útil de cada tela
+ *   captura.c     a captura de tela e de janela (ext_image_copy_capture_v1,
+ *                 ext_image_capture_source_v1), a do cursor, e a lista das
+ *                 janelas (ext_foreign_toplevel_list_v1)
  */
 #ifndef LUME_MOLDURA_H
 #define LUME_MOLDURA_H
@@ -220,6 +223,9 @@ struct janela {
 	bool barra_suja;
 	float tinta;			/* 1: e-ink; 0: as cores (fotos, vídeo) */
 	bool redimensionando;
+	/* a captura (captura.c) */
+	uint32_t commits;		/* conta os commits das superfícies dela */
+	char ident[24];			/* o identifier da lista, a cada vez que aparece */
 	struct wl_list link;		/* moldura.janelas, de baixo para cima */
 };
 
@@ -484,6 +490,24 @@ struct moldura {
 	struct wl_list camadas;		/* struct camada.link, pela ordem de criação */
 	struct camada *camada_foco;	/* a on_demand que a pessoa clicou */
 	int util[MAX_TELAS][4];		/* a área útil de cada tela, a última vista */
+
+	/* a captura (captura.c) */
+	struct wl_list cap_listas;	/* ext_foreign_toplevel_list_v1 */
+	struct wl_list cap_alcas;	/* ext_foreign_toplevel_handle_v1 */
+	struct wl_list cap_fontes;	/* ext_image_capture_source_v1 */
+	struct wl_list cap_sessoes;	/* ext_image_copy_capture_session_v1 */
+	struct wl_list cap_cursores;	/* ext_image_copy_capture_cursor_session_v1 */
+	uint32_t cap_cursor_ger;	/* muda quando a imagem do cursor muda */
+};
+
+/* A imagem do cursor de agora (a seta da moldura ou a do programa). */
+struct imagem_cursor {
+	struct sup *sup;		/* a do programa (NULL: a seta) */
+	GLuint tex;
+	int tw, th;			/* a textura, em pixels */
+	float w, h;			/* o tamanho lógico */
+	float hx, hy;			/* a ponta, em lógicos */
+	bool bgra;
 };
 
 /* main.c */
@@ -617,6 +641,13 @@ void desenho_enviar(struct sup *s, struct wl_resource *buf);
 void desenho_agendar(struct moldura *m);
 void desenho_mudou(struct moldura *m);
 void desenho_tela_mudou(struct moldura *m);
+/* O cursor que o quadro desenha agora (falso: nenhum). */
+bool desenho_cursor_imagem(struct moldura *m, struct imagem_cursor *ic);
+/* As capturas: a janela só (sem a moldura, com a tinta dela) ou a imagem
+ * do cursor, num alvo fora da tela de w x h pixels. */
+void desenho_captura_janela(struct moldura *m, struct janela *j, GLuint fb, int w, int h,
+    bool com_cursor);
+void desenho_captura_cursor(struct moldura *m, GLuint fb, int w, int h);
 
 /* apresentacao.c */
 bool apresentacao_iniciar(struct moldura *m);
@@ -698,6 +729,20 @@ int camadas_popup(struct popup *p);
 void camadas_telas(struct moldura *m);
 /* Quantas superfícies de camada estão mapeadas (o --estado). */
 int camadas_contar(const struct moldura *m);
+
+/* captura.c */
+bool captura_iniciar(struct moldura *m);
+/* Um quadro desenhado: as cópias que esperavam por ele (chamada depois do
+ * cursor, antes da troca de página). */
+void captura_quadro(struct moldura *m);
+/* Um commit numa superfície (a da janela, uma subsuperfície, o cursor). */
+void captura_commit(struct sup *s);
+/* A janela apareceu, mudou o título ou o app_id, ou sumiu. */
+void captura_janela_mapeou(struct moldura *m, struct janela *j);
+void captura_janela_mudou(struct janela *j);
+void captura_janela_saiu(struct moldura *m, struct janela *j);
+/* Quantas sessões de captura estão abertas (o --estado). */
+int captura_contar(const struct moldura *m);
 
 /* controle.c */
 bool controle_iniciar(struct moldura *m);

@@ -192,11 +192,16 @@ na_seta(float x, float y)
 	return in;
 }
 
+/* O tamanho da textura da seta, em pixels (20x28 lógicos na escala). */
+static int seta_w = 20, seta_h = 28;
+
 static void
 fazer_seta(struct moldura *m)
 {
 	/* Desenhada no tamanho da escala (nítida numa tela 2x). */
 	const int e = (int)ceilf(m->escala - 0.001f), W = 20 * e, H = 28 * e;
+	seta_w = W;
+	seta_h = H;
 	unsigned char *px = malloc((size_t)(W * H * 4));
 	if (px == NULL)
 		return;
@@ -616,6 +621,8 @@ quad(struct moldura *m, float x, float y, float w, float h, float u0, float v0, 
 
 /* A parte lógica que o passo de agora desenha (a de uma tela). */
 static float vista[4] = { 0, 0, 1, 1 }, vista_escala = 1;
+/* Desenhando para uma captura (fora da tela): não conta como visto. */
+static bool fora_da_tela;
 
 static void
 usar(struct moldura *m, GLuint p)
@@ -683,7 +690,8 @@ static void
 arvore(struct moldura *m, struct sup *s, float x, float y, float intensidade)
 {
 	if (s->tem_buffer && s->tex) {
-		apresentacao_visto(m, s, x, y);
+		if (!fora_da_tela)
+			apresentacao_visto(m, s, x, y);
 		glActiveTexture(GL_TEXTURE0);
 		glBindTexture(GL_TEXTURE_2D, s->tex);
 		glUniform1f(glGetUniformLocation(m->p_janela, "opaca"), s->opaca ? 1.0f : 0.0f);
@@ -726,17 +734,46 @@ intensidade_de(struct moldura *m, const struct janela *j)
 	return m->tinta_ligada && j != NULL ? m->tinta * j->tinta : 0.0f;
 }
 
+bool
+desenho_cursor_imagem(struct moldura *m, struct imagem_cursor *ic)
+{
+	memset(ic, 0, sizeof(*ic));
+	if (m->cursor != NULL && m->cursor->tem_buffer && m->cursor->tex && !m->cursor_nosso) {
+		struct sup *c = m->cursor;
+		ic->sup = c;
+		ic->tex = c->tex;
+		ic->tw = c->tw;
+		ic->th = c->th;
+		ic->w = (float)c->w;
+		ic->h = (float)c->h;
+		ic->hx = (float)c->cursor_hx;
+		ic->hy = (float)c->cursor_hy;
+		ic->bgra = !c->gpu;
+		return ic->w > 0 && ic->h > 0;
+	}
+	if (m->cursor_nosso || (!m->cursor_escondido && m->cursor == NULL)) {
+		/* A seta: a ponta em (1, 1). */
+		ic->tex = m->tex_seta;
+		ic->tw = seta_w;
+		ic->th = seta_h;
+		ic->w = 20;
+		ic->h = 28;
+		ic->hx = ic->hy = 1;
+		return true;
+	}
+	return false;
+}
+
 static void
 cursor(struct moldura *m)
 {
-	if (m->cursor != NULL && m->cursor->tem_buffer && m->cursor->tex && !m->cursor_nosso) {
-		struct sup *c = m->cursor;
-		apresentacao_visto(m, c, (float)(m->px - c->cursor_hx), (float)(m->py - c->cursor_hy));
-		textura(m, c->tex, (float)(m->px - c->cursor_hx), (float)(m->py - c->cursor_hy),
-		    (float)c->w, (float)c->h, 0, 0, 1, 1, !c->gpu);
-	} else if (m->cursor_nosso || (!m->cursor_escondido && m->cursor == NULL)) {
-		textura(m, m->tex_seta, (float)m->px - 1, (float)m->py - 1, 20, 28, 0, 0, 1, 1, false);
-	}
+	struct imagem_cursor ic;
+	if (!desenho_cursor_imagem(m, &ic))
+		return;
+	float x = (float)m->px - ic.hx, y = (float)m->py - ic.hy;
+	if (ic.sup != NULL)
+		apresentacao_visto(m, ic.sup, x, y);
+	textura(m, ic.tex, x, y, ic.w, ic.h, 0, 0, 1, 1, ic.bgra);
 }
 
 static struct janela *
@@ -957,6 +994,8 @@ desenho_quadro(struct moldura *m)
 		m->foto[0] = '\0';
 		controle_foto_pronta(m);
 	}
+	/* As capturas que esperavam um quadro (só se alguém captura). */
+	captura_quadro(m);
 	if (m->drm) {
 		int r = motor_saida_trocar(&m->tela);
 		if (r > 0)
@@ -977,6 +1016,67 @@ desenho_quadro(struct moldura *m)
 	/* Ainda assentando: outro quadro logo. */
 	if (m->viscosidade > 0 && m->desde_mudanca < 6 * m->viscosidade)
 		desenho_agendar(m);
+}
+
+/* --- as capturas (captura.c) ---------------------------------------------- */
+
+/* Um alvo fora da tela de w x h pixels, mostrando lw x lh lógicos a partir
+ * de (lx, ly), limpo (transparente). */
+static void
+vista_fora(GLuint fb, int w, int h, float lx, float ly, float lw, float lh)
+{
+	glBindFramebuffer(GL_FRAMEBUFFER, fb);
+	glViewport(0, 0, w, h);
+	vista[0] = lx;
+	vista[1] = ly;
+	vista[2] = lw;
+	vista[3] = lh;
+	vista_escala = (float)w / lw;
+	glClearColor(0, 0, 0, 0);
+	glClear(GL_COLOR_BUFFER_BIT);
+	glEnable(GL_BLEND);
+	glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+	fora_da_tela = true;
+}
+
+static void
+vista_volta(struct moldura *m)
+{
+	fora_da_tela = false;
+	glDisable(GL_BLEND);
+	glBindFramebuffer(GL_FRAMEBUFFER, m->drm ? 0 : m->tela.fb);
+	vista_inteira(m);
+}
+
+void
+desenho_captura_janela(struct moldura *m, struct janela *j, GLuint fb, int w, int h,
+    bool com_cursor)
+{
+	struct sup *s = janela_sup(j);
+	if (s == NULL || s->w <= 0 || s->h <= 0)
+		return;
+	/* A superfície da janela (sem a barra e o fio da moldura), com as
+	 * subsuperfícies e a tinta dela, na origem. */
+	vista_fora(fb, w, h, 0, 0, (float)s->w, (float)s->h);
+	conteudo(m, s, 0, 0, intensidade_de(m, j));
+	struct imagem_cursor ic;
+	if (com_cursor && janelas_visivel(j) && desenho_cursor_imagem(m, &ic)) {
+		float sx = (float)(j->x - janela_gx(j)), sy = (float)(j->y - janela_gy(j));
+		textura(m, ic.tex, (float)m->px - ic.hx - sx, (float)m->py - ic.hy - sy, ic.w, ic.h,
+		    0, 0, 1, 1, ic.bgra);
+	}
+	vista_volta(m);
+}
+
+void
+desenho_captura_cursor(struct moldura *m, GLuint fb, int w, int h)
+{
+	struct imagem_cursor ic;
+	bool tem = desenho_cursor_imagem(m, &ic);
+	vista_fora(fb, w, h, 0, 0, tem ? ic.w : 1, tem ? ic.h : 1);
+	if (tem)
+		textura(m, ic.tex, 0, 0, ic.w, ic.h, 0, 0, 1, 1, ic.bgra);
+	vista_volta(m);
 }
 
 /* --- o buffer de um cliente vira textura ---------------------------------- */
