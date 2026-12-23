@@ -116,12 +116,27 @@ acender(struct moldura *m)
 {
 	m->apagada = false;
 	if (m->drm && m->vt_ativa) {
-		dpms(m, DRM_MODE_DPMS_ON);
 		/* O modo de novo no próximo quadro (liga o CRTC, se o driver o
 		 * desligou junto), e a tela inteira. */
 		motor_saida_religar(&m->tela);
+		/* Bloqueada, o que ficou na tela quando apagou pode ser de antes
+		 * do bloqueio (o bloqueio veio com ela apagada): os monitores só
+		 * ligam depois do primeiro quadro novo. */
+		if (m->bloqueada)
+			m->acender_depois = true;
+		else
+			dpms(m, DRM_MODE_DPMS_ON);
 	}
 	desenho_tela_mudou(m);
+}
+
+void
+ocioso_quadro_feito(struct moldura *m)
+{
+	if (!m->acender_depois)
+		return;
+	m->acender_depois = false;
+	dpms(m, DRM_MODE_DPMS_ON);
 }
 
 /* --- quem está visível ------------------------------------------------------ */
@@ -138,7 +153,7 @@ numa_tela(const struct moldura *m, int x, int y, int w, int h)
 }
 
 static bool
-sup_visivel(const struct moldura *m, struct sup *s)
+sup_visivel(struct moldura *m, struct sup *s)
 {
 	struct janela *j = NULL;
 
@@ -149,12 +164,20 @@ sup_visivel(const struct moldura *m, struct sup *s)
 		if (s->sub == NULL || (s = s->sub->pai) == NULL || !s->tem_buffer)
 			return false;
 	}
+	/* Com a tela bloqueada, só as superfícies de bloqueio aparecem (um
+	 * vídeo parado atrás dela não segura a tela acesa). */
+	if (m->bloqueada)
+		return s->papel == P_BLOQUEIO && bloqueio_aceita(m, s);
+	if (s->papel == P_CAMADA)
+		return camada_visivel(s->camada);
 	if (s->papel == P_XDG && s->xdg != NULL) {
-		/* Um menu segue a janela dele (pela cadeia de menus). */
+		/* Um menu segue a janela (ou a camada) dele, pela cadeia de menus. */
 		struct xsup *x = s->xdg;
 		for (int i = 0; x != NULL && x->p != NULL && i < 16; i++) {
 			if (!x->p->mapeado)
 				return false;
+			if (x->p->pai == NULL && x->p->camada != NULL)
+				return camadas_popup(x->p) >= 0;
 			x = x->p->pai;
 		}
 		if (x == NULL || x->j == NULL)
@@ -171,7 +194,7 @@ sup_visivel(const struct moldura *m, struct sup *s)
 }
 
 static bool
-inibido(const struct moldura *m)
+inibido(struct moldura *m)
 {
 	const struct inibidor *i;
 	wl_list_for_each(i, &m->inibidores, link)
@@ -294,10 +317,11 @@ ocioso_vt(struct moldura *m, bool voltou)
 		/* A volta conta como atividade (e liga a tela, se apagada). */
 		ocioso_atividade(m);
 		avaliar(m);
-	} else if (m->apagada) {
+	} else if (m->apagada || m->acender_depois) {
 		/* O outro terminal precisa da tela ligada. */
 		dpms(m, DRM_MODE_DPMS_ON);
 		m->apagada = false;
+		m->acender_depois = false;
 	}
 }
 
