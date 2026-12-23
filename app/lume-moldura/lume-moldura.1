@@ -123,6 +123,8 @@ troca de terminal
 sai da sessão
 .El
 .Pp
+Com a tela bloqueada, só a troca de terminal vale.
+.Pp
 Na barra: clique numa aba para trazê-la; o botão do meio numa aba a tira
 da pilha; dois cliques maximizam; o botão do meio no resto da barra manda
 a janela para trás.
@@ -210,6 +212,59 @@ O conteúdo que nenhum quadro mostrou
 .Pq substituído por outro commit, ou a janela fechou
 é descartado; o de uma janela minimizada ou de outra aba espera ela
 aparecer.
+.Ss A tela de bloqueio
+O
+.Nm
+não traz programa de bloqueio próprio: qualquer um que fale
+.Dq ext-session-lock
+.Pq ext_session_lock_manager_v1
+funciona, por exemplo o
+.Xr swaylock 1
+dos ports.
+Quando ele pede o bloqueio, a moldura bloqueia na hora: a tela passa a
+ter só o papel e as superfícies de bloqueio do programa
+.Pq uma por monitor, do tamanho dele, sem a tinta ;
+as janelas, os menus, o painel, o menu de programas, as camadas, os
+programas do X11 e o ícone de arrastar não aparecem.
+O teclado e o mouse só vão ao programa de bloqueio: o teclado fica na
+superfície da tela do ponteiro, e um clique noutra tela o passa para a
+dela.
+Mover, redimensionar, arrastar e o menu acabam; os atalhos param, menos
+a troca de terminal; a área de transferência não sai para ninguém.
+O programa só fica sabendo que a tela está bloqueada
+.Pq locked
+depois que um quadro sem nada da sessão chegou à tela, e só ele destrava.
+Enquanto bloqueada, a ociosidade continua: a tela apaga, e acende já com
+o quadro bloqueado.
+.Pp
+Se o programa de bloqueio morre sem destravar, a tela continua bloqueada
+e mostra como sair: troque de terminal
+.Pq Ctrl+Alt+F2 ,
+entre com a sua senha e rode
+.Dl lume-moldura --destravar
+(se ele não achar a sessão, passe as mesmas
+.Ev XDG_RUNTIME_DIR
+e
+.Ev WAYLAND_DISPLAY
+dela).
+Um programa de bloqueio novo também pode assumir.
+.Ss Painéis de outros programas
+Os painéis, docks, papéis de parede e avisos de outros programas
+.Pq zwlr_layer_shell_v1 , versão 4
+ficam em quatro camadas: background e
+bottom abaixo das janelas, top junto com o painel da moldura
+.Pq por cima dele
+e overlay por cima de tudo.
+Cada um fica na sua tela, preso às bordas que pediu.
+Um painel com zona exclusiva reserva a faixa da borda dele: maximizar,
+abrir uma janela e arrastar usam o que sobra da tela, já sem o painel da
+moldura; a tela cheia cobre tudo menos a overlay.
+Um programa pode pedir o teclado só e sempre
+.Pq exclusive ,
+com um clique
+.Pq on_demand
+ou nunca; os menus dele abrem como os das janelas.
+Eles levam a tinta do e-ink como as janelas.
 .Ss Controle
 Com a sessão aberta, a mesma linha de comando conversa com ela (pelo
 socket
@@ -220,14 +275,30 @@ uma foto da tela
 .It Fl -janelas
 as janelas: id, app, título, lugar, tamanho e estado
 .It Fl -estado
-a tela, a saída, as janelas, o teclado e a ociosidade:
+a tela, a saída, as janelas, o teclado, a ociosidade, o bloqueio e as
+camadas:
 .Cm ocioso
 (os segundos desde a última atividade),
 .Cm apagada
-.Pq sim ou nao
-e
+.Pq sim ou nao ,
 .Cm apagar
-(os minutos da configuração)
+(os minutos da configuração),
+.Cm bloqueada
+.Pq sim ou nao ,
+.Cm bloqueio
+.Po
+.Cm cliente :
+um programa de bloqueio segura;
+.Cm sem-programa :
+o programa parou;
+.Cm nenhum
+.Pc
+e
+.Cm camadas
+(quantas aparecem)
+.It Fl -destravar
+solta a tela bloqueada sem o programa de bloqueio (a recuperação); só
+atende o mesmo usuário da sessão
 .It Fl -ocioso Ar SEGUNDOS
 para os testes: como se a última atividade tivesse sido há tantos
 segundos; 0 é uma atividade agora
@@ -245,6 +316,13 @@ abre um programa, traz uma janela
 segura e larga uma tecla (ex.: um Ctrl+clique)
 .It Fl -tinta Cm sim|nao , Fl -menu Cm sim|nao , Fl -sair
 .El
+.Pp
+Só o dono abre o socket: ele é 0600, numa pasta 0700 do dono
+.Po
+.Ev XDG_RUNTIME_DIR ;
+a moldura confere a pasta, fecha uma aberta para os outros e recusa uma
+de outro usuário
+.Pc .
 .Sh FILES
 .Bl -tag -width "~/.config/lume/moldura" -compact
 .It Pa ~/.config/lume/moldura
@@ -292,13 +370,15 @@ No 2.9: o Xwayland, arrastar e soltar, a escala e os buffers da GPU.
 No 3.0, a fase 3: vários monitores, a escala de cada um e a escala
 fracionária.
 No 4.0: o horário dos quadros, a ociosidade, apagar a tela e os
-inibidores.
+inibidores; a tela de bloqueio e os painéis de outros programas.
 .Sh BUGS
 Os monitores precisam estar na mesma placa de vídeo: num notebook com duas
 placas, um monitor ligado só na outra
 .Pq a NVIDIA, em muitos
 não aparece.
 Não dá para arranjar as telas em cima e embaixo, nem girar uma tela.
+Um monitor ligado ou tirado com a sessão aberta não entra nem sai: as
+superfícies de bloqueio e as camadas ficam com as telas do começo.
 As molduras e o painel são desenhados na maior das escalas e reduzidos nas
 outras telas.
 Arrastar e soltar entre um programa do X11 e um do Wayland não funciona;
