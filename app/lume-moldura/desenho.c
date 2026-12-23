@@ -606,6 +606,7 @@ static void
 arvore(struct moldura *m, struct sup *s, float x, float y, float intensidade)
 {
 	if (s->tem_buffer && s->tex) {
+		apresentacao_visto(m, s, x, y);
 		glActiveTexture(GL_TEXTURE0);
 		glBindTexture(GL_TEXTURE_2D, s->tex);
 		glUniform1f(glGetUniformLocation(m->p_janela, "opaca"), s->opaca ? 1.0f : 0.0f);
@@ -653,6 +654,7 @@ cursor(struct moldura *m)
 {
 	if (m->cursor != NULL && m->cursor->tem_buffer && m->cursor->tex && !m->cursor_nosso) {
 		struct sup *c = m->cursor;
+		apresentacao_visto(m, c, (float)(m->px - c->cursor_hx), (float)(m->py - c->cursor_hy));
 		textura(m, c->tex, (float)(m->px - c->cursor_hx), (float)(m->py - c->cursor_hy),
 		    (float)c->w, (float)c->h, 0, 0, 1, 1, !c->gpu);
 	} else if (m->cursor_nosso || (!m->cursor_escondido && m->cursor == NULL)) {
@@ -749,6 +751,8 @@ desenho_quadro(struct moldura *m)
 	if (!m->vt_ativa)
 		return;
 	m->ultimo_quadro = agora;
+	if (++m->quadro_n == 0)
+		m->quadro_n = 1;
 	bool mudou = m->sujo;
 	m->sujo = false;
 	/* Em que tela está cada janela (o enter, o leave e a escala). */
@@ -769,6 +773,7 @@ desenho_quadro(struct moldura *m)
 
 	glBindFramebuffer(GL_FRAMEBUFFER, m->fb_quadro);
 	for (int i = 0; i < m->ntelas; i++) {
+		m->tela_desenho = i;
 		vista_tela(m, &m->telas[i]);
 		cena_tela(m, &m->telas[i]);
 	}
@@ -807,10 +812,14 @@ desenho_quadro(struct moldura *m)
 	glEnable(GL_BLEND);
 	glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
 	for (int i = 0; i < m->ntelas; i++) {
+		m->tela_desenho = i;
 		vista_tela(m, &m->telas[i]);
 		cursor(m);
 	}
+	m->tela_desenho = -1;
 	glDisable(GL_BLEND);
+	/* O horário dos quadros: o que foi desenhado espera a troca. */
+	apresentacao_juntar(m);
 
 	if (m->foto[0]) {
 		if (!motor_saida_png(&m->tela, m->foto))
@@ -824,8 +833,10 @@ desenho_quadro(struct moldura *m)
 			m->esperando_flip = true;
 		else if (r < 0)
 			fprintf(stderr, "lume-moldura: %s\n", motor_saida_erro());
+		apresentacao_quadro(m, r);
 	} else {
 		glFinish();
+		apresentacao_quadro(m, 0);
 	}
 	sup_quadros_feitos(m, moldura_agora_ms());
 

@@ -77,6 +77,8 @@ vt_soltar(struct moldura *m)
 {
 	m->vt_ativa = false;
 	entrada_suspender(m, true);
+	/* Os quadros que esperavam a troca não vão chegar. */
+	apresentacao_descartar_voo(m);
 	assento_drm(m, false);
 	ioctl(m->tty, VT_RELDISP, 1);
 }
@@ -214,6 +216,8 @@ drm_pronto(int fd, uint32_t mascara, void *dados)
 	(void)mascara;
 	if (motor_saida_eventos(&m->tela) > 0) {
 		m->esperando_flip = false;
+		/* O quadro chegou à tela: o horário para o wp_presentation. */
+		apresentacao_virou(m);
 		if (m->agendado)
 			desenho_quadro(m);
 	}
