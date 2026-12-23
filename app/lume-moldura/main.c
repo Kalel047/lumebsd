@@ -87,6 +87,7 @@ vt_pegar(struct moldura *m)
 	ioctl(m->tty, VT_RELDISP, VT_ACKACQ);
 	assento_drm(m, true);
 	motor_saida_religar(&m->tela);
+	cursor_religar(m);	/* a imagem e a posição de novo, depois do modeset */
 	m->vt_ativa = true;
 	m->esperando_flip = false;
 	entrada_suspender(m, false);
@@ -214,6 +215,9 @@ drm_pronto(int fd, uint32_t mascara, void *dados)
 	(void)mascara;
 	if (motor_saida_eventos(&m->tela) > 0) {
 		m->esperando_flip = false;
+		/* O quadro sem o cursor pintado chegou à tela: o plano pode
+		 * mostrar o cursor (só quando ele ainda espera por isso). */
+		cursor_quadro_saiu(m);
 		if (m->agendado)
 			desenho_quadro(m);
 	}
@@ -542,6 +546,8 @@ main(int argc, char **argv)
 		fprintf(stderr, "lume-moldura: não iniciou o desenho\n");
 		return 1;
 	}
+	/* O cursor no plano da placa, com a tela (cursor = software desliga). */
+	cursor_iniciar(m);
 	/* Os buffers da GPU, se a placa importa dmabuf. */
 	bool gpu = dmabuf_iniciar(m);
 	if (entrada && !entrada_iniciar(m))
@@ -591,10 +597,10 @@ main(int argc, char **argv)
 #endif
 	}
 
-	printf("lume-moldura %s: %dx%d a %.0f Hz, escala %g (%s), %d tela%s, dmabuf %s, socket %s\n",
+	printf("lume-moldura %s: %dx%d a %.0f Hz, escala %g (%s), %d tela%s, dmabuf %s, cursor %s, socket %s\n",
 	    VERSAO_MOLDURA, m->pw, m->ph, m->hz, (double)m->telas[0].escala,
 	    m->drm ? "DRM/KMS" : "sem tela", m->ntelas, m->ntelas == 1 ? "" : "s",
-	    gpu ? "sim" : "não", m->nome_socket);
+	    gpu ? "sim" : "não", cursor_modo_nome(m), m->nome_socket);
 	for (int i = 0; i < m->ntelas; i++)
 		printf("  %s: %dx%d em %d,%d (lógico %dx%d), escala %g, %.0f Hz%s%s\n",
 		    m->telas[i].nome, m->telas[i].pw, m->telas[i].ph, m->telas[i].lx,
@@ -612,6 +618,7 @@ main(int argc, char **argv)
 	xwm_fechar(m);
 	wl_display_destroy_clients(m->d);
 	controle_fechar(m);
+	cursor_fechar(m);	/* antes de devolver a tela */
 #ifdef LUME_VT
 	vt_restaurar(m);
 #endif
