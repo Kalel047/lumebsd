@@ -239,6 +239,8 @@ sup_confirmar(struct wl_client *c, struct wl_resource *r)
 		bloqueio_commit(s);
 	else if (s->papel == P_CAMADA)
 		camadas_commit(s);
+	/* A captura: a janela (ou o cursor) mudou. */
+	captura_commit(s);
 	desenho_mudou(m);
 }
 
@@ -756,6 +758,7 @@ top_titulo(struct wl_client *c, struct wl_resource *r, const char *t)
 		for (int i = 0; i < j->pilha->n; i++)
 			j->pilha->j[i]->barra_suja = true;
 	j->m->painel_sujo = true;
+	captura_janela_mudou(j);
 	desenho_mudou(j->m);
 }
 
@@ -764,8 +767,11 @@ top_app(struct wl_client *c, struct wl_resource *r, const char *a)
 {
 	struct janela *j = janela_de(r);
 	(void)c;
+	if (strcmp(j->app, a) == 0)
+		return;
 	snprintf(j->app, sizeof(j->app), "%s", a);
 	janelas_tinta_de(j->m, j);
+	captura_janela_mudou(j);
 }
 
 static void
@@ -1320,6 +1326,8 @@ protocolo_iniciar(struct moldura *m)
 	wl_list_init(&m->xjans);
 	if (wl_display_init_shm(m->d) != 0)
 		return false;
+	/* Os programas da caixa não veem os protocolos sensíveis. */
+	permissoes_iniciar(m);
 	return wl_global_create(m->d, &wl_compositor_interface, 4, m, compositor_ligar) &&
 	    wl_global_create(m->d, &wl_subcompositor_interface, 1, m, subcomp_ligar) &&
 	    telas_iniciar(m) &&
@@ -1327,6 +1335,7 @@ protocolo_iniciar(struct moldura *m)
 	    ocioso_iniciar(m) &&
 	    bloqueio_iniciar(m) &&
 	    camadas_iniciar(m) &&
+	    captura_iniciar(m) &&
 	    wl_global_create(m->d, &xdg_wm_base_interface, 3, m, wm_ligar) &&
 	    wl_global_create(m->d, &zxdg_decoration_manager_v1_interface, 1, m,
 	        decoman_ligar);

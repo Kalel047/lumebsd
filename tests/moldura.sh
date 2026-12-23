@@ -48,9 +48,16 @@
 #     fotos com a tela bloqueada não mostram a janela nem as camadas; com
 #     duas telas, uma superfície por tela e o teclado que passa com um
 #     clique;
+#   - a captura de tela e a lista das janelas, pelo tests/captura-cliente.c
+#     (duas telas, 1280x800 e 1920x1200 em 1,5): a lista
+#     (ext_foreign_toplevel_list_v1), a captura de uma tela e de uma janela
+#     (ext_image_copy_capture_v1), o cursor, os erros, a tela bloqueada; as
+#     cópias das telas batem pixel a pixel com uma foto do controle; e um
+#     cliente "da caixa" (o pid dele em LUME_MOLDURA_TESTE_CAIXA) não vê os
+#     globais sensíveis nem consegue o bind deles;
 #
 #   sh tests/moldura.sh LUME-MOLDURA PASTA LUME-PAGINAS LUME-SOM [DMABUF-CLIENTE [TELAS-CLIENTE
-#       [OCIOSO-CLIENTE [CAMADAS-CLIENTE]]]]
+#       [OCIOSO-CLIENTE [CAMADAS-CLIENTE [CAPTURA-CLIENTE]]]]]
 set -eu
 
 MOLDURA=$(realpath "$1"); PASTA=$2; PAGINAS=$(realpath "$3"); SOM=$(realpath "$4")
@@ -58,6 +65,7 @@ DMABUF=${5:+$(realpath "$5")}
 TELAS=${6:+$(realpath "$6")}
 OCIOSO=${7:+$(realpath "$7")}
 CAMADAS=${8:+$(realpath "$8")}
+CAPTURA=${9:+$(realpath "$9")}
 mkdir -p "$PASTA"
 PASTA=$(realpath "$PASTA")
 export XDG_RUNTIME_DIR="$PASTA/rt"
@@ -571,6 +579,67 @@ if [ -n "$CAMADAS" ]; then
 		fi
 	else
 		falhou "o camadas-cliente --telas não disse onde estava a janela"
+	fi
+	m --sair
+	espera 10 sh -c "! kill -0 $PID 2>/dev/null" || true
+	trap - EXIT
+fi
+
+# 16. A captura de tela e a lista das janelas (ext_image_copy_capture_v1,
+# ext_image_capture_source_v1, ext_foreign_toplevel_list_v1) e o filtro da
+# caixa. O cliente "da caixa" é um processo que espera: o pid dele vai em
+# LUME_MOLDURA_TESTE_CAIXA (a variável só dos testes), e depois ele vira o
+# captura-cliente --caixa (o exec guarda o pid).
+# compara A.png B.png DX: uma grade de pontos de A (com o painel) igual à
+# de B deslocada DX em x, com a folga de 3 (a viscosidade assentando).
+compara() {
+	pa=""; pb=""
+	for y in 8 12 15 18 22 100 300 500 700 790; do
+		for x in $(seq 4 31 1276); do pa="$pa $x $y"; pb="$pb $(($x + $3)) $y"; done
+	done
+	pixel "$1" $pa > "$PASTA/compara-a.txt"
+	pixel "$2" $pb > "$PASTA/compara-b.txt"
+	paste -d ' ' "$PASTA/compara-a.txt" "$PASTA/compara-b.txt" | awk '
+	    function d(a, b) { return a > b ? a - b : b - a }
+	    d($1, $4) > 3 || d($2, $5) > 3 || d($3, $6) > 3 { n++ }
+	    END { print NR - n, NR; exit n > 0 }'
+}
+if [ -n "$CAPTURA" ]; then
+	export WAYLAND_DISPLAY=lume-teste-captura
+	rm -f "$PASTA/captura-vai"
+	( while [ ! -e "$PASTA/captura-vai" ]; do sleep 0.1; done
+	  exec "$CAPTURA" --caixa "$PASTA" ) > "$PASTA/captura-caixa.log" 2>&1 &
+	CAIXA=$!
+	LUME_MOLDURA_TESTE_CAIXA="$CAIXA" "$MOLDURA" --sem-tela 1280x800,1920x1200@1.5 --sem-x \
+	    --socket lume-teste-captura > "$PASTA/moldura-captura.log" 2>&1 &
+	PID=$!
+	trap 'kill $PID $CAIXA 2>/dev/null || true' EXIT
+	espera 20 test -S "$XDG_RUNTIME_DIR/lume-teste-captura.lume" || { cat "$PASTA/moldura-captura.log"; exit 1; }
+	if timeout 180 "$CAPTURA" "$PASTA" > "$PASTA/captura-cliente.log" 2>&1; then
+		grep '^  ' "$PASTA/captura-cliente.log"
+	else
+		grep '^  ' "$PASTA/captura-cliente.log"
+		falhou "o captura-cliente"
+	fi
+	# As cópias das telas contra a foto do controle (o quadro inteiro: a
+	# segunda tela começa no pixel 1280).
+	if r=$(compara "$PASTA/captura-tela.png" "$PASTA/captura-foto.png" 0); then
+		ok "a cópia da primeira tela bate com a foto ($r pontos)"
+	else
+		falhou "a cópia da primeira tela e a foto ($r pontos iguais)"
+	fi
+	if r=$(compara "$PASTA/captura-tela2.png" "$PASTA/captura-foto.png" 1280); then
+		ok "a cópia da segunda tela bate com a foto ($r pontos)"
+	else
+		falhou "a cópia da segunda tela e a foto ($r pontos iguais)"
+	fi
+	# O cliente da caixa (o mesmo pid da variável).
+	touch "$PASTA/captura-vai"
+	if wait $CAIXA; then
+		grep '^  ' "$PASTA/captura-caixa.log"
+	else
+		grep '^  ' "$PASTA/captura-caixa.log" || cat "$PASTA/captura-caixa.log"
+		falhou "o captura-cliente --caixa"
 	fi
 	m --sair
 	espera 10 sh -c "! kill -0 $PID 2>/dev/null" || true
