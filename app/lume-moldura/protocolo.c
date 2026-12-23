@@ -259,6 +259,10 @@ sup_morreu(struct wl_resource *r)
 	struct moldura *m = s->m;
 	struct wl_resource *cb, *tmp;
 
+	/* A janela ou o menu deixa de apontar para ela antes: assim o foco do
+	 * teclado (assento_sup_morreu) não volta para a superfície que morre. */
+	if (s->xdg != NULL)
+		s->xdg->s = NULL;
 	assento_sup_morreu(m, s);
 	telas_sup_morreu(s);
 	if (s->xw != NULL)
@@ -282,8 +286,6 @@ sup_morreu(struct wl_resource *r)
 		s->sub->s = NULL;
 		sub_destruir_dados(s->sub);
 	}
-	if (s->xdg != NULL)
-		s->xdg->s = NULL;
 	if (s->tex)
 		glDeleteTextures(1, &s->tex);
 	wl_list_remove(&s->link);
