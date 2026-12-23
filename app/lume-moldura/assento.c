@@ -1193,7 +1193,12 @@ entrada_pronta(int fd, uint32_t mascara, void *dados)
 	libinput_dispatch(m->li);
 	while ((ev = libinput_get_event(m->li)) != NULL) {
 		uint32_t ms = moldura_agora_ms();
-		switch (libinput_event_get_type(ev)) {
+		enum libinput_event_type tipo = libinput_event_get_type(ev);
+		/* Tudo o que vem da pessoa (teclado, mouse, rolagem, toque) conta
+		 * como atividade para a ociosidade; ligar e tirar um aparelho, não. */
+		if (tipo != LIBINPUT_EVENT_DEVICE_ADDED && tipo != LIBINPUT_EVENT_DEVICE_REMOVED)
+			ocioso_atividade(m);
+		switch (tipo) {
 		case LIBINPUT_EVENT_DEVICE_REMOVED:
 			esquecer(m, libinput_event_get_device(ev));
 			break;

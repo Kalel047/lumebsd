@@ -224,6 +224,8 @@ sup_confirmar(struct wl_client *c, struct wl_resource *r)
 	}
 	wl_list_insert_list(s->quadros.prev, &s->p_quadros);
 	wl_list_init(&s->p_quadros);
+	/* O horário dos quadros: os pedidos passam ao conteúdo novo. */
+	apresentacao_commit(s);
 
 	/* As subsuperfícies filhas aplicam a posição nova junto. */
 	struct sub *f;
@@ -259,8 +261,14 @@ sup_morreu(struct wl_resource *r)
 	struct moldura *m = s->m;
 	struct wl_resource *cb, *tmp;
 
+	/* A janela ou o menu deixa de apontar para ela antes: assim o foco do
+	 * teclado (assento_sup_morreu) não volta para a superfície que morre. */
+	if (s->xdg != NULL)
+		s->xdg->s = NULL;
 	assento_sup_morreu(m, s);
 	telas_sup_morreu(s);
+	apresentacao_sup_morreu(s);
+	ocioso_sup_morreu(m, s);
 	if (s->xw != NULL)
 		xwm_sup_morreu(m, s);
 	if (s->p_buf != NULL)
@@ -282,8 +290,6 @@ sup_morreu(struct wl_resource *r)
 		s->sub->s = NULL;
 		sub_destruir_dados(s->sub);
 	}
-	if (s->xdg != NULL)
-		s->xdg->s = NULL;
 	if (s->tex)
 		glDeleteTextures(1, &s->tex);
 	wl_list_remove(&s->link);
@@ -319,6 +325,7 @@ compositor_sup(struct wl_client *c, struct wl_resource *r, uint32_t id)
 	s->p_buf_morreu.notify = buf_morreu;
 	wl_list_init(&s->buf_gpu_morreu.link);
 	s->buf_gpu_morreu.notify = gpu_morreu;
+	apresentacao_sup_nova(s);
 	wl_list_insert(m->sups.prev, &s->link);
 	wl_resource_set_implementation(s->res, &sup_impl, s, sup_morreu);
 	xwm_sup_nova(m, s);
@@ -1277,6 +1284,8 @@ protocolo_iniciar(struct moldura *m)
 	return wl_global_create(m->d, &wl_compositor_interface, 4, m, compositor_ligar) &&
 	    wl_global_create(m->d, &wl_subcompositor_interface, 1, m, subcomp_ligar) &&
 	    telas_iniciar(m) &&
+	    apresentacao_iniciar(m) &&
+	    ocioso_iniciar(m) &&
 	    wl_global_create(m->d, &xdg_wm_base_interface, 3, m, wm_ligar) &&
 	    wl_global_create(m->d, &zxdg_decoration_manager_v1_interface, 1, m,
 	        decoman_ligar);

@@ -18,7 +18,7 @@
  *                --clicar [esq|dir|meio] | --apertar | --soltar |
  *                --tecla ctrl+super+e | --texto TEXTO | --rolar N |
  *                --abrir COMANDO | --ativar ID | --tinta sim|nao |
- *                --menu sim|nao | --sair
+ *                --menu sim|nao | --ocioso SEGUNDOS | --sair
  */
 #include <dirent.h>
 #include <sys/ioctl.h>
@@ -77,6 +77,10 @@ vt_soltar(struct moldura *m)
 {
 	m->vt_ativa = false;
 	entrada_suspender(m, true);
+	/* Os quadros que esperavam a troca não vão chegar; e se a tela estava
+	 * apagada, liga para o outro terminal. */
+	apresentacao_descartar_voo(m);
+	ocioso_vt(m, false);
 	assento_drm(m, false);
 	ioctl(m->tty, VT_RELDISP, 1);
 }
@@ -90,6 +94,7 @@ vt_pegar(struct moldura *m)
 	m->vt_ativa = true;
 	m->esperando_flip = false;
 	entrada_suspender(m, false);
+	ocioso_vt(m, true);
 	desenho_tela_mudou(m);
 }
 
@@ -214,6 +219,8 @@ drm_pronto(int fd, uint32_t mascara, void *dados)
 	(void)mascara;
 	if (motor_saida_eventos(&m->tela) > 0) {
 		m->esperando_flip = false;
+		/* O quadro chegou à tela: o horário para o wp_presentation. */
+		apresentacao_virou(m);
 		if (m->agendado)
 			desenho_quadro(m);
 	}

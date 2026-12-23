@@ -25,6 +25,12 @@
  *   telas.c       os monitores: o arranjo lado a lado, a escala de cada um
  *                 (fracionária também), wl_output, xdg_output, o viewporter
  *                 e a escala fracionária dos clientes
+ *   apresentacao.c  o horário dos quadros (wp_presentation): quando o
+ *                 conteúdo de cada superfície chegou à tela
+ *   ocioso.c      a ociosidade: o tempo desde a última atividade, apagar
+ *                 os monitores (DPMS), as notificações de ociosidade
+ *                 (ext_idle_notifier_v1) e os inibidores
+ *                 (zwp_idle_inhibit_manager_v1)
  */
 #ifndef LUME_MOLDURA_H
 #define LUME_MOLDURA_H
@@ -139,6 +145,13 @@ struct sup {
 	double vsx, vsy, vsw, vsh;
 	int vdw, vdh;
 	int tela;			/* em que monitor está (-1: nenhum ainda) */
+	/* o horário dos quadros (apresentacao.c): os pedidos do próximo
+	 * commit e os do conteúdo atual, que esperam um quadro */
+	struct wl_list p_apres, apres;
+	uint32_t visto_quadro;		/* o último quadro que a desenhou */
+	uint32_t visto_telas;		/* em que telas, nesse quadro (bits) */
+	int visto_tela;			/* a tela com a maior parte dela */
+	long visto_area;
 };
 
 struct sub {
@@ -387,6 +400,22 @@ struct moldura {
 	char terminal[256];
 	char excecoes[64][48];
 	int nexcecoes;
+
+	/* a ociosidade (ocioso.c) */
+	int apagar;			/* minutos sem atividade até apagar (0: nunca) */
+	int64_t atividade;		/* ms (monotônico): a última tecla, mouse, toque */
+	int64_t fim_inibicao;		/* ms: quando o último inibidor deixou de valer */
+	bool apagada;			/* os monitores desligados (DPMS) */
+	bool inibido;			/* algum inibidor numa superfície visível */
+	bool sem_dpms;			/* os conectores não têm a propriedade DPMS */
+	struct wl_list notificacoes, inibidores;
+	struct wl_event_source *t_ocioso;
+
+	/* o horário dos quadros (apresentacao.c) */
+	struct wl_list apres_voo;	/* desenhados, esperando a troca de página */
+	uint32_t quadro_n;		/* o número do quadro sendo desenhado */
+	int tela_desenho;		/* a tela sendo desenhada */
+	bool relogio_hw;		/* o DRM dá o vblank no relógio monotônico */
 };
 
 /* main.c */
@@ -501,6 +530,35 @@ void desenho_enviar(struct sup *s, struct wl_resource *buf);
 void desenho_agendar(struct moldura *m);
 void desenho_mudou(struct moldura *m);
 void desenho_tela_mudou(struct moldura *m);
+
+/* apresentacao.c */
+bool apresentacao_iniciar(struct moldura *m);
+void apresentacao_sup_nova(struct sup *s);
+void apresentacao_commit(struct sup *s);
+void apresentacao_sup_morreu(struct sup *s);
+/* O desenho: a superfície foi desenhada em (x, y) na tela m->tela_desenho. */
+void apresentacao_visto(struct moldura *m, struct sup *s, float x, float y);
+/* O quadro desenhado: os pedidos das superfícies vistas esperam a troca. */
+void apresentacao_juntar(struct moldura *m);
+/* r: o que motor_saida_trocar devolveu (0 também sem tela: já na tela). */
+void apresentacao_quadro(struct moldura *m, int r);
+/* A troca de página terminou (o horário em m->tela.virou_*). */
+void apresentacao_virou(struct moldura *m);
+/* Os quadros esperando a troca não vão chegar (a troca de terminal). */
+void apresentacao_descartar_voo(struct moldura *m);
+
+/* ocioso.c */
+bool ocioso_iniciar(struct moldura *m);
+int64_t ocioso_agora(void);
+/* Uma tecla, o mouse, um toque: acende a tela e manda os resumed. */
+void ocioso_atividade(struct moldura *m);
+/* Os testes: como se a última atividade tivesse sido há "s" segundos. */
+void ocioso_simular(struct moldura *m, int s);
+/* Confere se algum inibidor está numa superfície visível (a cada quadro). */
+void ocioso_revisar(struct moldura *m);
+void ocioso_sup_morreu(struct moldura *m, struct sup *s);
+/* A troca de terminal: ao sair, acende (o console precisa da tela). */
+void ocioso_vt(struct moldura *m, bool voltou);
 
 /* controle.c */
 bool controle_iniciar(struct moldura *m);
