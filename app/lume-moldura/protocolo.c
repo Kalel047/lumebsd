@@ -1326,6 +1326,8 @@ protocolo_iniciar(struct moldura *m)
 	wl_list_init(&m->xjans);
 	if (wl_display_init_shm(m->d) != 0)
 		return false;
+	/* Os programas da caixa não veem os protocolos sensíveis. */
+	permissoes_iniciar(m);
 	return wl_global_create(m->d, &wl_compositor_interface, 4, m, compositor_ligar) &&
 	    wl_global_create(m->d, &wl_subcompositor_interface, 1, m, subcomp_ligar) &&
 	    telas_iniciar(m) &&

@@ -40,6 +40,9 @@
  *   captura.c     a captura de tela e de janela (ext_image_copy_capture_v1,
  *                 ext_image_capture_source_v1), a do cursor, e a lista das
  *                 janelas (ext_foreign_toplevel_list_v1)
+ *   permissoes.c  quem pode usar os protocolos sensíveis: os programas da
+ *                 caixa (numa jail) não veem a captura, a lista das janelas,
+ *                 o bloqueio, as camadas nem a ociosidade
  */
 #ifndef LUME_MOLDURA_H
 #define LUME_MOLDURA_H
@@ -743,6 +746,12 @@ void captura_janela_mudou(struct janela *j);
 void captura_janela_saiu(struct moldura *m, struct janela *j);
 /* Quantas sessões de captura estão abertas (o --estado). */
 int captura_contar(const struct moldura *m);
+
+/* permissoes.c */
+void permissoes_iniciar(struct moldura *m);
+/* O cliente roda na caixa (numa jail): sem os protocolos sensíveis. */
+bool cliente_na_caixa(struct wl_client *c);
+bool permissoes_sensivel(const struct wl_interface *i);
 
 /* controle.c */
 bool controle_iniciar(struct moldura *m);
