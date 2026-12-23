@@ -31,6 +31,9 @@
  *                 os monitores (DPMS), as notificações de ociosidade
  *                 (ext_idle_notifier_v1) e os inibidores
  *                 (zwp_idle_inhibit_manager_v1)
+ *   bloqueio.c    a tela de bloqueio (ext_session_lock_manager_v1): o
+ *                 estado bloqueado, as superfícies de bloqueio e o aviso
+ *                 quando o programa de bloqueio para
  */
 #ifndef LUME_MOLDURA_H
 #define LUME_MOLDURA_H
@@ -98,6 +101,7 @@ struct moldura;
 struct janela;
 struct xsup;
 struct xjan;
+struct bloqueio;
 
 enum papel {
 	P_NENHUM,
@@ -105,7 +109,10 @@ enum papel {
 	P_SUB,		/* uma subsuperfície */
 	P_CURSOR,
 	P_XWAYLAND,	/* uma janela do X11 (pelo Xwayland) */
+	P_BLOQUEIO,	/* a tela de bloqueio (ext_session_lock_surface_v1) */
 };
+
+struct sup_bloqueio;
 
 /* Uma wl_surface. */
 struct sup {
@@ -135,6 +142,7 @@ struct sup {
 	struct xsup *xdg;
 	struct sub *sub;		/* se é uma subsuperfície */
 	struct xjan *xw;		/* se é de uma janela do X11 */
+	struct sup_bloqueio *bloq;	/* se é uma superfície de bloqueio */
 	struct wl_list subs;		/* struct sub.link, de baixo para cima */
 	struct wl_list link;		/* moldura.sups */
 	int cursor_hx, cursor_hy;
@@ -416,6 +424,18 @@ struct moldura {
 	uint32_t quadro_n;		/* o número do quadro sendo desenhado */
 	int tela_desenho;		/* a tela sendo desenhada */
 	bool relogio_hw;		/* o DRM dá o vblank no relógio monotônico */
+	bool acender_depois;		/* ligar os monitores depois do próximo quadro */
+
+	/* a tela de bloqueio (bloqueio.c) */
+	bool bloqueada;			/* nada da sessão aparece nem recebe entrada */
+	struct bloqueio *bloqueio;	/* o bloqueio que vale (NULL: sem programa) */
+	int bloqueio_espera;		/* o locked espera um quadro ou a troca */
+	struct janela *antes_bloqueio;	/* a janela ativa, para depois */
+	struct wl_list sups_bloqueio;	/* struct sup_bloqueio.link */
+	motor *mot_aviso;
+	GLuint aviso_tex;
+	int aviso_w, aviso_h;		/* a textura do aviso, em pixels lógicos */
+	bool aviso_sujo;
 };
 
 /* main.c */
@@ -432,6 +452,10 @@ struct janela *janela_nova(struct moldura *m);
 void popup_fechar_todos(struct moldura *m);
 void xsup_origem(struct xsup *x, int *ox, int *oy);
 bool popup_e_da_cadeia(struct moldura *m, struct sup *s);
+/* O menu de baixo da cadeia (o que tem a janela ou a camada por pai). */
+struct popup *popup_raiz(struct popup *p);
+/* A superfície de cima de uma subsuperfície (ela mesma, se não for). */
+struct sup *sup_raiz(struct sup *s);
 
 /* assento.c */
 bool assento_iniciar(struct moldura *m);
@@ -450,6 +474,12 @@ bool entrada_iniciar(struct moldura *m);
 void entrada_suspender(struct moldura *m, bool suspender);
 int assento_abrir(struct moldura *m, const char *caminho, int flags);
 void assento_drm(struct moldura *m, bool pegar);
+/* O ponteiro de novo sobre o que está debaixo dele (algo apareceu ou
+ * sumiu). */
+void assento_ponteiro_revisar(struct moldura *m);
+/* O bloqueio começou: cancela o arrasto e tira o ponteiro e o teclado de
+ * todos. */
+void assento_bloquear(struct moldura *m);
 
 /* janelas.c */
 void janelas_mapeou(struct moldura *m, struct janela *j);
@@ -462,6 +492,8 @@ void janelas_tela_cheia(struct moldura *m, struct janela *j, bool sim);
 void janelas_minimizar(struct moldura *m, struct janela *j);
 void janelas_para_tela(struct moldura *m, struct janela *j, int passo);
 bool janelas_visivel(const struct janela *j);
+/* O bloqueio: cancela mover, redimensionar e o menu; e a volta. */
+void janelas_bloquear(struct moldura *m);
 /* O que está debaixo do ponteiro: a superfície de um cliente (e a origem
  * dela na tela) ou nada (a moldura, o painel, a área de trabalho). */
 struct sup *janelas_sup_em(struct moldura *m, double x, double y, double *ox, double *oy);
@@ -559,6 +591,31 @@ void ocioso_revisar(struct moldura *m);
 void ocioso_sup_morreu(struct moldura *m, struct sup *s);
 /* A troca de terminal: ao sair, acende (o console precisa da tela). */
 void ocioso_vt(struct moldura *m, bool voltou);
+/* Um quadro foi para a tela: com a tela bloqueada, os monitores só ligam
+ * depois dele (nada do quadro antigo aparece). */
+void ocioso_quadro_feito(struct moldura *m);
+
+/* bloqueio.c */
+bool bloqueio_iniciar(struct moldura *m);
+/* A superfície pode receber entrada (sem bloqueio: todas; com: só as de
+ * bloqueio do programa que segura o bloqueio). */
+bool bloqueio_aceita(struct moldura *m, struct sup *s);
+/* O teclado com a tela bloqueada: a superfície da tela do ponteiro. */
+struct sup *bloqueio_foco(struct moldura *m);
+/* A superfície de bloqueio de uma tela (com buffer), ou NULL. */
+struct sup *bloqueio_sup_da_tela(struct moldura *m, int t);
+void bloqueio_commit(struct sup *s);
+void bloqueio_sup_morreu(struct sup *s);
+/* O quadro bloqueado foi feito (r: como em apresentacao_quadro) ou chegou
+ * à tela (a troca de página). */
+void bloqueio_quadro(struct moldura *m, int r);
+void bloqueio_virou(struct moldura *m);
+/* A troca de terminal: nada da sessão fica na tela. */
+void bloqueio_vt(struct moldura *m);
+/* A recuperação pelo controle (destravar): solta sem o programa. */
+void bloqueio_destravar(struct moldura *m);
+/* "cliente", "sem-programa" ou "nenhum". */
+const char *bloqueio_estado(const struct moldura *m);
 
 /* controle.c */
 bool controle_iniciar(struct moldura *m);

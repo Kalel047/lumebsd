@@ -619,6 +619,14 @@ janelas_sup_em(struct moldura *m, double x, double y, double *ox, double *oy)
 	struct popup *p;
 	struct janela *j;
 
+	/* Com a tela bloqueada, só a superfície de bloqueio da tela. */
+	if (m->bloqueada) {
+		int t = telas_em(m, x, y);
+		struct sup *b = bloqueio_sup_da_tela(m, t);
+		if (b == NULL)
+			return NULL;
+		return arvore_em(b, m->telas[t].lx, m->telas[t].ly, x, y, ox, oy);
+	}
 	if (m->menu_aberto && x >= MENU_X && x < MENU_X + MENU_W && y >= PAINEL &&
 	    y < PAINEL + janelas_menu_altura(m))
 		return NULL;
@@ -685,7 +693,7 @@ mod_ativo(struct moldura *m, const char *nome)
 void
 janelas_mover_inicio(struct moldura *m, struct janela *j)
 {
-	if (j == NULL || j->cheia)
+	if (j == NULL || j->cheia || m->bloqueada)
 		return;
 	m->inter = I_MOVER;
 	m->alvo = j;
@@ -700,7 +708,7 @@ janelas_mover_inicio(struct moldura *m, struct janela *j)
 void
 janelas_redim_inicio(struct moldura *m, struct janela *j, uint32_t bordas)
 {
-	if (j == NULL || j->cheia || j->max || bordas == 0)
+	if (j == NULL || j->cheia || j->max || bordas == 0 || m->bloqueada)
 		return;
 	janelas_mover_inicio(m, j);
 	m->inter = I_REDIM;
@@ -801,6 +809,23 @@ soltar(struct moldura *m)
 	desenho_mudou(m);
 }
 
+/* A tela foi bloqueada: mover e redimensionar acabam, e o menu fecha. */
+void
+janelas_bloquear(struct moldura *m)
+{
+	if (m->inter == I_MOVER || m->inter == I_REDIM) {
+		struct janela *j = m->alvo;
+		m->inter = I_NADA;
+		m->alvo = NULL;
+		if (j != NULL && j->redimensionando) {
+			j->redimensionando = false;
+			janela_configurar(j);
+		}
+	}
+	if (m->menu_aberto)
+		janelas_menu(m, false);
+}
+
 /* --- cliques -------------------------------------------------------------- */
 
 static uint32_t
@@ -899,6 +924,9 @@ bool
 janelas_clique(struct moldura *m, uint32_t botao, bool apertou)
 {
 	bool moldura = false;
+
+	if (m->bloqueada)
+		return true;
 
 	if (!apertou && (m->inter == I_MOVER || m->inter == I_REDIM)) {
 		if (m->botoes == 0)
@@ -1049,6 +1077,10 @@ janelas_atalho(struct moldura *m, xkb_keysym_t sym, uint32_t tecla)
 		moldura_vt(m, (int)(sym - XKB_KEY_F1) + 1);
 		return true;
 	}
+	/* Com a tela bloqueada, só a troca de terminal: nem sair da sessão
+	 * (voltaria ao console de quem entrou), nem a foto, nem o menu. */
+	if (m->bloqueada)
+		return false;
 	if (ctrl && alt && sym == XKB_KEY_BackSpace) {
 		moldura_sair(m);
 		return true;
@@ -1151,6 +1183,8 @@ janelas_menu_filtrar(struct moldura *m)
 void
 janelas_menu(struct moldura *m, bool abrir)
 {
+	if (m->bloqueada)
+		abrir = false;
 	if (abrir && m->nprogs == 0)
 		janelas_programas(m);
 	m->menu_aberto = abrir;

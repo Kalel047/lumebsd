@@ -7,8 +7,14 @@
  * ponteiro e as teclas de mentira, abrir um programa. A mesma linha de
  * comando do lume-moldura é o cliente (--foto, --janelas, --tecla...).
  *
+ * Só o dono abre o socket (0600, numa pasta 0700 do dono: a moldura
+ * confere e corrige a pasta). O "destravar" (soltar a tela bloqueada sem o
+ * programa de bloqueio) ainda confere quem está do outro lado: o mesmo
+ * usuário da moldura, e ninguém mais (nem o root).
+ *
  * Aqui também: a configuração (~/.config/lume/moldura) e lançar programas.
  */
+#include <sys/types.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -206,6 +212,25 @@ moldura_config(struct moldura *m)
 
 /* --- o servidor do controle ------------------------------------------------- */
 
+/* Quem está do outro lado do socket é o mesmo usuário da moldura? */
+static bool
+mesmo_usuario(int c)
+{
+	uid_t u;
+#if defined(SO_PEERCRED)
+	struct ucred cr;
+	socklen_t n = sizeof(cr);
+	if (getsockopt(c, SOL_SOCKET, SO_PEERCRED, &cr, &n) != 0)
+		return false;
+	u = cr.uid;
+#else
+	gid_t g;
+	if (getpeereid(c, &u, &g) != 0)
+		return false;
+#endif
+	return u == getuid();
+}
+
 static const char *
 estado_janela(struct moldura *m, struct janela *j, char *buf, size_t n)
 {
@@ -259,14 +284,14 @@ responder(struct moldura *m, int c, char *linha)
 			np += xj->solta && xj->mapeada_x && xj->s != NULL;
 		dprintf(c, "ok escala=%g tela=%dx%d hz=%.0f saida=%s janelas=%d menus=%d menu=%s tinta=%s "
 		    "ponteiro=%.0f,%.0f teclado=%s%s%s socket=%s x11=%s soltos=%d telas=%d "
-		    "ocioso=%lld apagada=%s apagar=%d\n",
+		    "ocioso=%lld apagada=%s apagar=%d bloqueada=%s bloqueio=%s\n",
 		    (double)m->telas[0].escala, m->w, m->h, m->hz,
 		    m->drm ? "drm" : "sem-tela", n, np, m->menu_aberto ? "aberto" : "fechado",
 		    m->tinta_ligada ? "sim" : "nao", m->px, m->py,
 		    m->teclado[0] ? m->teclado : "us", m->variante[0] ? ":" : "", m->variante,
 		    m->nome_socket, xwm_display(m) ? xwm_display(m) : "nao", m->soltos, m->ntelas,
 		    (long long)((ocioso_agora() - m->atividade) / 1000), m->apagada ? "sim" : "nao",
-		    m->apagar);
+		    m->apagar, m->bloqueada ? "sim" : "nao", bloqueio_estado(m));
 	} else if (strcmp(verbo, "telas") == 0) {
 		char t[2048];
 		telas_listar(m, t, sizeof(t));
@@ -306,6 +331,19 @@ responder(struct moldura *m, int c, char *linha)
 		if (j != NULL)
 			janelas_ativar(m, j);
 		dprintf(c, j ? "ok\n" : "erro: janela %s não existe\n", a);
+	} else if (strcmp(verbo, "destravar") == 0) {
+		/* A recuperação: só o mesmo usuário (pelo socket, conferido do
+		 * outro lado também). */
+		if (!mesmo_usuario(c)) {
+			dprintf(c, "erro: destravar só aceita o mesmo usuário da moldura\n");
+		} else if (!m->bloqueada) {
+			dprintf(c, "ok a tela não estava bloqueada\n");
+		} else {
+			fprintf(stderr, "lume-moldura: destravada pelo controle (bloqueio %s)\n",
+			    bloqueio_estado(m));
+			bloqueio_destravar(m);
+			dprintf(c, "ok destravada\n");
+		}
 	} else if (strcmp(verbo, "sair") == 0) {
 		dprintf(c, "ok\n");
 		moldura_sair(m);
@@ -356,11 +394,37 @@ caminho_controle(char *buf, size_t n, const char *socket)
 	snprintf(buf, n, "%s/%s.lume", dir ? dir : "/tmp", socket);
 }
 
+/* A pasta do socket: do dono, e só ele entra (0700). Uma pasta de outro
+ * usuário não serve; uma do dono aberta para os outros é fechada. */
+static bool
+pasta_segura(const char *dir)
+{
+	struct stat st;
+	if (lstat(dir, &st) != 0 || !S_ISDIR(st.st_mode)) {
+		fprintf(stderr, "lume-moldura: %s não é uma pasta\n", dir);
+		return false;
+	}
+	if (st.st_uid != getuid()) {
+		fprintf(stderr, "lume-moldura: a pasta %s é de outro usuário: sem o controle\n", dir);
+		return false;
+	}
+	if ((st.st_mode & 077) != 0) {
+		fprintf(stderr, "lume-moldura: a pasta %s abria para os outros (%03o): agora 0700\n",
+		    dir, (unsigned)(st.st_mode & 0777));
+		if (chmod(dir, 0700) != 0)
+			return false;
+	}
+	return true;
+}
+
 bool
 controle_iniciar(struct moldura *m)
 {
 	struct sockaddr_un sun = { .sun_family = AF_UNIX };
+	const char *dir = getenv("XDG_RUNTIME_DIR");
 	m->foto_resposta = -1;
+	if (!pasta_segura(dir ? dir : "/tmp"))
+		return false;
 	caminho_controle(m->ctl_caminho, sizeof(m->ctl_caminho), m->nome_socket);
 	snprintf(sun.sun_path, sizeof(sun.sun_path), "%s", m->ctl_caminho);
 	unlink(m->ctl_caminho);
@@ -368,7 +432,11 @@ controle_iniciar(struct moldura *m)
 	if (m->ctl < 0)
 		return false;
 	fcntl(m->ctl, F_SETFD, FD_CLOEXEC);
-	if (bind(m->ctl, (struct sockaddr *)&sun, sizeof(sun)) != 0 || listen(m->ctl, 8) != 0) {
+	/* O socket nasce 0600 (sem a janela entre o bind e o chmod). */
+	mode_t antes = umask(0077);
+	int r = bind(m->ctl, (struct sockaddr *)&sun, sizeof(sun));
+	umask(antes);
+	if (r != 0 || listen(m->ctl, 8) != 0) {
 		close(m->ctl);
 		m->ctl = -1;
 		return false;
@@ -596,6 +664,8 @@ controle_cliente(int argc, char **argv)
 		return pedir("menu %s%s\n", a, "", false);
 	if (strcmp(op, "--ativar") == 0 && a)
 		return pedir("ativar %s%s\n", a, "", false);
+	if (strcmp(op, "--destravar") == 0)
+		return pedir("destravar%s%s\n", "", "", true);
 	if (strcmp(op, "--sair") == 0)
 		return pedir("sair%s%s\n", "", "", false);
 	fprintf(stderr, "lume-moldura: %s: faltou o argumento (veja man lume-moldura)\n", op);

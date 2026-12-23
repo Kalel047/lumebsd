@@ -14,10 +14,15 @@
  *   4. a viscosidade: o quadro novo assenta sobre o anterior;
  *   5. o cursor por cima, já na tela (sem assentar: ele segue a mão).
  *
+ * Com a tela bloqueada, o passo 2 e o 3 são só as superfícies de bloqueio
+ * (uma por tela, sem a tinta: o desenho é do programa de bloqueio), ou,
+ * sem o programa, o aviso de como destravar, no meio do papel.
+ *
  * Com vários monitores, os passos 1 a 3 e o 5 vão uma vez por tela, cada
  * uma na sua parte do quadro e na sua escala (o espaço é lógico; o
  * viewport de cada passo leva a parte lógica da tela aos pixels dela).
  */
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -523,6 +528,75 @@ desenhar_menu(struct moldura *m)
 	m->menu_sujo = false;
 }
 
+/* O aviso da tela bloqueada sem o programa de bloqueio: as linhas no meio
+ * de uma faixa da largura da tela maior (cabem na menor). */
+#define AVISO_H		200
+#define AVISO_LETRA	20.0f
+#define AVISO_LINHA	30.0f
+
+static const char AVISO[] =
+    "A tela está bloqueada, mas o programa de bloqueio parou.\n"
+    "Para destravar, troque de terminal (Ctrl+Alt+F2), entre com a sua senha "
+    "e rode lume-moldura --destravar.";
+
+static void
+desenhar_aviso(struct moldura *m)
+{
+	int maior = 0, menor = INT_MAX;
+	for (int i = 0; i < m->ntelas; i++) {
+		if (m->telas[i].lw > maior)
+			maior = m->telas[i].lw;
+		if (m->telas[i].lw < menor)
+			menor = m->telas[i].lw;
+	}
+	if (maior <= 0)
+		return;
+	if (m->mot_aviso == NULL) {
+		GLuint fb;
+		m->mot_aviso = criar_motor(m, px_motor(m, maior), px_motor(m, AVISO_H));
+		if (m->mot_aviso == NULL)
+			return;
+		alvo(&fb, &m->aviso_tex, px_motor(m, maior), px_motor(m, AVISO_H));
+		glDeleteFramebuffers(1, &fb);
+		m->aviso_w = maior;
+		m->aviso_h = AVISO_H;
+	}
+	/* As linhas: cada frase começa numa; as palavras que cabem na tela
+	 * menor, com folga. */
+	char linhas[6][256];
+	int n = 0;
+	float limite = (float)(menor - 80 > 200 ? menor - 80 : 200);
+	char copia[sizeof(AVISO)];
+	snprintf(copia, sizeof(copia), "%s", AVISO);
+	char *ctxf, *frase = strtok_r(copia, "\n", &ctxf);
+	for (; frase != NULL && n < 6; frase = strtok_r(NULL, "\n", &ctxf)) {
+		linhas[n][0] = '\0';
+		for (char *ctx, *p = strtok_r(frase, " ", &ctx); p != NULL; p = strtok_r(NULL, " ", &ctx)) {
+			char t[512];
+			snprintf(t, sizeof(t), "%s%s%s", linhas[n], linhas[n][0] ? " " : "", p);
+			if (linhas[n][0] && motor_fonte_largura(m->fonte, t, AVISO_LETRA) > limite) {
+				if (n + 1 == 6)
+					break;
+				snprintf(linhas[++n], sizeof(linhas[0]), "%s", p);
+			} else {
+				snprintf(linhas[n], sizeof(linhas[0]), "%s", t);
+			}
+		}
+		n++;
+	}
+	motor_cena c;
+	motor_cena_iniciar(&c);
+	float y = (AVISO_H - n * AVISO_LINHA) / 2.0f + AVISO_LETRA;
+	for (int i = 0; i < n; i++, y += AVISO_LINHA) {
+		float w = motor_fonte_largura(m->fonte, linhas[i], AVISO_LETRA);
+		motor_cena_texto(&c, m->fonte, linhas[i], (m->aviso_w - w) / 2.0f, y, AVISO_LETRA,
+		    0, 0, 0, 0, 0, 1.0f);
+	}
+	renderizar(m, m->mot_aviso, &c, m->aviso_tex);
+	motor_cena_liberar(&c);
+	m->aviso_sujo = false;
+}
+
 /* --- o quadro ------------------------------------------------------------- */
 
 static void
@@ -674,6 +748,23 @@ janela_do_popup(struct popup *p)
 	return NULL;
 }
 
+/* A tela bloqueada: a superfície de bloqueio dela (sem a tinta), ou o
+ * aviso, se o programa parou. Nada mais. */
+static void
+cena_bloqueada(struct moldura *m, const struct tela *t)
+{
+	if (m->bloqueio == NULL) {
+		if (m->aviso_tex)
+			textura(m, m->aviso_tex, t->lx + (t->lw - m->aviso_w) / 2.0f,
+			    t->ly + (t->lh - m->aviso_h) / 2.0f, (float)m->aviso_w, (float)m->aviso_h,
+			    0, 1, 1, 0, false);
+		return;
+	}
+	struct sup *s = bloqueio_sup_da_tela(m, t->indice);
+	if (s != NULL)
+		conteudo(m, s, (float)t->lx, (float)t->ly, 0);
+}
+
 /* O que vai numa tela: o fundo, o painel, as janelas, os menus. */
 static void
 cena_tela(struct moldura *m, const struct tela *t)
@@ -686,6 +777,10 @@ cena_tela(struct moldura *m, const struct tela *t)
 	quad(m, 0, 0, (float)m->w, (float)m->h, 0, 0, 0, 0);
 	glEnable(GL_BLEND);
 	glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+	if (m->bloqueada) {
+		cena_bloqueada(m, t);
+		return;
+	}
 
 	struct janela *j, *cheia = NULL;
 	struct popup *p;
@@ -773,6 +868,8 @@ desenho_quadro(struct moldura *m)
 		if (janelas_visivel(j) && j->ssd &&
 		    (j->barra_suja || j->barra_w != (janelas_largura(j) < m->w ? janelas_largura(j) : m->w)))
 			desenhar_barra(m, j);
+	if (m->bloqueada && m->bloqueio == NULL && (m->aviso_sujo || !m->aviso_tex))
+		desenhar_aviso(m);
 
 	glBindFramebuffer(GL_FRAMEBUFFER, m->fb_quadro);
 	for (int i = 0; i < m->ntelas; i++) {
@@ -837,10 +934,14 @@ desenho_quadro(struct moldura *m)
 		else if (r < 0)
 			fprintf(stderr, "lume-moldura: %s\n", motor_saida_erro());
 		apresentacao_quadro(m, r);
+		bloqueio_quadro(m, r);
 	} else {
 		glFinish();
 		apresentacao_quadro(m, 0);
+		bloqueio_quadro(m, 0);
 	}
+	/* Os monitores que esperavam este quadro para ligar. */
+	ocioso_quadro_feito(m);
 	sup_quadros_feitos(m, moldura_agora_ms());
 
 	/* Ainda assentando: outro quadro logo. */

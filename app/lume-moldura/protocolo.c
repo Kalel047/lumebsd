@@ -235,6 +235,8 @@ sup_confirmar(struct wl_client *c, struct wl_resource *r)
 		xsup_confirmou_commit(s->xdg);
 	else if (s->papel == P_XWAYLAND)
 		xwm_commit(m, s);
+	else if (s->papel == P_BLOQUEIO)
+		bloqueio_commit(s);
 	desenho_mudou(m);
 }
 
@@ -265,6 +267,7 @@ sup_morreu(struct wl_resource *r)
 	 * teclado (assento_sup_morreu) não volta para a superfície que morre. */
 	if (s->xdg != NULL)
 		s->xdg->s = NULL;
+	bloqueio_sup_morreu(s);
 	assento_sup_morreu(m, s);
 	telas_sup_morreu(s);
 	apresentacao_sup_morreu(s);
@@ -868,6 +871,8 @@ janela_remover(struct janela *j)
 		m->ativa = NULL;
 	if (m->anterior == j)
 		m->anterior = NULL;
+	if (m->antes_bloqueio == j)
+		m->antes_bloqueio = NULL;
 	free(j);
 	desenho_mudou(m);
 }
@@ -965,12 +970,27 @@ popup_fechar_todos(struct moldura *m)
 			xdg_popup_send_popup_done(p->res);
 }
 
+struct sup *
+sup_raiz(struct sup *s)
+{
+	for (int i = 0; s != NULL && s->papel == P_SUB && s->sub != NULL && i < 32; i++)
+		s = s->sub->pai;
+	return s;
+}
+
+struct popup *
+popup_raiz(struct popup *p)
+{
+	for (int i = 0; p != NULL && p->pai != NULL && p->pai->p != NULL && i < 16; i++)
+		p = p->pai->p;
+	return p;
+}
+
 bool
 popup_e_da_cadeia(struct moldura *m, struct sup *s)
 {
 	struct popup *p;
-	while (s != NULL && s->papel == P_SUB && s->sub != NULL)
-		s = s->sub->pai;
+	s = sup_raiz(s);
 	if (s == NULL || s->xdg == NULL)
 		return false;
 	wl_list_for_each(p, &m->popups, link)
@@ -1286,6 +1306,7 @@ protocolo_iniciar(struct moldura *m)
 	    telas_iniciar(m) &&
 	    apresentacao_iniciar(m) &&
 	    ocioso_iniciar(m) &&
+	    bloqueio_iniciar(m) &&
 	    wl_global_create(m->d, &xdg_wm_base_interface, 3, m, wm_ligar) &&
 	    wl_global_create(m->d, &zxdg_decoration_manager_v1_interface, 1, m,
 	        decoman_ligar);

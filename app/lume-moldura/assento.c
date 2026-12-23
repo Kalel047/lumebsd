@@ -128,12 +128,14 @@ teclado_entrar(struct moldura *m, struct wl_resource *k, struct sup *s)
 	wl_keyboard_send_modifiers(k, serial(m), m->mods[0], m->mods[1], m->mods[2], m->mods[3]);
 }
 
-/* A superfície que deve ter o teclado: o menu de cima que pegou o teclado
- * (grab), ou a janela ativa. */
+/* A superfície que deve ter o teclado: com a tela bloqueada, a de bloqueio;
+ * senão, o menu de cima que pegou o teclado (grab), ou a janela ativa. */
 static struct sup *
 foco_padrao(struct moldura *m)
 {
 	struct popup *p;
+	if (m->bloqueada)
+		return bloqueio_foco(m);
 	wl_list_for_each_reverse(p, &m->popups, link)
 		if (p->grab && p->mapeado && p->xs != NULL && p->xs->s != NULL)
 			return p->xs->s;
@@ -147,6 +149,9 @@ assento_teclado_foco(struct moldura *m, struct sup *s)
 {
 	struct wl_resource *k;
 
+	/* Com a tela bloqueada, ninguém além das superfícies de bloqueio. */
+	if (s != NULL && !bloqueio_aceita(m, s))
+		s = NULL;
 	if (s == NULL)
 		s = foco_padrao(m);
 	if (s == m->foco_t)
@@ -271,6 +276,8 @@ ponteiro_foco(struct moldura *m, struct sup *s, double ox, double oy, uint32_t m
 	struct wl_resource *p;
 
 	(void)ms;
+	if (s != NULL && !bloqueio_aceita(m, s))
+		s = NULL;
 	if (s != m->foco_p) {
 		if (m->foco_p != NULL) {
 			struct wl_client *c = wl_resource_get_client(m->foco_p->res);
@@ -323,7 +330,7 @@ assento_ponteiro_mover(struct moldura *m, double x, double y, uint32_t ms)
 		return;
 	/* Com um botão apertado sobre um cliente, ele continua com o ponteiro
 	 * (o "grab" implícito: arrastar uma seleção para fora da janela). */
-	if (m->inter == I_CLIENTE && m->foco_p != NULL) {
+	if (m->inter == I_CLIENTE && m->foco_p != NULL && bloqueio_aceita(m, m->foco_p)) {
 		s = m->foco_p;
 		ox = m->fx;
 		oy = m->fy;
@@ -350,27 +357,37 @@ assento_ponteiro_botao(struct moldura *m, uint32_t botao, bool apertou, uint32_t
 	m->botoes += apertou ? 1 : -1;
 	if (m->botoes < 0)
 		m->botoes = 0;
-	if (m->arrasto != NULL) {
-		if (!apertou && m->botoes == 0) {
-			assento_arrasto_soltar(m);
-			assento_ponteiro_mover(m, m->px, m->py, ms);
+	if (m->bloqueada) {
+		/* Bloqueada: nada da moldura (barras, painel, menus); um clique
+		 * numa tela passa o teclado para a superfície de bloqueio dela. */
+		if (apertou) {
+			struct sup *b = bloqueio_sup_da_tela(m, telas_em(m, m->px, m->py));
+			if (b != NULL)
+				assento_teclado_foco(m, b);
 		}
-		return;
-	}
+	} else {
+		if (m->arrasto != NULL) {
+			if (!apertou && m->botoes == 0) {
+				assento_arrasto_soltar(m);
+				assento_ponteiro_mover(m, m->px, m->py, ms);
+			}
+			return;
+		}
 
-	/* Um clique fora dos menus abertos fecha todos. */
-	if (apertou && !wl_list_empty(&m->popups)) {
-		double ox, oy;
-		struct sup *s = janelas_sup_em(m, m->px, m->py, &ox, &oy);
-		if (s == NULL || !popup_e_da_cadeia(m, s)) {
-			popup_fechar_todos(m);
-			if (s == NULL)
-				return;
+		/* Um clique fora dos menus abertos fecha todos. */
+		if (apertou && !wl_list_empty(&m->popups)) {
+			double ox, oy;
+			struct sup *s = janelas_sup_em(m, m->px, m->py, &ox, &oy);
+			if (s == NULL || !popup_e_da_cadeia(m, s)) {
+				popup_fechar_todos(m);
+				if (s == NULL)
+					return;
+			}
 		}
+		if (m->inter != I_CLIENTE && janelas_clique(m, botao, apertou))
+			return;
 	}
-	if (m->inter != I_CLIENTE && janelas_clique(m, botao, apertou))
-		return;
-	if (m->foco_p == NULL) {
+	if (m->foco_p == NULL || !bloqueio_aceita(m, m->foco_p)) {
 		if (!apertou && m->botoes == 0 && m->inter == I_CLIENTE)
 			m->inter = I_NADA;
 		return;
@@ -398,7 +415,7 @@ void
 assento_ponteiro_rolar(struct moldura *m, double v, double hz, uint32_t ms)
 {
 	struct wl_resource *p;
-	if (m->foco_p == NULL)
+	if (m->foco_p == NULL || !bloqueio_aceita(m, m->foco_p))
 		return;
 	struct wl_client *c = wl_resource_get_client(m->foco_p->res);
 	wl_resource_for_each(p, &m->ponteiros) {
@@ -439,7 +456,7 @@ mandar_mods(struct moldura *m)
 	m->mods[1] = l;
 	m->mods[2] = t;
 	m->mods[3] = g;
-	if (m->foco_t == NULL)
+	if (m->foco_t == NULL || !bloqueio_aceita(m, m->foco_t))
 		return;
 	struct wl_client *c = wl_resource_get_client(m->foco_t->res);
 	struct wl_resource *k;
@@ -461,8 +478,9 @@ assento_tecla(struct moldura *m, uint32_t tecla, bool apertou, uint32_t ms)
 	if (apertou) {
 		char utf8[16] = "";
 		xkb_state_key_get_utf8(m->est, tecla + 8, utf8, sizeof(utf8));
+		/* Bloqueada, só a troca de terminal (janelas_atalho sabe). */
 		bool nossa = janelas_atalho(m, sym, tecla) ||
-		    (m->menu_aberto && janelas_menu_tecla(m, sym, utf8));
+		    (!m->bloqueada && m->menu_aberto && janelas_menu_tecla(m, sym, utf8));
 		if (nossa) {
 			if (nengolidas < MAX_TECLAS)
 				engolidas[nengolidas++] = tecla;
@@ -489,7 +507,7 @@ assento_tecla(struct moldura *m, uint32_t tecla, bool apertou, uint32_t ms)
 				break;
 			}
 	}
-	if (m->foco_t != NULL) {
+	if (m->foco_t != NULL && bloqueio_aceita(m, m->foco_t)) {
 		struct wl_client *c = wl_resource_get_client(m->foco_t->res);
 		wl_resource_for_each(k, &m->teclados)
 			if (wl_resource_get_client(k) == c)
@@ -581,6 +599,12 @@ oferta_receber(struct wl_client *c, struct wl_resource *r, const char *tipo, int
 {
 	struct moldura *m = wl_resource_get_user_data(r);
 	(void)c;
+	/* Com a tela bloqueada, a área de transferência não sai para ninguém
+	 * (nem por uma oferta antiga). */
+	if (m->bloqueada) {
+		close(fd);
+		return;
+	}
 	if (m->selecao != NULL && m->selecao->res != NULL)
 		wl_data_source_send_send(m->selecao->res, tipo, fd);
 	else if (m->selecao != NULL && m->selecao->enviar != NULL) {
@@ -614,6 +638,8 @@ static void
 mandar_selecao(struct moldura *m, struct wl_client *c)
 {
 	struct wl_resource *d;
+	if (m->bloqueada)
+		return;
 	wl_resource_for_each(d, &m->disp_dados) {
 		if (wl_resource_get_client(d) != c)
 			continue;
@@ -866,6 +892,43 @@ assento_arrasto_soltar(struct moldura *m)
 	return true;
 }
 
+/* A tela foi bloqueada: o arrasto acaba (a fonte fica sabendo), e o
+ * ponteiro e o teclado saem de todos. */
+void
+assento_bloquear(struct moldura *m)
+{
+	if (m->arrasto != NULL) {
+		struct arrasto *a = m->arrasto;
+		arrasto_sair(a);
+		if (a->f != NULL && a->f->res != NULL)
+			wl_data_source_send_cancelled(a->f->res);
+		arrasto_fim(a);
+	}
+	if (m->inter == I_CLIENTE)
+		m->inter = I_NADA;
+	ponteiro_foco(m, NULL, 0, 0, moldura_agora_ms());
+	m->cursor = NULL;
+	m->cursor_nosso = true;
+	m->cursor_escondido = false;
+	assento_teclado_foco(m, NULL);
+}
+
+void
+assento_ponteiro_revisar(struct moldura *m)
+{
+	double ox = 0, oy = 0;
+	if (m->arrasto != NULL || m->inter == I_MOVER || m->inter == I_REDIM)
+		return;
+	if (m->inter == I_CLIENTE) {
+		/* O botão continua apertado sobre o mesmo cliente. */
+		if (m->foco_p != NULL && bloqueio_aceita(m, m->foco_p))
+			return;
+		m->inter = I_NADA;
+	}
+	struct sup *s = janelas_sup_em(m, m->px, m->py, &ox, &oy);
+	ponteiro_foco(m, s, ox, oy, moldura_agora_ms());
+}
+
 static void
 disp_arrastar(struct wl_client *c, struct wl_resource *r, struct wl_resource *fonte,
     struct wl_resource *origem, struct wl_resource *icone, uint32_t ser)
@@ -874,8 +937,9 @@ disp_arrastar(struct wl_client *c, struct wl_resource *r, struct wl_resource *fo
 	struct fonte_dados *f = fonte ? wl_resource_get_user_data(fonte) : NULL;
 	(void)origem; (void)ser;
 
-	/* Só com o botão apertado e sem outro arrasto. */
-	if (m->botoes == 0 || m->arrasto != NULL || (f != NULL && f->arrasto != NULL)) {
+	/* Só com o botão apertado, sem outro arrasto e sem a tela bloqueada. */
+	if (m->bloqueada || m->botoes == 0 || m->arrasto != NULL ||
+	    (f != NULL && f->arrasto != NULL)) {
 		if (fonte != NULL)
 			wl_data_source_send_cancelled(fonte);
 		return;
@@ -916,6 +980,12 @@ disp_selecao(struct wl_client *c, struct wl_resource *r, struct wl_resource *fon
 {
 	struct moldura *m = wl_resource_get_user_data(r);
 	(void)c; (void)ser;
+	/* Bloqueada, ninguém troca a seleção (ninguém tem o teclado). */
+	if (m->bloqueada) {
+		if (fonte != NULL)
+			wl_data_source_send_cancelled(fonte);
+		return;
+	}
 	assento_selecao(m, fonte ? wl_resource_get_user_data(fonte) : NULL);
 	xwm_selecao_mudou(m);
 }
