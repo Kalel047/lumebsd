@@ -186,6 +186,9 @@ janelas_ativar(struct moldura *m, struct janela *j)
 					j->pilha->atual = i;
 		subir(m, j);
 	}
+	/* Uma janela ativada tira o teclado da camada on_demand. */
+	if (j != NULL)
+		m->camada_foco = NULL;
 	if (j != antes) {
 		if (antes != NULL)
 			m->anterior = antes;
@@ -599,11 +602,41 @@ na_moldura(const struct janela *j, double x, double y)
 	    !(x >= j->x && x < j->x + w && y >= j->y && y < j->y + h);
 }
 
+bool
+janelas_cheia_na_tela(struct moldura *m, int t)
+{
+	struct janela *j;
+	wl_list_for_each_reverse(j, &m->janelas, link)
+		if (janelas_visivel(j) && telas_da_janela(m, j) == t)
+			return j->cheia;
+	return false;
+}
+
+/* A área útil mudou (uma zona exclusiva apareceu ou sumiu): as janelas
+ * maximizadas daquela tela voltam a preenchê-la. */
+void
+janelas_area_mudou(struct moldura *m, int t)
+{
+	struct janela *j;
+	wl_list_for_each(j, &m->janelas, link) {
+		if (!j->mapeada || !j->max || j->cheia || telas_da_janela(m, j) != t)
+			continue;
+		if (j->pilha != NULL && j->pilha->j[j->pilha->atual] != j)
+			continue;	/* a da pilha que aparece leva as outras */
+		int bx = j->antes_x, by = j->antes_y, bw = j->antes_w, bh = j->antes_h;
+		j->max = false;
+		janelas_maximizar(m, j, true);
+		j->antes_x = bx;
+		j->antes_y = by;
+		j->antes_w = bw;
+		j->antes_h = bh;
+	}
+}
+
 static bool
 painel_visivel(struct moldura *m)
 {
-	struct janela *c = de_cima(m, NULL);
-	return c == NULL || !c->cheia || telas_da_janela(m, c) != 0;
+	return !janelas_cheia_na_tela(m, 0);
 }
 
 /* O painel: no alto da tela principal. */
@@ -613,11 +646,51 @@ no_painel(struct moldura *m, double x, double y)
 	return y < PAINEL && x < telas_painel_w(m) && painel_visivel(m);
 }
 
+/* As superfícies de uma camada na tela do ponto, de cima para baixo. */
+static struct sup *
+camadas_em(struct moldura *m, enum nivel n, double x, double y, double *ox, double *oy)
+{
+	struct camada *c;
+	int t = telas_em(m, x, y);
+	wl_list_for_each_reverse(c, &m->camadas, link) {
+		if (c->e.nivel != n || c->tela != t || !camada_visivel(c))
+			continue;
+		struct sup *s = arvore_em(c->s, c->x, c->y, x, y, ox, oy);
+		if (s != NULL)
+			return s;
+	}
+	return NULL;
+}
+
+/* Os menus (de janelas e de camadas; "cima": só os das overlays), de cima
+ * para baixo. */
+static struct sup *
+menus_em(struct moldura *m, bool cima, double x, double y, double *ox, double *oy)
+{
+	struct popup *p;
+	wl_list_for_each_reverse(p, &m->popups, link) {
+		if (!p->mapeado || p->xs == NULL || p->xs->s == NULL)
+			continue;
+		int qual = camadas_popup(p);
+		if (qual < 0 || (qual == 1) != cima)
+			continue;
+		int gx, gy;
+		xsup_origem(p->xs, &gx, &gy);
+		struct sup *s = arvore_em(p->xs->s, gx - p->xs->gx, gy - p->xs->gy, x, y, ox, oy);
+		if (s != NULL)
+			return s;
+	}
+	return NULL;
+}
+
+/* De cima para baixo: os menus das overlays e as overlays, o menu de
+ * programas, as janelas soltas do X11, os menus, as camadas top, o
+ * painel, as janelas (e a moldura delas), bottom e background. */
 struct sup *
 janelas_sup_em(struct moldura *m, double x, double y, double *ox, double *oy)
 {
-	struct popup *p;
 	struct janela *j;
+	struct sup *s;
 
 	/* Com a tela bloqueada, só a superfície de bloqueio da tela. */
 	if (m->bloqueada) {
@@ -627,6 +700,9 @@ janelas_sup_em(struct moldura *m, double x, double y, double *ox, double *oy)
 			return NULL;
 		return arvore_em(b, m->telas[t].lx, m->telas[t].ly, x, y, ox, oy);
 	}
+	if ((s = menus_em(m, true, x, y, ox, oy)) != NULL ||
+	    (s = camadas_em(m, C_CIMA, x, y, ox, oy)) != NULL)
+		return s;
 	if (m->menu_aberto && x >= MENU_X && x < MENU_X + MENU_W && y >= PAINEL &&
 	    y < PAINEL + janelas_menu_altura(m))
 		return NULL;
@@ -634,19 +710,13 @@ janelas_sup_em(struct moldura *m, double x, double y, double *ox, double *oy)
 	wl_list_for_each_reverse(xj, &m->xjans, link) {
 		if (!xj->solta || !xj->mapeada_x || xj->s == NULL)
 			continue;
-		struct sup *s = arvore_em(xj->s, xj->x, xj->y, x, y, ox, oy);
+		s = arvore_em(xj->s, xj->x, xj->y, x, y, ox, oy);
 		if (s != NULL)
 			return s;
 	}
-	wl_list_for_each_reverse(p, &m->popups, link) {
-		if (!p->mapeado || p->xs == NULL || p->xs->s == NULL)
-			continue;
-		int gx, gy;
-		xsup_origem(p->xs, &gx, &gy);
-		struct sup *s = arvore_em(p->xs->s, gx - p->xs->gx, gy - p->xs->gy, x, y, ox, oy);
-		if (s != NULL)
-			return s;
-	}
+	if ((s = menus_em(m, false, x, y, ox, oy)) != NULL ||
+	    (s = camadas_em(m, C_TOPO, x, y, ox, oy)) != NULL)
+		return s;
 	if (no_painel(m, x, y))
 		return NULL;
 	wl_list_for_each_reverse(j, &m->janelas, link) {
@@ -654,12 +724,13 @@ janelas_sup_em(struct moldura *m, double x, double y, double *ox, double *oy)
 			continue;
 		if (na_moldura(j, x, y))
 			return NULL;
-		struct sup *s = arvore_em(janela_sup(j), j->x - janela_gx(j), j->y - janela_gy(j),
-		    x, y, ox, oy);
+		s = arvore_em(janela_sup(j), j->x - janela_gx(j), j->y - janela_gy(j), x, y, ox, oy);
 		if (s != NULL)
 			return s;
 	}
-	return NULL;
+	if ((s = camadas_em(m, C_BAIXO, x, y, ox, oy)) != NULL)
+		return s;
+	return camadas_em(m, C_FUNDO, x, y, ox, oy);
 }
 
 static struct janela *
@@ -933,8 +1004,18 @@ janelas_clique(struct moldura *m, uint32_t botao, bool apertou)
 			soltar(m);
 		return true;
 	}
+	/* Sobre uma camada (ou um menu dela), o clique é do cliente: a
+	 * overlay fica por cima do menu de programas; as outras, abaixo dele
+	 * (e as top, acima do painel). */
+	double ox, oy;
+	struct sup *s = janelas_sup_em(m, m->px, m->py, &ox, &oy);
+	struct camada *c = s != NULL ? camada_de(m, s) : NULL;
+	if (c != NULL && c->e.nivel == C_CIMA)
+		return false;
 	if (clique_menu(m, apertou))
 		return true;
+	if (c != NULL)
+		return false;
 	if (clique_painel(m, apertou))
 		return true;
 	struct janela *j = janela_em(m, m->px, m->py, &moldura);

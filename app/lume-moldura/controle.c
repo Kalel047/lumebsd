@@ -284,14 +284,14 @@ responder(struct moldura *m, int c, char *linha)
 			np += xj->solta && xj->mapeada_x && xj->s != NULL;
 		dprintf(c, "ok escala=%g tela=%dx%d hz=%.0f saida=%s janelas=%d menus=%d menu=%s tinta=%s "
 		    "ponteiro=%.0f,%.0f teclado=%s%s%s socket=%s x11=%s soltos=%d telas=%d "
-		    "ocioso=%lld apagada=%s apagar=%d bloqueada=%s bloqueio=%s\n",
+		    "ocioso=%lld apagada=%s apagar=%d bloqueada=%s bloqueio=%s camadas=%d\n",
 		    (double)m->telas[0].escala, m->w, m->h, m->hz,
 		    m->drm ? "drm" : "sem-tela", n, np, m->menu_aberto ? "aberto" : "fechado",
 		    m->tinta_ligada ? "sim" : "nao", m->px, m->py,
 		    m->teclado[0] ? m->teclado : "us", m->variante[0] ? ":" : "", m->variante,
 		    m->nome_socket, xwm_display(m) ? xwm_display(m) : "nao", m->soltos, m->ntelas,
 		    (long long)((ocioso_agora() - m->atividade) / 1000), m->apagada ? "sim" : "nao",
-		    m->apagar, m->bloqueada ? "sim" : "nao", bloqueio_estado(m));
+		    m->apagar, m->bloqueada ? "sim" : "nao", bloqueio_estado(m), camadas_contar(m));
 	} else if (strcmp(verbo, "telas") == 0) {
 		char t[2048];
 		telas_listar(m, t, sizeof(t));

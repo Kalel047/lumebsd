@@ -168,12 +168,16 @@ sup_visivel(struct moldura *m, struct sup *s)
 	 * vídeo parado atrás dela não segura a tela acesa). */
 	if (m->bloqueada)
 		return s->papel == P_BLOQUEIO && bloqueio_aceita(m, s);
+	if (s->papel == P_CAMADA)
+		return camada_visivel(s->camada);
 	if (s->papel == P_XDG && s->xdg != NULL) {
-		/* Um menu segue a janela dele (pela cadeia de menus). */
+		/* Um menu segue a janela (ou a camada) dele, pela cadeia de menus. */
 		struct xsup *x = s->xdg;
 		for (int i = 0; x != NULL && x->p != NULL && i < 16; i++) {
 			if (!x->p->mapeado)
 				return false;
+			if (x->p->pai == NULL && x->p->camada != NULL)
+				return camadas_popup(x->p) >= 0;
 			x = x->p->pai;
 		}
 		if (x == NULL || x->j == NULL)

@@ -136,9 +136,18 @@ foco_padrao(struct moldura *m)
 	struct popup *p;
 	if (m->bloqueada)
 		return bloqueio_foco(m);
+	/* Uma camada com o teclado exclusive segura (só os menus dela). */
+	struct camada *ex = camadas_exclusiva(m);
 	wl_list_for_each_reverse(p, &m->popups, link)
-		if (p->grab && p->mapeado && p->xs != NULL && p->xs->s != NULL)
+		if (p->grab && p->mapeado && p->xs != NULL && p->xs->s != NULL &&
+		    camadas_popup(p) >= 0 && camadas_teclado_aceita(m, p->xs->s))
 			return p->xs->s;
+	if (ex != NULL)
+		return ex->s;
+	/* A camada on_demand que a pessoa clicou. */
+	if (m->camada_foco != NULL && camada_visivel(m->camada_foco) &&
+	    camadas_teclado_aceita(m, m->camada_foco->s))
+		return m->camada_foco->s;
 	if (m->ativa != NULL && janela_sup(m->ativa) != NULL && janelas_visivel(m->ativa))
 		return janela_sup(m->ativa);
 	return NULL;
@@ -150,7 +159,7 @@ assento_teclado_foco(struct moldura *m, struct sup *s)
 	struct wl_resource *k;
 
 	/* Com a tela bloqueada, ninguém além das superfícies de bloqueio. */
-	if (s != NULL && !bloqueio_aceita(m, s))
+	if (s != NULL && (!bloqueio_aceita(m, s) || !camadas_teclado_aceita(m, s)))
 		s = NULL;
 	if (s == NULL)
 		s = foco_padrao(m);
@@ -366,6 +375,12 @@ assento_ponteiro_botao(struct moldura *m, uint32_t botao, bool apertou, uint32_t
 				assento_teclado_foco(m, b);
 		}
 	} else {
+		/* Uma camada on_demand clicada ganha o teclado; um clique noutra
+		 * coisa tira. */
+		if (apertou && m->arrasto == NULL) {
+			double ox, oy;
+			camadas_clique(m, janelas_sup_em(m, m->px, m->py, &ox, &oy));
+		}
 		if (m->arrasto != NULL) {
 			if (!apertou && m->botoes == 0) {
 				assento_arrasto_soltar(m);

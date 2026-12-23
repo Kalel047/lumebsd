@@ -237,6 +237,8 @@ sup_confirmar(struct wl_client *c, struct wl_resource *r)
 		xwm_commit(m, s);
 	else if (s->papel == P_BLOQUEIO)
 		bloqueio_commit(s);
+	else if (s->papel == P_CAMADA)
+		camadas_commit(s);
 	desenho_mudou(m);
 }
 
@@ -268,6 +270,7 @@ sup_morreu(struct wl_resource *r)
 	if (s->xdg != NULL)
 		s->xdg->s = NULL;
 	bloqueio_sup_morreu(s);
+	camadas_sup_morreu(s);
 	assento_sup_morreu(m, s);
 	telas_sup_morreu(s);
 	apresentacao_sup_morreu(s);
@@ -627,8 +630,13 @@ posicionar(struct moldura *m, struct popup *p)
 	/* Para caber na tela: escorrega (slide) ou vira (flip) para o outro
 	 * lado da âncora. */
 	int ox = 0, oy = 0;
-	if (p->pai != NULL)
+	if (p->pai != NULL) {
 		xsup_origem(p->pai, &ox, &oy);
+	} else if (p->camada != NULL) {
+		/* O pai é uma camada: o canto dela. */
+		ox = p->camada->x;
+		oy = p->camada->y;
+	}
 	int sx = ox + x, sy = oy + y;
 	/* A tela do menu: a da âncora (um menu não fica entre dois monitores). */
 	int tx, ty, tw, th;
@@ -669,6 +677,10 @@ xsup_origem(struct xsup *x, int *ox, int *oy)
 		xsup_origem(x->p->pai, ox, oy);
 		*ox += x->p->x;
 		*oy += x->p->y;
+	} else if (x->p != NULL && x->p->camada != NULL) {
+		/* O menu de uma camada: em relação ao canto dela. */
+		*ox = x->p->camada->x + x->p->x;
+		*oy = x->p->camada->y + x->p->y;
 	} else {
 		*ox = *oy = 0;
 	}
@@ -927,6 +939,13 @@ popup_reposicionar(struct wl_client *c, struct wl_resource *r,
 	posicionar(p->xs->s->m, p);
 	xdg_popup_send_repositioned(r, token);
 	popup_configurar(p);
+}
+
+void
+popup_novo_pai(struct popup *p)
+{
+	if (p->xs != NULL && p->xs->s != NULL)
+		posicionar(p->xs->s->m, p);
 }
 
 static const struct xdg_popup_interface popup_impl = {
@@ -1307,6 +1326,7 @@ protocolo_iniciar(struct moldura *m)
 	    apresentacao_iniciar(m) &&
 	    ocioso_iniciar(m) &&
 	    bloqueio_iniciar(m) &&
+	    camadas_iniciar(m) &&
 	    wl_global_create(m->d, &xdg_wm_base_interface, 3, m, wm_ligar) &&
 	    wl_global_create(m->d, &zxdg_decoration_manager_v1_interface, 1, m,
 	        decoman_ligar);

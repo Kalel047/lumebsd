@@ -557,7 +557,8 @@ ev_pediu_selecao(struct xwm *w, xcb_selection_request_event_t *e)
 {
 	xcb_atom_t prop = e->property != XCB_ATOM_NONE ? e->property : e->target;
 	struct fonte_dados *f = w->m->selecao;
-	if (e->selection != w->a[A_CLIPBOARD] || f == NULL || f == w->fonte_x) {
+	/* Com a tela bloqueada, a área de transferência não sai para o X. */
+	if (e->selection != w->a[A_CLIPBOARD] || f == NULL || f == w->fonte_x || w->m->bloqueada) {
 		avisar(w, e->requestor, e->selection, e->target, XCB_ATOM_NONE, e->time);
 		return;
 	}
