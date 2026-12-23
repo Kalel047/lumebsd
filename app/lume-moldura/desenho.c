@@ -12,7 +12,9 @@
  *      com cor);
  *   3. os menus dos programas e o menu de programas;
  *   4. a viscosidade: o quadro novo assenta sobre o anterior;
- *   5. o cursor por cima, já na tela (sem assentar: ele segue a mão).
+ *   5. o cursor por cima, já na tela (sem assentar: ele segue a mão); com
+ *      o cursor por hardware (cursor.c), ele vai no plano da placa e não
+ *      é pintado aqui.
  *
  * Com vários monitores, os passos 1 a 3 e o 5 vão uma vez por tela, cada
  * uma na sua parte do quadro e na sua escala (o espaço é lógico; o
@@ -614,6 +616,9 @@ intensidade_de(struct moldura *m, const struct janela *j)
 static void
 cursor(struct moldura *m)
 {
+	/* No plano do cursor da placa: não pinta (nunca os dois). */
+	if (cursor_em_hardware(m))
+		return;
 	if (m->cursor != NULL && m->cursor->tem_buffer && m->cursor->tex && !m->cursor_nosso) {
 		struct sup *c = m->cursor;
 		textura(m, c->tex, (float)(m->px - c->cursor_hx), (float)(m->py - c->cursor_hy),
@@ -787,6 +792,11 @@ desenho_quadro(struct moldura *m)
 			m->esperando_flip = true;
 		else if (r < 0)
 			fprintf(stderr, "lume-moldura: %s\n", motor_saida_erro());
+		/* O plano do cursor aparece depois de um quadro sem o cursor
+		 * pintado: já, se o do modeset está na tela; senão, quando a
+		 * troca terminar (main.c). */
+		if (r >= 0)
+			cursor_quadro_enviado(m, r == 0);
 	} else {
 		glFinish();
 	}

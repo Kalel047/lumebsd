@@ -181,7 +181,11 @@ sup_confirmar(struct wl_client *c, struct wl_resource *r)
 			if (dmabuf_textura(s, s->p_buf)) {
 				/* Um dmabuf: a textura lê dele até o próximo. */
 				gpu_segurar(s, s->p_buf);
+				cursor_guardar(s, NULL);
 			} else {
+				/* Os pixels de um cursor, antes de devolver o buffer
+				 * (o programa pode reusar). */
+				cursor_guardar(s, s->p_buf);
 				desenho_enviar(s, s->p_buf);
 				wl_buffer_send_release(s->p_buf);
 				gpu_segurar(s, NULL);
@@ -233,6 +237,8 @@ sup_confirmar(struct wl_client *c, struct wl_resource *r)
 		xsup_confirmou_commit(s->xdg);
 	else if (s->papel == P_XWAYLAND)
 		xwm_commit(m, s);
+	if (s == m->cursor)
+		cursor_atualizar(m);
 	desenho_mudou(m);
 }
 
@@ -286,6 +292,7 @@ sup_morreu(struct wl_resource *r)
 		s->xdg->s = NULL;
 	if (s->tex)
 		glDeleteTextures(1, &s->tex);
+	cursor_sup_morreu(s);
 	wl_list_remove(&s->link);
 	free(s);
 	desenho_mudou(m);
