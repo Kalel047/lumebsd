@@ -310,6 +310,10 @@ jobs:
               -o lume-moldura app/lume-moldura/*.c $G/*-protocol.c \
               -Lapp/lume-motor -llume-motor -Wl,-rpath,$PWD/app/lume-motor \
               -lwayland-server -linput -lxkbcommon -lxcb -lxcb-composite -lxcb-xfixes -ldrm -lEGL -lGLESv2 -lm
+          # As contas do cursor por hardware (cursor-contas.h), sem placa
+          cc -std=c11 -O2 -Wall -Wextra -Werror -Iapp/lume-moldura \
+              -o cursor-contas tests/cursor-contas.c -lm
+          ./cursor-contas
           for a in lume-paginas lume-som; do
             l=; [ $a = lume-paginas ] && l=-lz
             g++ -std=c++17 -O1 -fPIC $(pkg-config --cflags Qt6Widgets) app/$a/main.cpp \
