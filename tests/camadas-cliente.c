@@ -15,7 +15,8 @@
  *     da moldura (30 + 40); sem o painel, a área volta; set_size 0 sem a
  *     âncora dos dois lados é erro do protocolo (invalid_size); uma
  *     superfície overlay com o teclado exclusive tira o teclado da janela
- *     (e devolve ao sumir); um menu (xdg_popup) de uma camada aparece no
+ *     (e devolve ao sumir); uma on_demand recebe o teclado com um clique e
+ *     o devolve com um clique na janela; um menu (xdg_popup) de uma camada aparece no
  *     lugar do xdg_positioner e recebe o ponteiro;
  *   - ext_session_lock_manager_v1: o lock recebe locked; a janela perde o
  *     teclado; o --estado diz bloqueada=sim bloqueio=cliente; a superfície
@@ -856,6 +857,32 @@ testar_camadas(struct con *a, struct janela *j)
 		ok("a overlay sumiu: o teclado voltou para a janela");
 	else
 		falhou("a overlay sumiu, e o teclado não voltou para a janela");
+
+	/* 4b. Uma on_demand: o teclado com um clique nela, e de volta à janela
+	 * com um clique na janela. */
+	struct camada od;
+	camada_criar(a, &od, ZWLR_LAYER_SHELL_V1_LAYER_TOP, "doca");
+	zwlr_layer_surface_v1_set_anchor(od.l, ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM);
+	zwlr_layer_surface_v1_set_size(od.l, 200, 40);
+	zwlr_layer_surface_v1_set_keyboard_interactivity(od.l,
+	    ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND);
+	camada_mapear(a, &od, 0, 0, 0xff303030);
+	dormir(a, 200);
+	bool antes = a->foco_t == j->s;
+	controle("mover %d %d\n", 640, 800 - 20);	/* no meio, embaixo */
+	controle("botao esq 1\n");
+	controle("botao esq 0\n");
+	bool clicou = esperar_foco(a, od.s, false, 2000);
+	controle("mover %d %d\n", 380, 220);
+	controle("botao esq 1\n");
+	controle("botao esq 0\n");
+	if (antes && clicou && esperar_foco(a, j->s, false, 2000))
+		ok("on_demand: o teclado vai para a camada com um clique, e volta com um clique na janela");
+	else
+		falhou("on_demand (sem clique: %s; com clique: %s; depois: %s)", antes ? "janela" : "outra",
+		    clicou ? "camada" : "outra", a->foco_t == j->s ? "janela" : "outra");
+	camada_destruir(&od);
+	wl_display_roundtrip(a->dpy);
 
 	/* 5. Um menu (xdg_popup) de uma camada. */
 	struct camada r;
