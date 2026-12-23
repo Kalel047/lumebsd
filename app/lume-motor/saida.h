@@ -61,6 +61,10 @@ typedef struct saida {
 	saida_tela telas[SAIDA_MAX_TELAS];
 	int ntelas;
 	int pendentes;			/* as trocas que ainda não terminaram */
+	/* O último quadro mostrado: o vblank da troca (a sequência, os
+	 * segundos e os microssegundos que o DRM manda). Com vários monitores,
+	 * o do último que virou (o quadro só termina quando todos viraram). */
+	unsigned int virou_seq, virou_seg, virou_us;
 } saida;
 
 bool motor_saida_sem_tela(saida *s, int w, int h);
@@ -81,6 +85,8 @@ bool motor_saida_mostrar(saida *s);
  * quadro já está na tela (o primeiro, que liga o modo) e -1 num erro
  * (motor_saida_erro). */
 int motor_saida_trocar(saida *s);
+/* Quando motor_saida_eventos devolve mais que 0, virou_seq, virou_seg e
+ * virou_us dizem quando o quadro chegou à tela. */
 int motor_saida_eventos(saida *s);
 /* Liga o modo de novo no próximo quadro (a volta de outro terminal). */
 void motor_saida_religar(saida *s);
