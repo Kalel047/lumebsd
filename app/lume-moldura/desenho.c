@@ -27,6 +27,7 @@
 #include <wayland-server-core.h>
 
 #include "moldura.h"
+#include "cursor-contas.h"
 #include "papel.h"
 #include "papel_glsl.inc"
 
@@ -168,55 +169,17 @@ alvo(GLuint *fb, GLuint *tex, int w, int h)
 	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, *tex, 0);
 }
 
-/* O cursor da moldura: uma seta de tinta com borda de papel. */
-static bool
-na_seta(float x, float y)
-{
-	static const float pts[][2] = { { 1, 1 }, { 1, 21 }, { 6, 16.5f }, { 9.5f, 24 },
-	    { 12.5f, 22.8f }, { 9.2f, 15.5f }, { 15.5f, 15.5f } };
-	const int np = sizeof(pts) / sizeof(pts[0]);
-	bool in = false;
-	for (int i = 0, j = np - 1; i < np; j = i++) {
-		float xi = pts[i][0], yi = pts[i][1], xj = pts[j][0], yj = pts[j][1];
-		if (((yi > y) != (yj > y)) && x < (xj - xi) * (y - yi) / (yj - yi) + xi)
-			in = !in;
-	}
-	return in;
-}
-
+/* O cursor da moldura: uma seta de tinta com borda de papel (as contas em
+ * cursor-contas.h, as mesmas do plano do cursor). */
 static void
 fazer_seta(struct moldura *m)
 {
 	/* Desenhada no tamanho da escala (nítida numa tela 2x). */
-	const int e = (int)ceilf(m->escala - 0.001f), W = 20 * e, H = 28 * e;
+	const int e = (int)ceilf(m->escala - 0.001f), W = CURSOR_SETA_W * e, H = CURSOR_SETA_H * e;
 	unsigned char *px = malloc((size_t)(W * H * 4));
 	if (px == NULL)
 		return;
-	for (int y = 0; y < H; y++)
-		for (int x = 0; x < W; x++) {
-			int dentro = 0, perto = 0;
-			for (int sy = 0; sy < 4; sy++)
-				for (int sx = 0; sx < 4; sx++) {
-					float X = (x + (sx + 0.5f) / 4) / e, Y = (y + (sy + 0.5f) / 4) / e;
-					if (na_seta(X, Y))
-						dentro++;
-					/* a borda: a seta engordada de 1,3 pixel */
-					bool b = false;
-					for (int k = 0; k < 8 && !b; k++) {
-						float ang = k * 0.785398f;
-						b = na_seta(X + 1.3f / e * cosf(ang), Y + 1.3f / e * sinf(ang));
-					}
-					if (b || na_seta(X, Y))
-						perto++;
-				}
-			float a = dentro / 16.0f, b = perto / 16.0f;
-			unsigned char *p = &px[(y * W + x) * 4];
-			/* tinta sobre o papel, com o alfa pré-multiplicado */
-			p[0] = (unsigned char)((m->papel[0] * (b - a) + m->cor_tinta[0] * a) * 255);
-			p[1] = (unsigned char)((m->papel[1] * (b - a) + m->cor_tinta[1] * a) * 255);
-			p[2] = (unsigned char)((m->papel[2] * (b - a) + m->cor_tinta[2] * a) * 255);
-			p[3] = (unsigned char)(b * 255);
-		}
+	cursor_seta(px, W, H, (float)e, m->papel, m->cor_tinta, false);
 	glGenTextures(1, &m->tex_seta);
 	glBindTexture(GL_TEXTURE_2D, m->tex_seta);
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, W, H, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
