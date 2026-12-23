@@ -748,9 +748,12 @@ desenho_quadro(struct moldura *m)
 	struct janela *j;
 
 	m->agendado = false;
-	if (!m->vt_ativa)
+	/* Outro terminal, ou a tela apagada por ociosidade: nada a desenhar. */
+	if (!m->vt_ativa || m->apagada)
 		return;
 	m->ultimo_quadro = agora;
+	/* Um inibidor de ociosidade numa janela que apareceu ou sumiu. */
+	ocioso_revisar(m);
 	if (++m->quadro_n == 0)
 		m->quadro_n = 1;
 	bool mudou = m->sujo;
@@ -901,7 +904,7 @@ quadro_ocioso(void *dados)
 void
 desenho_agendar(struct moldura *m)
 {
-	if (m->agendado || !m->vt_ativa)
+	if (m->agendado || !m->vt_ativa || m->apagada)
 		return;
 	m->agendado = true;
 	if (m->drm) {

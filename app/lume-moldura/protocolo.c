@@ -268,6 +268,7 @@ sup_morreu(struct wl_resource *r)
 	assento_sup_morreu(m, s);
 	telas_sup_morreu(s);
 	apresentacao_sup_morreu(s);
+	ocioso_sup_morreu(m, s);
 	if (s->xw != NULL)
 		xwm_sup_morreu(m, s);
 	if (s->p_buf != NULL)
@@ -1284,6 +1285,7 @@ protocolo_iniciar(struct moldura *m)
 	    wl_global_create(m->d, &wl_subcompositor_interface, 1, m, subcomp_ligar) &&
 	    telas_iniciar(m) &&
 	    apresentacao_iniciar(m) &&
+	    ocioso_iniciar(m) &&
 	    wl_global_create(m->d, &xdg_wm_base_interface, 3, m, wm_ligar) &&
 	    wl_global_create(m->d, &zxdg_decoration_manager_v1_interface, 1, m,
 	        decoman_ligar);
