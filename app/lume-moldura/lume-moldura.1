@@ -1,7 +1,7 @@
 .\"
 .\" SPDX-License-Identifier: BSD-2-Clause
 .\"
-.Dd December 23, 2026
+.Dd December 24, 2026
 .Dt LUME-MOLDURA 1
 .Os
 .Sh NAME
@@ -10,6 +10,7 @@
 .Sh SYNOPSIS
 .Nm
 .Op Fl -sessao
+.Op Fl -interface Cm ruptura | lume
 .Op Fl -dispositivo Pa /dev/dri/cardN
 .Op Fl -escala Ar E
 .Op Fl -sem-x
@@ -17,6 +18,7 @@
 .Op Fl -executar Ar COMANDO ...
 .Nm
 .Fl -sem-tela Ar LxA Ns Oo @ Ns Ar E Oc Ns Op , Ns Ar LxA Ns Oo @ Ns Ar E Oc ...
+.Op Fl -interface Cm ruptura | lume
 .Op Fl -entrada
 .Op Fl -escala Ar E
 .Op Fl -sem-x
@@ -38,8 +40,13 @@ e o quadro inteiro assenta sobre o anterior, sem piscar.
 As molduras, as abas, o painel e o menu de programas são desenhados pelo
 motor, com as letras em curvas.
 .Pp
-Na tela de login, é a sessão
-.Dq LumeBSD (experimental) ;
+Tem duas interfaces: a Lume, o papel com a tinta do e-ink, e a Ruptura, um
+desktop de vidro escuro
+.Pq veja Sx A Ruptura .
+Na tela de login, são as sessões
+.Dq LumeBSD (experimental)
+e
+.Dq Ruptura (experimental) ;
 o Plasma continua a sessão padrão.
 Também abre num console de texto: Ctrl+Alt+F2, entre, e
 .Dl lume-moldura --sessao
@@ -55,6 +62,9 @@ e
 .Dq wheel .
 .Ss Opções
 .Bl -tag -width "--dispositivo"
+.It Fl -interface Cm ruptura | lume
+A interface: a Ruptura, o vidro escuro, ou a Lume, o papel
+.Pq o padrão, ou o Cm interface No da configuração .
 .It Fl -sessao
 Abre o servidor de mídia
 .Pq Xr lume-midia 1
@@ -130,6 +140,40 @@ da pilha; dois cliques maximizam; o botão do meio no resto da barra manda
 a janela para trás.
 No painel: um clique numa tarefa traz a janela, ou a minimiza se ela já
 está na frente.
+.Ss A Ruptura
+A outra interface, no mesmo servidor: o vidro escuro com poucos traços do
+modernismo brasileiro, desenhada pelo
+.Dq Manual de design da Ruptura .
+A barra de comando fica no alto da tela principal, com a marca da Ruptura
+.Pq abre o Início ,
+o nome do programa da frente, os menus
+.Dq Janela
+e
+.Dq Ajuda ,
+o som, a rede e a hora.
+A doca fica embaixo: o Início, os programas fixos, os abertos
+.Pq um ícone por programa, com um ponto embaixo
+e a Lixeira.
+Um clique no ícone do programa da frente minimiza a janela dele; nos
+outros, traz a janela, ou abre o programa.
+À direita, os widgets: o relógio, o desempenho, a rede e o vidro, que se
+atualizam a cada 5 segundos e param com um jogo ou vídeo em tela cheia; um
+clique abre o programa certo.
+.Pp
+As janelas abrem entre a barra, a doca e os widgets, com a moldura de
+vidro, os botões à esquerda
+.Pq fechar, minimizar e maximizar; com o ponteiro em cima, mostram X, traço e mais
+e o miolo opaco.
+O papel de parede é desfocado uma vez e guardado; o vidro mostra essa cópia
+e, onde há outra janela embaixo, fica só translúcido.
+A tinta do e-ink não entra na Ruptura.
+.Pp
+O Início abre com a busca ativa: digite para procurar, as setas andam pela
+grade, Enter abre e Esc fecha.
+Embaixo, Bloquear
+.Pq o comando de Cm bloquear , ou o swaylock, se houver
+e Desligar
+.Pq pergunta antes: sair da sessão, reiniciar ou desligar .
 .Ss Vários monitores
 Os monitores ligados na mesma placa ficam lado a lado, da esquerda para a
 direita, alinhados no alto: a tela do notebook primeiro (ou a ordem de
@@ -412,12 +456,25 @@ os nomes saem em
 (os monitores da esquerda para a direita: ex.:
 .Li ordem = HDMI-A-1 eDP-1 ) ,
 .Cm tema
-.Pq dia ou noite
-e
+.Pq dia ou noite ,
 .Cm cores
 (um app que fica com cor, pelo app_id; pode repetir),
 .Cm apagar
-(os minutos sem atividade até desligar os monitores; 0 nunca)
+(os minutos sem atividade até desligar os monitores; 0 nunca),
+.Cm interface
+.Pq lume ou ruptura
+e, na Ruptura,
+.Cm fixos
+(os programas da doca, pelo nome do .desktop; ex.:
+.Li fixos = org.kde.dolphin firefox lume-paginas ) ,
+.Cm bloquear
+(o comando de bloquear a tela),
+.Cm movimento
+.Pq reduzido: sem animações ,
+.Cm transparencia
+(reduzida: o vidro vira o fundo a 92%, sem desfoque nem brilho) e
+.Cm contraste
+.Pq alto: o texto de apoio cheio e as bordas mais claras
 .It Pa /etc/lume/moldura
 o mesmo, para todos
 .El
@@ -435,6 +492,7 @@ fracionária.
 No 4.0: o horário dos quadros, a ociosidade, apagar a tela e os
 inibidores; a tela de bloqueio e os painéis de outros programas; a
 captura de tela, a lista das janelas e os protocolos que a caixa não vê.
+E a Ruptura, a segunda interface.
 .Sh BUGS
 Os monitores precisam estar na mesma placa de vídeo: num notebook com duas
 placas, um monitor ligado só na outra
@@ -447,3 +505,8 @@ As molduras e o painel são desenhados na maior das escalas e reduzidos nas
 outras telas.
 Arrastar e soltar entre um programa do X11 e um do Wayland não funciona;
 a área de transferência entre eles passa só texto.
+.Pp
+Na Ruptura: a barra mostra só os menus Janela e Ajuda, porque os programas
+não mandam os menus deles ao servidor; os avisos ainda não entram na coluna
+dos widgets; o papel de parede é o da Ruptura (sem escolher outro); as
+letras usam a Archivo se estiver instalada, e a IBM Plex se não.

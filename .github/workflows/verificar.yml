@@ -291,8 +291,8 @@ jobs:
       # verdade pelo Wayland: a moldura, as abas, o teclado, os menus, o
       # painel, a tinta, Alt+F4, dois monitores, a escala fracionária, o
       # horário dos quadros, a ociosidade, a tela de bloqueio, as camadas, a
-      # captura de tela e o filtro da caixa (tests/moldura.sh). As fotos vão
-      # como artefato.
+      # captura de tela e o filtro da caixa (tests/moldura.sh), e a interface
+      # Ruptura (tests/ruptura.sh). As fotos vão como artefato.
       - name: Compositor (lume-moldura)
         if: matrix.base == 'fixado'
         run: |
@@ -346,12 +346,17 @@ jobs:
               $G/ext-image-copy-capture-v1-client.c -lwayland-client
           sh tests/moldura.sh ./lume-moldura moldura-teste ./lume-paginas ./lume-som ./dmabuf-cliente \
               ./telas-cliente ./ocioso-cliente ./camadas-cliente ./captura-cliente
+          # A Ruptura, a outra interface: a barra, a doca, os widgets, o
+          # Início, as molduras de vidro e os botões à esquerda (tests/ruptura.sh).
+          sh tests/ruptura.sh ./lume-moldura ruptura-teste ./lume-paginas ./lume-som
 
       - uses: actions/upload-artifact@v4
         if: matrix.base == 'fixado'
         with:
           name: moldura-fotos
-          path: moldura-teste/*.png
+          path: |
+            moldura-teste/*.png
+            ruptura-teste/*.png
           retention-days: 14
 
       - uses: actions/upload-artifact@v4
