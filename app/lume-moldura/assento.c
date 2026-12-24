@@ -495,7 +495,8 @@ assento_tecla(struct moldura *m, uint32_t tecla, bool apertou, uint32_t ms)
 		xkb_state_key_get_utf8(m->est, tecla + 8, utf8, sizeof(utf8));
 		/* Bloqueada, só a troca de terminal (janelas_atalho sabe). */
 		bool nossa = janelas_atalho(m, sym, tecla) ||
-		    (!m->bloqueada && m->menu_aberto && janelas_menu_tecla(m, sym, utf8));
+		    (!m->bloqueada && m->menu_aberto && (m->r != NULL ? ruptura_tecla(m, sym, utf8) :
+		    janelas_menu_tecla(m, sym, utf8)));
 		if (nossa) {
 			if (nengolidas < MAX_TECLAS)
 				engolidas[nengolidas++] = tecla;

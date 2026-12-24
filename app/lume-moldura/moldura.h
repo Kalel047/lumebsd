@@ -43,6 +43,9 @@
  *   permissoes.c  quem pode usar os protocolos sensíveis: os programas da
  *                 caixa (numa jail) não veem a captura, a lista das janelas,
  *                 o bloqueio, as camadas nem a ociosidade
+ *   ruptura.c     a interface Ruptura (a outra sessão): vidro escuro, a
+ *                 barra de comando no alto, a doca, os widgets à direita e
+ *                 o Início (docs/RUPTURA.md)
  */
 #ifndef LUME_MOLDURA_H
 #define LUME_MOLDURA_H
@@ -64,8 +67,11 @@
 
 #define VERSAO_MOLDURA	"3.0"
 
-#define BARRA		30	/* a barra de título (as abas) */
-#define PAINEL		30	/* o painel no alto da tela */
+/* A barra de título e o painel do alto: 30 na interface Lume; 34 e 32 na
+ * Ruptura (main.c escolhe antes de tudo). */
+extern int moldura_barra, moldura_painel;
+#define BARRA		moldura_barra	/* a barra de título (as abas) */
+#define PAINEL		moldura_painel	/* o painel (a barra de comando) no alto */
 #define BORDA		6	/* a margem invisível de redimensionar */
 #define MAX_PILHA	16	/* janelas numa pilha de abas */
 #define MAX_TECLAS	32
@@ -311,6 +317,8 @@ struct camada {
 struct programa {
 	char nome[128];
 	char exec[512];
+	char id[96];			/* o nome do .desktop, sem a extensão */
+	char classe[96];		/* StartupWMClass */
 };
 
 /* A área de transferência: o que um cliente ofereceu (wl_data_source). */
@@ -348,8 +356,20 @@ enum interacao {
 	I_CLIENTE,		/* botão apertado sobre um cliente */
 };
 
+/* As interfaces: a Lume (o papel, a tinta do e-ink, o painel) e a Ruptura
+ * (o vidro escuro). As duas dividem o servidor; só o desenho e as peças da
+ * área de trabalho mudam. */
+enum interface {
+	IF_LUME,
+	IF_RUPTURA,
+};
+
+struct ruptura;
+
 struct moldura {
 	struct wl_display *d;
+	enum interface interface;
+	struct ruptura *r;		/* a Ruptura (ruptura.c), se é ela */
 	struct wl_event_loop *laco;
 	const char *nome_socket;
 	bool sair;
@@ -493,6 +513,11 @@ struct moldura {
 	struct wl_list camadas;		/* struct camada.link, pela ordem de criação */
 	struct camada *camada_foco;	/* a on_demand que a pessoa clicou */
 	int util[MAX_TELAS][4];		/* a área útil de cada tela, a última vista */
+
+	/* a configuração da Ruptura */
+	char fixos[512];		/* os programas fixos na doca */
+	char bloquear[256];		/* o comando de bloquear a tela */
+	bool menos_movimento, menos_transparencia, mais_contraste;
 
 	/* a captura (captura.c) */
 	struct wl_list cap_listas;	/* ext_foreign_toplevel_list_v1 */
@@ -638,6 +663,27 @@ int telas_painel_w(const struct moldura *m);
 int telas_listar(const struct moldura *m, char *buf, size_t n);
 
 /* desenho.c */
+/* Os pedaços do desenho que a Ruptura também usa. */
+GLuint desenho_programa(const char *fs);
+void desenho_usar(struct moldura *m, GLuint p);
+void desenho_quad(struct moldura *m, float x, float y, float w, float h, float u0, float v0,
+    float u1, float v1);
+void desenho_textura(struct moldura *m, GLuint tex, float x, float y, float w, float h,
+    float u0, float v0, float u1, float v1, bool bgra);
+/* O conteúdo de uma janela; com raio > 0, recortado nos cantos de baixo. */
+void desenho_conteudo(struct moldura *m, struct sup *s, float x, float y, float intensidade,
+    float rx, float ry, float rw, float rh, float raio);
+void desenho_alvo(GLuint *fb, GLuint *tex, int w, int h);
+void desenho_vista_textura(int w, int h);
+void desenho_renderizar(struct moldura *m, motor *mot, const motor_cena *c, GLuint tex);
+motor *desenho_criar_motor(struct moldura *m, int w, int h, bool mascara);
+int desenho_px(const struct moldura *m, int logico);
+void desenho_caber(motor_fonte *f, const char *texto, float tam, float largura, char *saida,
+    size_t n);
+/* As camadas de um nível numa tela, e os menus (os das overlays, ou os
+ * outros). */
+void desenho_camadas(struct moldura *m, const struct tela *t, enum nivel n);
+void desenho_menus(struct moldura *m, bool cima);
 bool desenho_iniciar(struct moldura *m);
 void desenho_quadro(struct moldura *m);
 void desenho_enviar(struct sup *s, struct wl_resource *buf);
@@ -760,5 +806,28 @@ void controle_fechar(struct moldura *m);
 int controle_cliente(int argc, char **argv);
 void lancar(struct moldura *m, const char *comando);
 void moldura_config(struct moldura *m);
+
+/* ruptura.c */
+bool ruptura_iniciar(struct moldura *m);
+/* Redesenha as peças que mudaram (antes dos passos das telas). */
+void ruptura_pecas(struct moldura *m);
+void ruptura_cena(struct moldura *m, const struct tela *t);
+/* Está animando (outro quadro logo)? */
+bool ruptura_animando(struct moldura *m);
+/* A área das janelas numa tela: tira a barra, a doca e os widgets. */
+void ruptura_area(const struct moldura *m, int t, int *x, int *y, int *w, int *h);
+/* O ponto é da barra, da doca, dos widgets, do Início ou de um menu? */
+bool ruptura_em(struct moldura *m, double x, double y);
+/* O Início ou um menu da barra está aberto (e o ponto está nele)? */
+bool ruptura_paineis_abertos(struct moldura *m);
+bool ruptura_paineis_em(struct moldura *m, double x, double y);
+bool ruptura_clique(struct moldura *m, uint32_t botao, bool apertou);
+/* Um clique na barra de título de uma janela (os botões à esquerda). */
+bool ruptura_clique_titulo(struct moldura *m, struct janela *j, uint32_t botao);
+bool ruptura_tecla(struct moldura *m, xkb_keysym_t sym, const char *utf8);
+/* Onde as abas começam na barra de título e quanto sobra para elas. */
+int ruptura_abas_x0(const struct moldura *m);
+bool ruptura_tela_cheia(struct moldura *m, int t);
+int ruptura_estado(struct moldura *m, char *buf, size_t n);
 
 #endif

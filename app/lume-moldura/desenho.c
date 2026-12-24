@@ -46,8 +46,10 @@ static const char VS[] = GLSL
     "uniform vec4 tela;\n"
     "uniform float escala;\n"
     "out vec2 vUv;\n"
+    "out vec2 vPos;\n"
     "void main() {\n"
     "    vUv = uv;\n"
+    "    vPos = pos;\n"
     /* os cantos no pixel de verdade mais perto: numa escala fracionária,
      * um buffer na escala da tela cai pixel a pixel (nítido) */
     "    vec2 p = floor((pos - tela.xy) * escala + 0.5) / escala;\n"
@@ -64,13 +66,24 @@ static const char FS_JANELA[] = GLSL
     "uniform float grao;\n"
     "uniform vec3 papel;\n"
     "uniform vec3 tinta;\n"
+    /* o recorte de cantos redondos (a Ruptura): x, y, w, h e o raio */
+    "uniform vec4 recorte;\n"
+    "uniform float raio;\n"
+    "uniform float pixel;\n"
     "in vec2 vUv;\n"
+    "in vec2 vPos;\n"
     "out vec4 cor;\n"
     LUME_PAPEL_GLSL
     "void main() {\n"
     "    vec4 t = texture(tex, vUv);\n"
     "    if (troca > 0.5) t = t.bgra;\n"
     "    if (opaca > 0.5) t.a = 1.0;\n"
+    "    if (raio > 0.0) {\n"
+    "        vec2 c = recorte.xy + recorte.zw * 0.5;\n"
+    "        vec2 q = abs(vPos - c) - recorte.zw * 0.5 + raio;\n"
+    "        float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - raio;\n"
+    "        t *= clamp(0.5 - d / pixel, 0.0, 1.0);\n"
+    "    }\n"
     "    vec3 c = t.a > 0.0 ? t.rgb / t.a : vec3(0.0);\n"
     "    if (intensidade > 0.0) {\n"
     "        float l = dot(c, vec3(0.2126, 0.7152, 0.0722));\n"
@@ -272,12 +285,15 @@ px_motor(const struct moldura *m, int logico)
 	return (int)ceilf((float)logico * m->escala - 0.01f);
 }
 
-static motor *
-criar_motor(struct moldura *m, int w, int h)
+/* Um motor para as peças: no papel, ou (mascara) uma máscara para a
+ * Ruptura: tinta sobre o branco, sem fibras, que vira a cobertura. */
+motor *
+desenho_criar_motor(struct moldura *m, int w, int h, bool mascara)
 {
 	motor_opcoes o = {
-		.papel = { m->papel[0], m->papel[1], m->papel[2] },
-		.grao = m->grao,
+		.papel = { mascara ? 1 : m->papel[0], mascara ? 1 : m->papel[1],
+		    mascara ? 1 : m->papel[2] },
+		.grao = mascara ? 0 : m->grao,
 		.viscosidade_ms = 0,
 		.colorido = false,
 	};
@@ -285,6 +301,12 @@ criar_motor(struct moldura *m, int w, int h)
 	if (r == NULL)
 		fprintf(stderr, "lume-moldura: motor: %s\n", motor_erro());
 	return r;
+}
+
+static motor *
+criar_motor(struct moldura *m, int w, int h)
+{
+	return desenho_criar_motor(m, w, h, false);
 }
 
 bool
@@ -321,10 +343,19 @@ desenho_iniciar(struct moldura *m)
 	}
 	int lm = px_motor(m, m->w), mw = px_motor(m, MENU_W);
 	int mh = px_motor(m, MENU_ITEM + 8 + (MENU_ITENS + 1) * MENU_ITEM + 8);
-	m->mot_barra = criar_motor(m, lm, px_motor(m, BARRA));
+	/* Na Ruptura, as barras de título são máscaras (o vidro vem por
+	 * baixo), e o painel e o menu são dela (ruptura.c). */
+	bool r = m->interface == IF_RUPTURA;
+	m->mot_barra = desenho_criar_motor(m, lm, px_motor(m, BARRA), r);
+	if (m->mot_barra == NULL)
+		return false;
+	if (r) {
+		m->ultimo_quadro = motor_saida_agora_ms();
+		return true;
+	}
 	m->mot_painel = criar_motor(m, lm, px_motor(m, PAINEL));
 	m->mot_menu = criar_motor(m, mw, mh);
-	if (!m->mot_barra || !m->mot_painel || !m->mot_menu)
+	if (!m->mot_painel || !m->mot_menu)
 		return false;
 	GLuint fb;
 	alvo(&fb, &m->painel_tex, lm, px_motor(m, PAINEL));
@@ -717,15 +748,25 @@ arvore(struct moldura *m, struct sup *s, float x, float y, float intensidade)
 			arvore(m, f->s, x + f->x, y + f->y, intensidade);
 }
 
-static void
-conteudo(struct moldura *m, struct sup *s, float x, float y, float intensidade)
+void
+desenho_conteudo(struct moldura *m, struct sup *s, float x, float y, float intensidade,
+    float rx, float ry, float rw, float rh, float raio)
 {
 	usar(m, m->p_janela);
 	glUniform1i(glGetUniformLocation(m->p_janela, "tex"), 0);
+	glUniform4f(glGetUniformLocation(m->p_janela, "recorte"), rx, ry, rw, rh);
+	glUniform1f(glGetUniformLocation(m->p_janela, "raio"), raio);
+	glUniform1f(glGetUniformLocation(m->p_janela, "pixel"), 1.0f / vista_escala);
 	glUniform1f(glGetUniformLocation(m->p_janela, "grao"), m->grao);
 	glUniform3fv(glGetUniformLocation(m->p_janela, "papel"), 1, m->papel);
 	glUniform3fv(glGetUniformLocation(m->p_janela, "tinta"), 1, m->cor_tinta);
 	arvore(m, s, x, y, intensidade);
+}
+
+static void
+conteudo(struct moldura *m, struct sup *s, float x, float y, float intensidade)
+{
+	desenho_conteudo(m, s, x, y, intensidade, 0, 0, 0, 0, 0);
 }
 
 static float
@@ -812,8 +853,8 @@ intensidade_camada(struct moldura *m)
 }
 
 /* As superfícies de uma camada nesta tela, de baixo para cima. */
-static void
-camadas_nivel(struct moldura *m, const struct tela *t, enum nivel n)
+void
+desenho_camadas(struct moldura *m, const struct tela *t, enum nivel n)
 {
 	struct camada *c;
 	wl_list_for_each(c, &m->camadas, link)
@@ -822,8 +863,8 @@ camadas_nivel(struct moldura *m, const struct tela *t, enum nivel n)
 }
 
 /* Os menus (os das overlays, ou os outros). */
-static void
-menus(struct moldura *m, bool cima)
+void
+desenho_menus(struct moldura *m, bool cima)
 {
 	struct popup *p;
 	wl_list_for_each(p, &m->popups, link) {
@@ -859,8 +900,8 @@ cena_tela(struct moldura *m, const struct tela *t)
 	}
 
 	struct janela *j;
-	camadas_nivel(m, t, C_FUNDO);
-	camadas_nivel(m, t, C_BAIXO);
+	desenho_camadas(m, t, C_FUNDO);
+	desenho_camadas(m, t, C_BAIXO);
 	wl_list_for_each(j, &m->janelas, link) {
 		if (!janelas_visivel(j))
 			continue;
@@ -879,8 +920,8 @@ cena_tela(struct moldura *m, const struct tela *t)
 	 * nela), junto com as camadas top, antes delas. */
 	if (t->indice == 0 && !janelas_cheia_na_tela(m, 0))
 		textura(m, m->painel_tex, 0, 0, (float)t->lw, PAINEL, 0, 1, (float)t->lw / m->w, 0, false);
-	camadas_nivel(m, t, C_TOPO);
-	menus(m, false);
+	desenho_camadas(m, t, C_TOPO);
+	desenho_menus(m, false);
 	/* As janelas soltas do X11 (menus e dicas), no lugar que o app disse. */
 	struct xjan *xj;
 	wl_list_for_each(xj, &m->xjans, link)
@@ -892,8 +933,8 @@ cena_tela(struct moldura *m, const struct tela *t)
 		textura(m, m->menu_tex, MENU_X, PAINEL, MENU_W, (float)alt, 0, 1, 1,
 		    1.0f - (float)alt / total, false);
 	}
-	camadas_nivel(m, t, C_CIMA);
-	menus(m, true);
+	desenho_camadas(m, t, C_CIMA);
+	desenho_menus(m, true);
 	/* O ícone do arrasto, debaixo do ponteiro. */
 	if (m->arrasto != NULL && m->arrasto->icone != NULL && m->arrasto->icone->tem_buffer)
 		conteudo(m, m->arrasto->icone, (float)(m->px - m->arrasto->icone->cursor_hx),
@@ -927,12 +968,14 @@ desenho_quadro(struct moldura *m)
 	}
 
 	/* As peças do motor que mudaram. */
-	if (m->painel_sujo)
+	if (m->r != NULL)
+		ruptura_pecas(m);
+	else if (m->painel_sujo)
 		desenhar_painel(m);
-	if (m->menu_aberto && m->menu_sujo)
+	if (m->r == NULL && m->menu_aberto && m->menu_sujo)
 		desenhar_menu(m);
 	wl_list_for_each(j, &m->janelas, link)
-		if (janelas_visivel(j) && j->ssd &&
+		if (m->r == NULL && janelas_visivel(j) && j->ssd &&
 		    (j->barra_suja || j->barra_w != (janelas_largura(j) < m->w ? janelas_largura(j) : m->w)))
 			desenhar_barra(m, j);
 	if (m->bloqueada && m->bloqueio == NULL && (m->aviso_sujo || !m->aviso_tex))
@@ -942,7 +985,11 @@ desenho_quadro(struct moldura *m)
 	for (int i = 0; i < m->ntelas; i++) {
 		m->tela_desenho = i;
 		vista_tela(m, &m->telas[i]);
-		cena_tela(m, &m->telas[i]);
+		/* A tela bloqueada é a mesma nas duas interfaces (só o bloqueio). */
+		if (m->r != NULL && !m->bloqueada)
+			ruptura_cena(m, &m->telas[i]);
+		else
+			cena_tela(m, &m->telas[i]);
 	}
 
 	/* A viscosidade. */
@@ -1013,8 +1060,9 @@ desenho_quadro(struct moldura *m)
 	ocioso_quadro_feito(m);
 	sup_quadros_feitos(m, moldura_agora_ms());
 
-	/* Ainda assentando: outro quadro logo. */
-	if (m->viscosidade > 0 && m->desde_mudanca < 6 * m->viscosidade)
+	/* Ainda assentando (ou a Ruptura animando): outro quadro logo. */
+	if ((m->viscosidade > 0 && m->desde_mudanca < 6 * m->viscosidade) ||
+	    (m->r != NULL && ruptura_animando(m)))
 		desenho_agendar(m);
 }
 
@@ -1077,6 +1125,70 @@ desenho_captura_cursor(struct moldura *m, GLuint fb, int w, int h)
 	if (tem)
 		textura(m, ic.tex, 0, 0, ic.w, ic.h, 0, 0, 1, 1, ic.bgra);
 	vista_volta(m);
+}
+
+/* --- os pedaços que a Ruptura usa (ruptura.c) ------------------------------ */
+
+GLuint
+desenho_programa(const char *fs)
+{
+	return programa(fs);
+}
+
+void
+desenho_usar(struct moldura *m, GLuint p)
+{
+	usar(m, p);
+}
+
+void
+desenho_quad(struct moldura *m, float x, float y, float w, float h, float u0, float v0,
+    float u1, float v1)
+{
+	quad(m, x, y, w, h, u0, v0, u1, v1);
+}
+
+void
+desenho_textura(struct moldura *m, GLuint tex, float x, float y, float w, float h,
+    float u0, float v0, float u1, float v1, bool bgra)
+{
+	textura(m, tex, x, y, w, h, u0, v0, u1, v1, bgra);
+}
+
+void
+desenho_alvo(GLuint *fb, GLuint *tex, int w, int h)
+{
+	alvo(fb, tex, w, h);
+}
+
+/* Um desenho fora da tela (numa textura de w x h pixels): o quad de 0 a 1
+ * cobre tudo. */
+void
+desenho_vista_textura(int w, int h)
+{
+	glViewport(0, 0, w, h);
+	vista[0] = vista[1] = 0;
+	vista[2] = vista[3] = 1;
+	vista_escala = 1;
+}
+
+void
+desenho_renderizar(struct moldura *m, motor *mot, const motor_cena *c, GLuint tex)
+{
+	renderizar(m, mot, c, tex);
+}
+
+int
+desenho_px(const struct moldura *m, int logico)
+{
+	return px_motor(m, logico);
+}
+
+void
+desenho_caber(motor_fonte *f, const char *texto, float tam, float largura, char *saida,
+    size_t n)
+{
+	caber(f, texto, tam, largura, saida, n);
 }
 
 /* --- o buffer de um cliente vira textura ---------------------------------- */
