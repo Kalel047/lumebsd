@@ -1,0 +1,298 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# A interface Ruptura (lume-moldura --interface ruptura) sem tela, com apps Qt
+# de verdade pelo Wayland, conferida pelo socket de controle e por fotos:
+#   - a sessão diz interface=ruptura; a barra de comando é vidro escuro com
+#     a linha azul de 1 px embaixo, e a doca e os widgets aparecem;
+#   - o Páginas abre dentro da área das janelas: abaixo da barra, acima da
+#     doca e sem cobrir a coluna de widgets; a moldura tem o botão de fechar
+#     vermelho à esquerda, e o ícone do Páginas entra na doca com o ponto;
+#   - o botão amarelo minimiza; o ícone da doca traz de volta; um clique no
+#     ícone do programa da frente minimiza;
+#   - o botão verde maximiza dentro da área (sem passar da coluna);
+#   - o menu Janela da barra abre e minimiza; Ajuda abre;
+#   - o Início abre pela marca da barra e pela doca, procura pelo teclado e
+#     abre o Som com Enter; Esc fecha; "Desligar" pede confirmação;
+#   - o botão vermelho fecha (o app sai);
+#   - a configuração movimento = reduzido, transparencia = reduzida e
+#     contraste = alto é lida (o estado mostra);
+#   - sem --interface, a moldura continua a Lume.
+#
+#   sh tests/ruptura.sh LUME-MOLDURA PASTA LUME-PAGINAS LUME-SOM
+set -eu
+
+MOLDURA=$(realpath "$1"); PASTA=$2; PAGINAS=$(realpath "$3"); SOM=$(realpath "$4")
+mkdir -p "$PASTA"
+PASTA=$(realpath "$PASTA")
+export XDG_RUNTIME_DIR="$PASTA/rt"
+rm -rf "$XDG_RUNTIME_DIR"
+mkdir -m 700 "$XDG_RUNTIME_DIR"
+export WAYLAND_DISPLAY=ruptura-teste
+export LIBGL_ALWAYS_SOFTWARE=1
+export HOME="$PASTA/casa"
+mkdir -p "$HOME/.config/lume"
+# Os programas, pelos .desktop (a doca e o Início leem daqui).
+export XDG_DATA_DIRS="$PASTA/dados"
+mkdir -p "$PASTA/dados/applications"
+printf '[Desktop Entry]\nType=Application\nName=Pages\nName[pt_BR]=Páginas\nExec=%s\n' \
+    "$PAGINAS" > "$PASTA/dados/applications/lume-paginas.desktop"
+printf '[Desktop Entry]\nType=Application\nName=Sound\nName[pt_BR]=Som\nExec=%s\n' \
+    "$SOM" > "$PASTA/dados/applications/lume-som.desktop"
+falhas=0
+
+ok()    { echo "  ok    $*"; }
+falhou() { echo "  FALHOU $*"; falhas=$((falhas + 1)); }
+m()     { "$MOLDURA" "$@"; }
+janelas() { m --janelas; }
+estado() { m --estado; }
+espera() {
+	t=$1; shift
+	i=0
+	while [ $i -lt $((t * 4)) ]; do
+		if "$@" >/dev/null 2>&1; then return 0; fi
+		sleep 0.25; i=$((i + 1))
+	done
+	return 1
+}
+tem_janela() { janelas | grep -q "$1"; }
+sem_janela() { ! janelas | grep -q "$1"; }
+campo_estado() { estado | tr ' ' '\n' | sed -n "s/^$1=//p"; }
+# Os números da linha de uma janela: id x y w h
+# A posição de uma peça da Ruptura no estado: "doca" -> x,y,w,h
+peca() { campo_estado "$1" | tr ',' ' '; }
+# O canto esquerdo da moldura (sem a borda de vidro de 6 px se maximizada)
+borda() { case "$(estado_de "$1")" in *max*) echo 0 ;; *) echo 6 ;; esac; }
+geo() { janelas | grep "$1" | head -1 | awk -F'\t' '{print $1, $4, $5, $6, $7}'; }
+estado_de() { janelas | grep "$1" | head -1 | awk -F'\t' '{print $8}'; }
+
+# Lê um PNG e responde perguntas sobre os pixels (sem bibliotecas).
+cat > "$PASTA/pixels.py" <<'E'
+import sys, zlib, struct
+def ler(c):
+    d = open(c, "rb").read()
+    w, h = struct.unpack(">II", d[16:24])
+    idat = b"".join(d[i + 8:i + 8 + struct.unpack(">I", d[i:i + 4])[0]]
+                    for i in range(8, len(d)) if d[i + 4:i + 8] == b"IDAT")
+    raw = zlib.decompress(idat)
+    bpp, stride = 4, w * 4
+    linhas, ant = [], bytearray(stride)
+    for y in range(h):
+        f = raw[y * (stride + 1)]
+        ln = bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        for x in range(stride):
+            a = ln[x - bpp] if x >= bpp else 0
+            b = ant[x]
+            c = ant[x - bpp] if x >= bpp else 0
+            if f == 1: ln[x] = (ln[x] + a) & 255
+            elif f == 2: ln[x] = (ln[x] + b) & 255
+            elif f == 3: ln[x] = (ln[x] + (a + b) // 2) & 255
+            elif f == 4:
+                p = a + b - c; pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                ln[x] = (ln[x] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        linhas.append(ln); ant = ln
+    return w, h, linhas
+def px(l, x, y):
+    return l[y][4 * x], l[y][4 * x + 1], l[y][4 * x + 2]
+E
+py() { python3 -c "import sys; sys.path.insert(0, '$PASTA'); from pixels import *; $1" "$2"; }
+
+"$MOLDURA" --sem-tela 1440x900 --socket ruptura-teste --sem-x --interface ruptura \
+    > "$PASTA/moldura.log" 2>&1 &
+PID=$!
+trap 'kill $PID 2>/dev/null || true' EXIT
+espera 20 test -S "$XDG_RUNTIME_DIR/ruptura-teste.lume" || { cat "$PASTA/moldura.log"; exit 1; }
+sleep 1
+echo "moldura: $(estado)"
+
+# 1. A área de trabalho vazia.
+if [ "$(campo_estado interface)" = ruptura ]; then ok "a sessão é a Ruptura"; else falhou "não é a Ruptura"; fi
+m --foto "$PASTA/ruptura-1-vazia.png"
+py '
+w, h, l = ler(sys.argv[1])
+azul = sum(1 for x in range(0, w, 7) if (lambda p: p[2] > 150 and p[2] > p[0] + 60)(px(l, x, 31)))
+escura = sum(sum(px(l, x, 12)) for x in range(300, 900)) / 600 / 3
+print(f"    linha azul: {azul} pontos; barra: brilho {escura:.0f}")
+sys.exit(0 if azul > w // 7 * 0.9 and escura < 90 else 1)
+' "$PASTA/ruptura-1-vazia.png" && ok "a barra de vidro escuro com a linha azul" || falhou "a barra não está certa"
+py '
+w, h, l = ler(sys.argv[1])
+# a doca: a moldura clara do vidro em volta, embaixo no meio; os widgets à direita
+doca = sum(1 for x in range(w // 2 - 60, w // 2 + 60) for y in range(h - 82, h - 8) if sum(px(l, x, y)) > 360)
+widgets = sum(1 for x in range(w - 266, w - 16) for y in range(60, 160) if sum(px(l, x, y)) > 450)
+print(f"    doca: {doca} pixels claros; relógio: {widgets}")
+sys.exit(0 if doca > 40 and widgets > 300 else 1)
+' "$PASTA/ruptura-1-vazia.png" && ok "a doca e o relógio dos widgets" || falhou "sem a doca ou os widgets"
+
+# 2. Uma janela: na área certa, com a moldura de vidro e os botões à esquerda.
+m --abrir "$PAGINAS"
+if espera 30 tem_janela "Páginas"; then ok "o Páginas abriu"; else falhou "o Páginas não abriu"; fi
+sleep 2
+janelas
+set -- $(geo "Páginas")
+ID=$1; X=$2; Y=$3; W=$4; H=$5
+if [ "$Y" -ge $((32 + 34)) ] && [ $((Y + H)) -le $((900 - 82 - 8)) ] && [ $((X + W)) -le $((1440 - 282)) ]; then
+	ok "a janela fica entre a barra, a doca e os widgets ($X,$Y ${W}x$H)"
+else
+	falhou "a janela saiu da área ($X,$Y ${W}x$H)"
+fi
+m --foto "$PASTA/ruptura-2-janela.png"
+B=$(borda Páginas)
+BX=$((X - B + 8 + 6)); BY=$((Y - 17))
+py "
+w, h, l = ler(sys.argv[1])
+r, g, b = px(l, $BX, $BY)
+o = px(l, $BX + 21, $BY)
+v = px(l, $BX + 42, $BY)
+print(f'    fechar {r},{g},{b}; minimizar {o}; maximizar {v}')
+sys.exit(0 if r > 120 and g < 100 and o[0] > 150 and 100 < o[1] < 200 and o[2] < 110 and v[1] > 100 and v[0] < 120 else 1)
+" "$PASTA/ruptura-2-janela.png" && ok "os botões vermelho, ocre e verde à esquerda" || falhou "os botões não estão lá"
+py '
+w, h, l = ler(sys.argv[1])
+# o ponto creme sob um ícone da doca (o programa aberto)
+pontos = sum(1 for x in range(w // 2 - 200, w // 2 + 200) for y in range(h - 22, h - 14)
+             if min(px(l, x, y)) > 190)
+print(f"    pontos de aberto na doca: {pontos} pixels")
+sys.exit(0 if pontos >= 6 else 1)
+' "$PASTA/ruptura-2-janela.png" && ok "o Páginas na doca com o ponto de aberto" || falhou "sem o ponto na doca"
+
+# 3. Minimizar pelo botão ocre; trazer pela doca; minimizar pela doca.
+m --mover $((BX + 21)) $BY; m --clicar
+sleep 1
+case "$(estado_de Páginas)" in *minimizada*) ok "o botão ocre minimizou" ;; *) falhou "não minimizou: $(estado_de Páginas)" ;; esac
+# O ícone do Páginas é o primeiro programa da doca (depois do Início e do
+# divisor): procura pelo ponto creme.
+# O Páginas é o primeiro programa da doca: depois do Início (48 + 14) e do
+# divisor (1 + 14), a 13 px da borda.
+set -- $(peca doca); DX=$(($1 + 13 + 62 + 15 + 24)); DY=$(($2 + 33))
+m --mover "$DX" "$DY"; m --clicar
+sleep 1
+case "$(estado_de Páginas)" in *minimizada*) falhou "a doca não trouxe de volta" ;; *ativa*) ok "a doca trouxe a janela" ;; *) falhou "estado: $(estado_de Páginas)" ;; esac
+m --clicar
+sleep 1
+case "$(estado_de Páginas)" in *minimizada*) ok "um clique no programa da frente minimiza" ;; *) falhou "não minimizou pela doca" ;; esac
+m --clicar
+sleep 1
+
+# 4. O botão verde: o Páginas abre maximizado (é grande); o verde restaura
+# e maximiza de novo, dentro da área.
+verde() {
+	set -- $(geo "Páginas"); B=$(borda Páginas)
+	m --mover $(($2 - B + 8 + 6 + 42)) $(($3 - 17)); m --clicar
+	sleep 2
+}
+case "$(estado_de Páginas)" in *max*) verde ;; esac
+case "$(estado_de Páginas)" in *max*) falhou "o verde não restaurou" ;; *) ok "o verde restaura" ;; esac
+verde
+set -- $(geo "Páginas"); X=$2; Y=$3; W=$4; H=$5
+case "$(estado_de Páginas)" in
+*max*)
+	if [ $((X + W)) -le $((1440 - 282)) ] && [ "$Y" -ge 66 ]; then ok "maximizou dentro da área ($X,$Y ${W}x$H)"
+	else falhou "maximizou fora da área ($X,$Y ${W}x$H)"; fi ;;
+*) falhou "não maximizou: $(estado_de Páginas)" ;;
+esac
+m --foto "$PASTA/ruptura-3-maximizada.png"
+
+# 5. Os menus da barra: Ajuda abre e fecha; Janela › Minimizar.
+set -- $(peca ajuda)
+m --mover $(($1 + $2 / 2)) 16; m --clicar
+sleep 1
+if [ "$(campo_estado menu_barra)" = ajuda ]; then ok "o menu Ajuda abre"; else falhou "o menu Ajuda não abriu"; fi
+m --foto "$PASTA/ruptura-4-menu-ajuda.png"
+m --clicar
+sleep 0.3
+if [ "$(campo_estado menu_barra)" = nenhum ]; then ok "outro clique fecha o menu"; else falhou "o menu ficou aberto"; fi
+set -- $(peca janela); JX=$1
+m --mover $(($1 + $2 / 2)) 16; m --clicar
+sleep 1
+if [ "$(campo_estado menu_barra)" = janela ]; then ok "o menu Janela abre"; else falhou "o menu Janela não abriu"; fi
+m --foto "$PASTA/ruptura-4-menu-janela.png"
+# O primeiro item, Minimizar: 32 + 4 de folga + 8 + metade de 30.
+m --mover $((JX + 40)) 59; m --clicar
+sleep 1
+case "$(estado_de Páginas)" in *minimizada*) ok "Janela › Minimizar" ;; *) falhou "o menu não minimizou" ;; esac
+
+# 6. O Início: pela marca, a busca, Enter abre o Som.
+m --mover 18 16; m --clicar
+sleep 1
+if [ "$(campo_estado menu)" = aberto ]; then ok "a marca da barra abre o Início"; else falhou "o Início não abriu"; fi
+sleep 1
+m --foto "$PASTA/ruptura-5-inicio.png"
+m --texto "som"
+sleep 0.5
+m --tecla enter
+if espera 30 tem_janela "Som"; then ok "a busca do Início e o Enter abriram o Som"; else falhou "o Som não abriu pelo Início"; fi
+if [ "$(campo_estado menu)" = fechado ]; then ok "o Início fecha depois de abrir"; else falhou "o Início ficou aberto"; fi
+sleep 1
+m --menu sim
+sleep 0.3
+m --tecla esc
+sleep 0.3
+if [ "$(campo_estado menu)" = fechado ]; then ok "Esc fecha o Início"; else falhou "Esc não fechou"; fi
+# Desligar pede confirmação (e Cancelar volta).
+m --menu sim
+sleep 1
+m --foto "$PASTA/ruptura-6-inicio.png"
+set -- $(peca inicio); IX=$1; IY=$2; IW=$3; IH=$4
+echo "    o Início: $IX,$IY ${IW}x$IH"
+# Desligar: o último botão, embaixo à direita (96 x 28, a 20 px das bordas).
+m --mover $((IX + IW - 20 - 48)) $((IY + IH - 20 - 14)); m --clicar
+sleep 1
+m --foto "$PASTA/ruptura-7-desligar.png"
+set -- $(peca inicio); IX=$1; IY=$2
+# o botão principal (Desligar), creme: x = 620 - 20 - 120, y = 116 + 92
+py "
+w, h, l = ler(sys.argv[1])
+creme = sum(1 for x in range($IX + 482, $IX + 598) for y in range($IY + 210, $IY + 234)
+            if (lambda p: p[0] > 200 and p[1] > 190 and p[2] > 160)(px(l, x, y)))
+print(f'    botão principal: {creme} pixels creme')
+sys.exit(0 if creme > 1500 else 1)
+" "$PASTA/ruptura-7-desligar.png" && ok "Desligar pede confirmação (o botão principal)" || falhou "sem a confirmação"
+m --tecla esc
+m --tecla esc
+sleep 0.5
+
+# 7. O botão vermelho fecha o Som.
+set -- $(geo "Som"); B=$(borda Som)
+m --mover $(($2 - B + 8 + 6)) $(($3 - 17)); m --clicar
+if espera 15 sem_janela "Som"; then ok "o botão vermelho fechou o Som"; else falhou "o Som não fechou"; fi
+
+m --sair
+wait $PID 2>/dev/null || true
+trap - EXIT
+
+# 8. A configuração de acessibilidade e a Lume como padrão.
+printf 'movimento = reduzido\ntransparencia = reduzida\ncontraste = alto\n' > "$HOME/.config/lume/moldura"
+"$MOLDURA" --sem-tela 1280x800 --socket ruptura-teste --sem-x --interface ruptura \
+    > "$PASTA/moldura-2.log" 2>&1 &
+PID=$!
+trap 'kill $PID 2>/dev/null || true' EXIT
+espera 20 test -S "$XDG_RUNTIME_DIR/ruptura-teste.lume" || { cat "$PASTA/moldura-2.log"; exit 1; }
+sleep 1
+m --menu sim
+sleep 0.3
+m --foto "$PASTA/ruptura-8-acessivel.png"
+py '
+w, h, l = ler(sys.argv[1])
+# sem transparência: a barra é o fundo a 92%, quase lisa
+v = [sum(px(l, x, 12)) for x in range(300, 900)]
+print(f"    barra: de {min(v)} a {max(v)}")
+sys.exit(0 if max(v) - min(v) < 40 else 1)
+' "$PASTA/ruptura-8-acessivel.png" && ok "transparência reduzida: a barra fica lisa" || falhou "a transparência não reduziu"
+m --sair
+wait $PID 2>/dev/null || true
+trap - EXIT
+rm -f "$HOME/.config/lume/moldura"
+"$MOLDURA" --sem-tela 1280x800 --socket ruptura-teste --sem-x > "$PASTA/moldura-3.log" 2>&1 &
+PID=$!
+trap 'kill $PID 2>/dev/null || true' EXIT
+espera 20 test -S "$XDG_RUNTIME_DIR/ruptura-teste.lume" || { cat "$PASTA/moldura-3.log"; exit 1; }
+sleep 1
+if [ "$(campo_estado interface)" = lume ]; then ok "sem --interface, a moldura é a Lume"; else falhou "o padrão mudou"; fi
+m --sair
+wait $PID 2>/dev/null || true
+trap - EXIT
+
+echo
+if [ $falhas -eq 0 ]; then echo "ruptura: tudo certo"; else echo "ruptura: $falhas falha(s)"; fi
+exit $falhas

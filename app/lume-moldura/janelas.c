@@ -102,7 +102,8 @@ int
 janelas_abas(const struct janela *j, int *largura_aba)
 {
 	int n = j->pilha ? j->pilha->n : 1;
-	int util = janelas_largura(j) - 3 * BARRA;
+	int x0 = ruptura_abas_x0(j->m);
+	int util = x0 > 0 ? janelas_largura(j) - 2 * x0 : janelas_largura(j) - 3 * BARRA;
 	if (util < 40)
 		util = 40;
 	int w = util / n;
@@ -648,6 +649,8 @@ painel_visivel(struct moldura *m)
 static bool
 no_painel(struct moldura *m, double x, double y)
 {
+	if (m->r != NULL)
+		return ruptura_em(m, x, y);
 	return y < PAINEL && x < telas_painel_w(m) && painel_visivel(m);
 }
 
@@ -708,8 +711,8 @@ janelas_sup_em(struct moldura *m, double x, double y, double *ox, double *oy)
 	if ((s = menus_em(m, true, x, y, ox, oy)) != NULL ||
 	    (s = camadas_em(m, C_CIMA, x, y, ox, oy)) != NULL)
 		return s;
-	if (m->menu_aberto && x >= MENU_X && x < MENU_X + MENU_W && y >= PAINEL &&
-	    y < PAINEL + janelas_menu_altura(m))
+	if (m->r != NULL ? ruptura_paineis_em(m, x, y) : (m->menu_aberto && x >= MENU_X &&
+	    x < MENU_X + MENU_W && y >= PAINEL && y < PAINEL + janelas_menu_altura(m)))
 		return NULL;
 	struct xjan *xj;
 	wl_list_for_each_reverse(xj, &m->xjans, link) {
@@ -900,6 +903,8 @@ janelas_bloquear(struct moldura *m)
 	}
 	if (m->menu_aberto)
 		janelas_menu(m, false);
+	if (m->r != NULL)
+		ruptura_fechar_menus(m);
 }
 
 /* --- cliques -------------------------------------------------------------- */
@@ -1017,12 +1022,22 @@ janelas_clique(struct moldura *m, uint32_t botao, bool apertou)
 	struct camada *c = s != NULL ? camada_de(m, s) : NULL;
 	if (c != NULL && c->e.nivel == C_CIMA)
 		return false;
-	if (clique_menu(m, apertou))
-		return true;
-	if (c != NULL)
-		return false;
-	if (clique_painel(m, apertou))
-		return true;
+	if (m->r != NULL) {
+		/* A Ruptura: o Início e os menus da barra fecham com um clique
+		 * fora; a barra, a doca e os widgets ficam abaixo das camadas top. */
+		if ((c == NULL || c->e.nivel < C_TOPO || ruptura_paineis_abertos(m)) &&
+		    ruptura_clique(m, botao, apertou))
+			return true;
+		if (c != NULL)
+			return false;
+	} else {
+		if (clique_menu(m, apertou))
+			return true;
+		if (c != NULL)
+			return false;
+		if (clique_painel(m, apertou))
+			return true;
+	}
 	struct janela *j = janela_em(m, m->px, m->py, &moldura);
 	if (j == NULL) {
 		if (apertou)
@@ -1049,8 +1064,15 @@ janelas_clique(struct moldura *m, uint32_t botao, bool apertou)
 			janelas_redim_inicio(m, j, bordas);
 		return true;
 	}
+	if (m->r != NULL && ruptura_clique_titulo(m, j, botao))
+		return true;
 	int bx = (int)(m->px - j->x), w = janelas_largura(j);
-	if (botao == BTN_ESQ && bx >= w - BARRA) {
+	if (m->r != NULL) {
+		/* Os botões ficam à esquerda (ruptura.c); as abas, depois deles. */
+		bx -= ruptura_abas_x0(m);
+		if (bx < 0)
+			bx = 0;
+	} else if (botao == BTN_ESQ && bx >= w - BARRA) {
 		fechar(j);
 		return true;
 	}
@@ -1257,7 +1279,8 @@ void
 janelas_menu_filtrar(struct moldura *m)
 {
 	m->nvistos = 0;
-	for (int i = 0; i < m->nprogs && m->nvistos < MENU_ITENS; i++)
+	int max = m->r != NULL ? 24 : MENU_ITENS;
+	for (int i = 0; i < m->nprogs && m->nvistos < max; i++)
 		if (contem(m->progs[i].nome, m->filtro))
 			m->vistos[m->nvistos++] = i;
 	if (m->sel >= m->nvistos)
@@ -1347,7 +1370,7 @@ static void
 ler_desktop(struct moldura *m, const char *caminho, int *cap)
 {
 	FILE *f = fopen(caminho, "r");
-	char linha[1024], nome[128] = "", nome_pt[128] = "", exec[512] = "";
+	char linha[1024], nome[128] = "", nome_pt[128] = "", exec[512] = "", classe[96] = "";
 	bool entrada = false, esconder = false, aplicativo = false, terminal = false;
 
 	if (f == NULL)
@@ -1377,6 +1400,8 @@ ler_desktop(struct moldura *m, const char *caminho, int *cap)
 			aplicativo = strcmp(v, "Application") == 0;
 		else if (strcmp(linha, "Terminal") == 0)
 			terminal = strcmp(v, "true") == 0;
+		else if (strcmp(linha, "StartupWMClass") == 0)
+			snprintf(classe, sizeof(classe), "%s", v);
 	}
 	fclose(f);
 	if (esconder || !aplicativo || terminal || !exec[0] || !(nome[0] || nome_pt[0]))
@@ -1394,6 +1419,12 @@ ler_desktop(struct moldura *m, const char *caminho, int *cap)
 	}
 	snprintf(m->progs[m->nprogs].nome, sizeof(m->progs[0].nome), "%s", n);
 	snprintf(m->progs[m->nprogs].exec, sizeof(m->progs[0].exec), "%s", exec);
+	snprintf(m->progs[m->nprogs].classe, sizeof(m->progs[0].classe), "%s", classe);
+	const char *base = strrchr(caminho, '/');
+	snprintf(m->progs[m->nprogs].id, sizeof(m->progs[0].id), "%s", base ? base + 1 : caminho);
+	char *ponto = strstr(m->progs[m->nprogs].id, ".desktop");
+	if (ponto != NULL)
+		*ponto = '\0';
 	tirar_codigos(m->progs[m->nprogs].exec);
 	m->nprogs++;
 }
