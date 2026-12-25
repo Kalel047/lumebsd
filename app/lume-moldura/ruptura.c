@@ -128,7 +128,11 @@ static const char FS_FORMA[] = GLSL
     "uniform vec3 fundo;\n"
     "uniform vec4 embaixo[8];\n"
     "uniform int nembaixo;\n"
-    "uniform float opac;\n"		/* a abertura do painel (o esmaecer) */
+    "uniform float opac;\n"
+    /* sobre outra janela, o vidro com texto não pode ficar ralo: a tinta
+     * mínima ali (o painel inteiro, ou só acima do corte) */
+    "uniform float sobre_min;\n"
+    "uniform float sobre_min_topo;\n"		/* a abertura do painel (o esmaecer) */
     "in vec2 vPos;\n"
     "out vec4 saida;\n"
     "float caixa_d(vec2 p, vec4 c, float r) {\n"
@@ -167,6 +171,7 @@ static const char FS_FORMA[] = GLSL
     "            vec4 e = embaixo[i];\n"
     "            if (p.x >= e.x && p.x < e.x + e.z && p.y >= e.y && p.y < e.y + e.w) sobre_janela = true;\n"
     "        }\n"
+    "        if (sobre_janela) t = max(t, p.y < corte ? max(sobre_min, sobre_min_topo) : sobre_min);\n"
     "        if (desfoque == 1 && !sobre_janela) {\n"
     "            vec2 uv = vec2((p.x - telaR.x) / telaR.z, 1.0 - (p.y - telaR.y) / telaR.w);\n"
     "            vec3 f = texture(papel, uv).rgb;\n"
@@ -464,6 +469,7 @@ struct forma {
 	float sombra;
 	float seg[4], largura;
 	int desfoque;
+	float sobre_min, sobre_min_topo;
 	const float *embaixo;
 	int nembaixo;
 };
@@ -502,6 +508,8 @@ forma(struct moldura *m, const struct forma *f)
 	glUniform3fv(glGetUniformLocation(p, "fundo"), 1, FUNDO);
 	glUniform1i(glGetUniformLocation(p, "desfoque"), f->desfoque && !m->menos_transparencia);
 	glUniform1i(glGetUniformLocation(p, "nembaixo"), f->nembaixo);
+	glUniform1f(glGetUniformLocation(p, "sobre_min"), f->sobre_min);
+	glUniform1f(glGetUniformLocation(p, "sobre_min_topo"), f->sobre_min_topo);
 	if (f->nembaixo > 0)
 		glUniform4fv(glGetUniformLocation(p, "embaixo"), f->nembaixo, f->embaixo);
 	if (tela_atual != NULL)
@@ -546,7 +554,8 @@ vidro(struct moldura *m, float x, float y, float w, float h, float raio, float t
 	struct forma f = { .x = x, .y = y, .w = w, .h = h, .raio = raio, .modo = 1,
 		.tinta = m->menos_transparencia ? 0.92f : tinta, .brilho = 1,
 		.borda = { 1, 1, 1, 0.42f }, .fio = { 1, 1, 1, 0.65f * 0.5f },
-		.desfoque = 1, .embaixo = embaixo, .nembaixo = nembaixo };
+		.desfoque = 1, .embaixo = embaixo, .nembaixo = nembaixo,
+		.sobre_min = tinta >= A_VIDRO_TEXTO ? 0.90f : 0 };
 	forma(m, &f);
 }
 
@@ -1663,7 +1672,7 @@ desenhar_janela(struct moldura *m, struct janela *j, const float *embaixo, int n
 			.modo = 1, .tinta = m->menos_transparencia ? 0.92f : A_VIDRO_JANELA,
 			.tinta2 = m->menos_transparencia ? 0.92f : A_VIDRO_TEXTO, .corte = (float)j->y,
 			.brilho = 1, .borda = { 1, 1, 1, 0.42f }, .fio = { 1, 1, 1, 0.65f * 0.5f },
-			.desfoque = 1, .embaixo = embaixo, .nembaixo = nembaixo };
+			.desfoque = 1, .embaixo = embaixo, .nembaixo = nembaixo, .sobre_min_topo = 0.88f };
 		forma(m, &f);
 		struct rtex t = { .tex = j->barra_tex, .w = m->w, .h = BARRA };
 		if (j->barra_tex)

@@ -1,5 +1,7 @@
 # A Ruptura
 
+![A área de trabalho da Ruptura](capturas/ruptura-area-de-trabalho.png)
+
 A Ruptura é a segunda interface do LumeBSD: um desktop de vidro escuro com
 poucos traços do modernismo brasileiro, ao lado da interface Lume (o papel e
 a tinta do e-ink). As duas aparecem na tela de login, como sessões a mais, e
@@ -66,6 +68,8 @@ leva as mesmas ideias, escritas de novo aqui:
 - **Tela cheia:** com um jogo ou vídeo em tela cheia, a barra, a doca e os
   widgets saem, e os widgets param de ler o sistema.
 
+![O Início](capturas/ruptura-inicio.png)
+
 ## Configuração
 
 Em `~/.config/lume/moldura` (ou `/etc/lume/moldura`):
@@ -104,6 +108,7 @@ transparência reduzida e a Lume como padrão. As fotos vão como artefato
 - Escolher outro papel de parede.
 - Embutir a Archivo (licença OFL) na imagem, para não cair na IBM Plex.
 - A animação de minimizar em direção à doca.
-- Bloquear sem programa externo: espera a tela de bloqueio do servidor
-  (ext-session-lock, na 4.0).
+- Um programa de bloqueio do LumeBSD: o servidor já tem a tela de bloqueio
+  (ext-session-lock, na 4.0), mas Bloquear precisa de um programa que a
+  desenhe (o swaylock serve; sem ele, o botão fica apagado).
 - Um quadro direto para a tela em tela cheia (scanout direto, na 4.0).
