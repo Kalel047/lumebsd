@@ -2037,6 +2037,13 @@ doca_em(struct moldura *m, double x, double y)
 	return -1;
 }
 
+void
+ruptura_fechar_menus(struct moldura *m)
+{
+	m->r->menu = MB_NENHUM;
+	m->r->confirmar = false;
+}
+
 bool
 ruptura_paineis_abertos(struct moldura *m)
 {

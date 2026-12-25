@@ -903,6 +903,8 @@ janelas_bloquear(struct moldura *m)
 	}
 	if (m->menu_aberto)
 		janelas_menu(m, false);
+	if (m->r != NULL)
+		ruptura_fechar_menus(m);
 }
 
 /* --- cliques -------------------------------------------------------------- */

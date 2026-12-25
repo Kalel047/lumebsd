@@ -820,6 +820,7 @@ void ruptura_area(const struct moldura *m, int t, int *x, int *y, int *w, int *h
 bool ruptura_em(struct moldura *m, double x, double y);
 /* O Início ou um menu da barra está aberto (e o ponto está nele)? */
 bool ruptura_paineis_abertos(struct moldura *m);
+void ruptura_fechar_menus(struct moldura *m);
 bool ruptura_paineis_em(struct moldura *m, double x, double y);
 bool ruptura_clique(struct moldura *m, uint32_t botao, bool apertou);
 /* Um clique na barra de título de uma janela (os botões à esquerda). */
