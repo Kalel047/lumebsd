@@ -55,9 +55,19 @@
 #     cópias das telas batem pixel a pixel com uma foto do controle; e um
 #     cliente "da caixa" (o pid dele em LUME_MOLDURA_TESTE_CAIXA) não vê os
 #     globais sensíveis nem consegue o bind deles;
+#   - as formas do cursor e o tema de cursores, pelo tests/cursor-cliente.c
+#     e o tema de mentira do tests/xcursor-contas: a moldura usa o tema (a
+#     seta comum, a mão no painel, a seta de redimensionar na borda), o
+#     wp_cursor_shape_manager_v1 (o serial do enter, o nome antigo do tema,
+#     o arquivo estragado e a forma que falta caem na seta, a animação, o
+#     set_cursor depois, o aparelho inerte, invalid_shape), as cores nas
+#     fotos, o tamanho 48 na escala 2 e com XCURSOR_SIZE.
+#
+# As seções 1 a 16 rodam sem tema de cursores (XCURSOR_THEME=nenhum): a
+# seta da moldura, que as fotos e a captura conferem.
 #
 #   sh tests/moldura.sh LUME-MOLDURA PASTA LUME-PAGINAS LUME-SOM [DMABUF-CLIENTE [TELAS-CLIENTE
-#       [OCIOSO-CLIENTE [CAMADAS-CLIENTE [CAPTURA-CLIENTE]]]]]
+#       [OCIOSO-CLIENTE [CAMADAS-CLIENTE [CAPTURA-CLIENTE [XCURSOR-CONTAS CURSOR-CLIENTE]]]]]]
 set -eu
 
 MOLDURA=$(realpath "$1"); PASTA=$2; PAGINAS=$(realpath "$3"); SOM=$(realpath "$4")
@@ -66,6 +76,8 @@ TELAS=${6:+$(realpath "$6")}
 OCIOSO=${7:+$(realpath "$7")}
 CAMADAS=${8:+$(realpath "$8")}
 CAPTURA=${9:+$(realpath "$9")}
+XCURSOR=${10:+$(realpath "${10}")}
+CURSOR=${11:+$(realpath "${11}")}
 mkdir -p "$PASTA"
 PASTA=$(realpath "$PASTA")
 export XDG_RUNTIME_DIR="$PASTA/rt"
@@ -73,6 +85,8 @@ rm -rf "$XDG_RUNTIME_DIR"
 mkdir -m 700 "$XDG_RUNTIME_DIR"
 export WAYLAND_DISPLAY=lume-teste
 export LIBGL_ALWAYS_SOFTWARE=1
+# Sem tema de cursores (a seção 17 escolhe o dela).
+export XCURSOR_THEME=nenhum
 falhas=0
 
 ok()    { echo "  ok    $*"; }
@@ -640,6 +654,117 @@ if [ -n "$CAPTURA" ]; then
 	else
 		grep '^  ' "$PASTA/captura-caixa.log" || cat "$PASTA/captura-caixa.log"
 		falhou "o captura-cliente --caixa"
+	fi
+	m --sair
+	espera 10 sh -c "! kill -0 $PID 2>/dev/null" || true
+	trap - EXIT
+fi
+
+# 17. As formas do cursor e o tema de cursores (wp_cursor_shape_manager_v1,
+# o leitor de XCursor): o tema de mentira em $HOME/.icons, escolhido pela
+# configuração (tema_cursor, tamanho_cursor).
+# cor_em FOTO X Y: "R G B" do ponto.
+cor_em() { pixel "$1" "$2" "$3"; }
+if [ -n "$CURSOR" ] && [ -n "$XCURSOR" ]; then
+	C="$PASTA/casa-cursor"
+	rm -rf "$C"
+	mkdir -p "$C/.config/lume" "$C/.icons"
+	"$XCURSOR" --tema "$C/.icons" > /dev/null
+	printf 'tema_cursor = lume-teste\ntamanho_cursor = 24\n' > "$C/.config/lume/moldura"
+	export WAYLAND_DISPLAY=lume-teste-cursor
+	HOME="$C" "$MOLDURA" --sem-tela 1280x800 --sem-x --socket lume-teste-cursor \
+	    > "$PASTA/moldura-cursor.log" 2>&1 &
+	PID=$!
+	trap 'kill $PID 2>/dev/null || true' EXIT
+	espera 20 test -S "$XDG_RUNTIME_DIR/lume-teste-cursor.lume" || { cat "$PASTA/moldura-cursor.log"; exit 1; }
+	if timeout 120 "$CURSOR" "$PASTA" > "$PASTA/cursor-cliente.log" 2>&1; then
+		grep '^  ' "$PASTA/cursor-cliente.log"
+	else
+		grep '^  ' "$PASTA/cursor-cliente.log" || cat "$PASTA/cursor-cliente.log"
+		falhou "o cursor-cliente"
+	fi
+	# As cores nas fotos (o ponto quente: default em 1,1; text e wait no
+	# meio, 12,12; a seta da moldura em 1,1).
+	lugar() { sed -n "s/^$1 //p" "$PASTA/cursor-fotos.txt"; }
+	if set -- $(lugar cursor-moldura.png) && [ "$(cor_em "$PASTA/cursor-moldura.png" $(($1 + 5)) $(($2 + 5)))" = "192 48 32" ]; then
+		ok "a foto: a seta default do tema (c03020, o tamanho 24)"
+	else
+		falhou "a foto da seta default do tema ($(cor_em "$PASTA/cursor-moldura.png" $(($1 + 5)) $(($2 + 5))))"
+	fi
+	if set -- $(lugar cursor-texto.png) && [ "$(cor_em "$PASTA/cursor-texto.png" $(($1 + 3)) $(($2 + 3)))" = "128 64 160" ]; then
+		ok "a foto: o text do tema (8040a0) no ponto quente do meio"
+	else
+		falhou "a foto do text ($(cor_em "$PASTA/cursor-texto.png" $(($1 + 3)) $(($2 + 3))))"
+	fi
+	set -- $(lugar cursor-seta.png)
+	r=$(cor_em "$PASTA/cursor-seta.png" $(($1 + 4)) $(($2 + 8)))
+	if [ "$(echo "$r" | awk '{ print ($1 < 80 && $2 < 80 && $3 < 80) }')" = 1 ]; then
+		ok "a foto: a forma que falta cai na seta da moldura ($r)"
+	else
+		falhou "a foto da seta da moldura ($r)"
+	fi
+	cores=""
+	for i in 0 1 2 3 4 5; do
+		set -- $(lugar "cursor-anim-$i.png")
+		cores="$cores
+$(cor_em "$PASTA/cursor-anim-$i.png" $(($1 + 3)) $(($2 + 3)))"
+	done
+	n=$(echo "$cores" | grep -c -x -e '255 0 0' -e '0 255 0' -e '0 0 255' || true)
+	d=$(echo "$cores" | grep -x -e '255 0 0' -e '0 255 0' -e '0 0 255' | sort -u | wc -l)
+	if [ "$n" -eq 6 ] && [ "$d" -ge 2 ]; then
+		ok "a animação: as 6 fotos mostram quadros do wait, $d cores diferentes"
+	else
+		falhou "a animação: $n fotos com quadros, $d cores:$(echo "$cores" | tr '\n' ',')"
+	fi
+	m --sair
+	espera 10 sh -c "! kill -0 $PID 2>/dev/null" || true
+
+	# A escala 2: o tamanho nominal mais perto de 24 x 2 é o 48 (verde).
+	HOME="$C" "$MOLDURA" --sem-tela 1280x800@2 --sem-x --socket lume-teste-cursor \
+	    > "$PASTA/moldura-cursor2.log" 2>&1 &
+	PID=$!
+	espera 20 test -S "$XDG_RUNTIME_DIR/lume-teste-cursor.lume" || { cat "$PASTA/moldura-cursor2.log"; exit 1; }
+	m --mover 300 300 > /dev/null
+	sleep 0.3
+	m --foto "$PASTA/cursor-escala2.png" > /dev/null
+	r=$(cor_em "$PASTA/cursor-escala2.png" 610 610)
+	if [ "$r" = "48 160 64" ]; then
+		ok "na escala 2, a imagem de 48 do tema (30a040)"
+	else
+		falhou "na escala 2, a cor do cursor ($r; esperava a de 48, 48 160 64)"
+	fi
+	m --sair
+	espera 10 sh -c "! kill -0 $PID 2>/dev/null" || true
+
+	# Sem as chaves: XCURSOR_THEME e XCURSOR_SIZE (48, na escala 1).
+	rm "$C/.config/lume/moldura"
+	HOME="$C" XCURSOR_THEME=lume-teste XCURSOR_SIZE=48 "$MOLDURA" --sem-tela 1280x800 --sem-x \
+	    --socket lume-teste-cursor > "$PASTA/moldura-cursor3.log" 2>&1 &
+	PID=$!
+	espera 20 test -S "$XDG_RUNTIME_DIR/lume-teste-cursor.lume" || { cat "$PASTA/moldura-cursor3.log"; exit 1; }
+	m --mover 600 500 > /dev/null
+	sleep 0.3
+	m --foto "$PASTA/cursor-variaveis.png" > /dev/null
+	r=$(cor_em "$PASTA/cursor-variaveis.png" 620 520)
+	f=$(campo_estado cursor_forma)
+	if [ "$r" = "48 160 64" ] && [ "$f" = default ]; then
+		ok "sem a configuração, XCURSOR_THEME e XCURSOR_SIZE=48: a imagem de 48"
+	else
+		falhou "XCURSOR_THEME e XCURSOR_SIZE ($r, cursor_forma=$f)"
+	fi
+	m --sair
+	espera 10 sh -c "! kill -0 $PID 2>/dev/null" || true
+
+	# Um tema que não existe: a seta da moldura, com um aviso.
+	printf 'tema_cursor = nao-existe\n' > "$C/.config/lume/moldura"
+	HOME="$C" "$MOLDURA" --sem-tela 1280x800 --sem-x --socket lume-teste-cursor \
+	    > "$PASTA/moldura-cursor4.log" 2>&1 &
+	PID=$!
+	espera 20 test -S "$XDG_RUNTIME_DIR/lume-teste-cursor.lume" || { cat "$PASTA/moldura-cursor4.log"; exit 1; }
+	if [ "$(campo_estado cursor_forma)" = seta ] && grep -q 'nao-existe' "$PASTA/moldura-cursor4.log"; then
+		ok "um tema que não existe: a seta da moldura (cursor_forma=seta) e o aviso"
+	else
+		falhou "o tema que não existe (cursor_forma=$(campo_estado cursor_forma))"
 	fi
 	m --sair
 	espera 10 sh -c "! kill -0 $PID 2>/dev/null" || true

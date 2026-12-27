@@ -315,6 +315,11 @@ jobs:
           cc -std=c11 -O2 -Wall -Wextra -Werror -Iapp/lume-moldura \
               -o cursor-contas tests/cursor-contas.c -lm
           ./cursor-contas
+          # O leitor de XCursor (xcursor-contas.h): o teste de unidade, e o
+          # mesmo programa escreve o tema de mentira da seção 17
+          cc -std=c11 -O2 -Wall -Wextra -Werror -Iapp/lume-moldura \
+              -o xcursor-contas tests/xcursor-contas.c
+          ./xcursor-contas
           for a in lume-paginas lume-som; do
             l=; [ $a = lume-paginas ] && l=-lz
             g++ -std=c++17 -O1 -fPIC $(pkg-config --cflags Qt6Widgets) app/$a/main.cpp \
@@ -323,13 +328,13 @@ jobs:
           # Os clientes de teste: o do dmabuf (o llvmpipe importa um memfd), o
           # das telas (dois monitores, a escala fracionária e o viewporter), o
           # da ociosidade (wp_presentation, ext-idle-notify e idle-inhibit), o
-          # da tela de bloqueio e das camadas (ext-session-lock e layer-shell) e
+          # da tela de bloqueio e das camadas (ext-session-lock e layer-shell),
           # o da captura (ext-image-copy-capture, ext-image-capture-source e
-          # ext-foreign-toplevel-list)
+          # ext-foreign-toplevel-list) e o das formas do cursor (cursor-shape)
           for x in xdg-shell linux-dmabuf-v1 viewporter fractional-scale-v1 xdg-output-unstable-v1 \
               presentation-time ext-idle-notify-v1 idle-inhibit-unstable-v1 ext-session-lock-v1 \
               wlr-layer-shell-unstable-v1 ext-foreign-toplevel-list-v1 ext-image-capture-source-v1 \
-              ext-image-copy-capture-v1; do
+              ext-image-copy-capture-v1 cursor-shape-v1; do
             wayland-scanner client-header app/lume-moldura/protocolos/$x.xml $G/$x-client-protocol.h
             wayland-scanner private-code app/lume-moldura/protocolos/$x.xml $G/$x-client.c
           done
@@ -348,8 +353,11 @@ jobs:
               $G/xdg-shell-client.c $G/ext-session-lock-v1-client.c \
               $G/ext-foreign-toplevel-list-v1-client.c $G/ext-image-capture-source-v1-client.c \
               $G/ext-image-copy-capture-v1-client.c -lwayland-client
+          cc -O2 -Wall -Wextra -Werror -I$G -o cursor-cliente tests/cursor-cliente.c \
+              $G/xdg-shell-client.c $G/cursor-shape-v1-client.c -lwayland-client
           sh tests/moldura.sh ./lume-moldura moldura-teste ./lume-paginas ./lume-som ./dmabuf-cliente \
-              ./telas-cliente ./ocioso-cliente ./camadas-cliente ./captura-cliente
+              ./telas-cliente ./ocioso-cliente ./camadas-cliente ./captura-cliente ./xcursor-contas \
+              ./cursor-cliente
 
       - uses: actions/upload-artifact@v4
         if: matrix.base == 'fixado'
