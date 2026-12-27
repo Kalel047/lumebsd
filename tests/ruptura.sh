@@ -20,12 +20,20 @@
 #     na sessão seguinte; sem bateria, o widget diz que não há;
 #   - a configuração movimento = reduzido, transparencia = reduzida e
 #     contraste = alto é lida (o estado mostra);
-#   - sem --interface, a moldura continua a Lume.
+#   - sem --interface, a moldura continua a Lume;
+#   - o cursor na Ruptura (com o XCURSOR-CONTAS, o tema de mentira dele): o
+#     mesmo tema e as mesmas formas da Lume, a seta no vidro e no vazio, a
+#     mão no que se clica (a marca da barra, a doca, um programa do Início,
+#     os botões da barra de título) e as cores nas fotos.
 #
-#   sh tests/ruptura.sh LUME-MOLDURA PASTA LUME-PAGINAS LUME-SOM
+# As seções 1 a 8 rodam sem tema de cursores (XCURSOR_THEME=nenhum): a seta
+# da moldura, como no tests/moldura.sh.
+#
+#   sh tests/ruptura.sh LUME-MOLDURA PASTA LUME-PAGINAS LUME-SOM [XCURSOR-CONTAS]
 set -eu
 
 MOLDURA=$(realpath "$1"); PASTA=$2; PAGINAS=$(realpath "$3"); SOM=$(realpath "$4")
+XCURSOR=${5:+$(realpath "$5")}
 mkdir -p "$PASTA"
 PASTA=$(realpath "$PASTA")
 export XDG_RUNTIME_DIR="$PASTA/rt"
@@ -33,6 +41,8 @@ rm -rf "$XDG_RUNTIME_DIR"
 mkdir -m 700 "$XDG_RUNTIME_DIR"
 export WAYLAND_DISPLAY=ruptura-teste
 export LIBGL_ALWAYS_SOFTWARE=1
+# Sem tema de cursores (a seção 9 escolhe o dela).
+export XCURSOR_THEME=nenhum
 export HOME="$PASTA/casa"
 mkdir -p "$HOME/.config/lume"
 rm -f "$HOME/.config/lume/ruptura-widgets"
@@ -349,6 +359,76 @@ if [ "$(campo_estado interface)" = lume ]; then ok "sem --interface, a moldura �
 m --sair
 wait $PID 2>/dev/null || true
 trap - EXIT
+
+# 9. O cursor na Ruptura: o tema de mentira em $HOME/.icons, escolhido pela
+# configuração, como na seção 17 do tests/moldura.sh. A Ruptura não tem
+# cursor próprio: o passo 5 do desenho pinta o do tema por cima da cena
+# dela (ou o plano da placa o mostra), e ela só diz a forma sobre as peças.
+if [ -n "$XCURSOR" ]; then
+	unset XCURSOR_THEME
+	rm -rf "$HOME/.icons"
+	"$XCURSOR" --tema "$HOME/.icons" > /dev/null
+	printf 'tema_cursor = lume-teste\ntamanho_cursor = 24\n' > "$HOME/.config/lume/moldura"
+	"$MOLDURA" --sem-tela 1440x900 --socket ruptura-teste --sem-x --interface ruptura \
+	    > "$PASTA/moldura-4.log" 2>&1 &
+	PID=$!
+	trap 'kill $PID 2>/dev/null || true' EXIT
+	espera 20 test -S "$XDG_RUNTIME_DIR/ruptura-teste.lume" || { cat "$PASTA/moldura-4.log"; exit 1; }
+	sleep 1
+	# forma X Y NOME [FOTO R G B]: o ponteiro em X,Y mostra a forma NOME do
+	# tema; com FOTO, a cor do cursor a 5 px da ponta (o default tem a ponta
+	# em 1,1 e o pointer em 3,2: os dois cobrem esse ponto).
+	forma() {
+		m --mover "$1" "$2"
+		sleep 0.3
+		f=$(campo_estado cursor_forma)
+		if [ -z "${4:-}" ]; then
+			if [ "$f" = "$3" ]; then ok "em $1,$2: $3"; else falhou "em $1,$2: cursor_forma=$f (esperava $3)"; fi
+			return
+		fi
+		m --foto "$PASTA/$4" > /dev/null
+		c=$(py "
+w, h, l = ler(sys.argv[1])
+print(*px(l, $1 + 5, $2 + 5))
+" "$PASTA/$4")
+		if [ "$f" = "$3" ] && [ "$c" = "$5 $6 $7" ]; then
+			ok "em $1,$2: $3, e a foto tem a cor dele ($c)"
+		else
+			falhou "em $1,$2: cursor_forma=$f, cor $c (esperava $3, $5 $6 $7)"
+		fi
+	}
+	if [ "$(campo_estado cursor)" != "" ]; then ok "o cursor da Ruptura: $(campo_estado cursor)"; else falhou "sem o modo do cursor no estado"; fi
+	echo "    a área de trabalho vazia, a marca da barra, o vidro da barra, a doca, o relógio:"
+	forma 600 450 default ruptura-12-cursor-seta.png 192 48 32
+	forma 18 16 pointer ruptura-13-cursor-mao.png 32 96 192
+	forma 700 16 default
+	set -- $(peca doca)
+	forma $(($1 + 13 + 24)) $(($2 + 33)) pointer
+	forma $(($1 + 4)) $(($2 + 4)) default
+	forma $((1440 - 16 - 125)) 88 default
+	echo "    o Início: um programa e o alto do vidro:"
+	m --menu sim
+	sleep 1
+	set -- $(peca inicio)
+	forma $(($1 + 20 + 10)) $(($2 + 116 + 10)) pointer
+	forma $(($1 + $3 / 2)) $(($2 + 30)) default
+	m --tecla esc
+	sleep 0.3
+	echo "    uma janela: os botões da barra de título e o meio dela:"
+	m --abrir "$PAGINAS"
+	if espera 30 tem_janela "Páginas"; then
+		sleep 2
+		set -- $(geo "Páginas"); B=$(borda Páginas)
+		forma $(($2 - B + 8 + 6)) $(($3 - 17)) pointer
+		forma $(($2 + $4 / 2)) $(($3 - 17)) default
+	else
+		falhou "o Páginas não abriu (seção 9)"
+	fi
+	m --sair
+	wait $PID 2>/dev/null || true
+	trap - EXIT
+	rm -f "$HOME/.config/lume/moldura"
+fi
 
 echo
 if [ $falhas -eq 0 ]; then echo "ruptura: tudo certo"; else echo "ruptura: $falhas falha(s)"; fi

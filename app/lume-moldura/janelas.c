@@ -773,8 +773,11 @@ janela_em(struct moldura *m, double x, double y, bool *moldura)
  *   - a captura que segue o cursor ou copia com ele (captura.c), mesmo
  *     com a tela bloqueada. As camadas são dos programas: o ponteiro
  *     sobre elas não muda o desenho da moldura.
- * Hoje nenhuma dessas peças muda de cor sob o ponteiro (o realce é o do
- * foco e o do teclado), mas são as que mudariam. */
+ * Na Lume, nenhuma dessas peças muda de cor sob o ponteiro (o realce é o
+ * do foco e o do teclado), mas são as que mudariam. Na Ruptura, mudam: os
+ * botões da barra de título mostram os símbolos e o item do menu da barra
+ * acende; e o "painel" dela é a barra, a doca, os widgets, o Início e os
+ * menus (no_painel pergunta a ruptura_em). */
 bool
 janelas_ponteiro_redesenha(struct moldura *m)
 {
@@ -993,8 +996,12 @@ janelas_forma(struct moldura *m)
 		return forma_das_bordas(m->bordas);
 	if (m->inter == I_MOVER || m->arrasto != NULL)
 		return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
-	/* O painel: a mão no botão do menu e nos itens das janelas. */
+	/* O painel: a mão no botão do menu e nos itens das janelas. Na
+	 * Ruptura, as peças dela (a barra, a doca, os widgets, o Início, os
+	 * menus) dizem a sua (ruptura_forma). */
 	if (no_painel(m, m->px, m->py)) {
+		if (m->r != NULL)
+			return ruptura_forma(m);
 		if (m->px < 140)
 			return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER;
 		struct item_painel itens[64];
@@ -1010,8 +1017,10 @@ janelas_forma(struct moldura *m)
 		return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
 	bool barra = tem_barra(j) && m->py >= j->y - BARRA && m->py < j->y &&
 	    m->px >= j->x && m->px < j->x + janelas_largura(j);
+	/* Na barra, a seta; na Ruptura, a mão nos três botões à esquerda. */
 	if (barra)
-		return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
+		return m->r != NULL && ruptura_no_botao(m, j) ? WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER :
+		    WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
 	return forma_das_bordas(bordas_em(j, m->px, m->py));
 }
 

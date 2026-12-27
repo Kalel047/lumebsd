@@ -962,5 +962,9 @@ bool ruptura_tecla(struct moldura *m, xkb_keysym_t sym, const char *utf8);
 int ruptura_abas_x0(const struct moldura *m);
 bool ruptura_tela_cheia(struct moldura *m, int t);
 int ruptura_estado(struct moldura *m, char *buf, size_t n);
+/* As formas do cursor: sobre as peças dela (a mão no que se clica) e nos
+ * botões da barra de título. */
+int ruptura_forma(struct moldura *m);
+bool ruptura_no_botao(struct moldura *m, const struct janela *j);
 
 #endif

@@ -51,6 +51,7 @@
 #include <wayland-server-core.h>
 
 #include "moldura.h"
+#include "cursor-shape-v1-protocol.h"
 
 /* --- os tokens do manual ----------------------------------------------------- */
 
@@ -2993,6 +2994,99 @@ ruptura_clique_titulo(struct moldura *m, struct janela *j, uint32_t botao)
 		}
 	}
 	return false;
+}
+
+/* --- as formas do cursor --------------------------------------------------- */
+
+/* O ponteiro está num dos três botões da barra de título (os mesmos
+ * quadrados de ruptura_clique_titulo)? */
+bool
+ruptura_no_botao(struct moldura *m, const struct janela *j)
+{
+	if (j == NULL || !j->ssd || j->cheia)
+		return false;
+	for (int k = 0; k < 3; k++) {
+		float cx, cy;
+		botao_centro(j, k, &cx, &cy);
+		if (fabs(m->px - cx) <= 10 && fabs(m->py - cy) <= 10)
+			return true;
+	}
+	return false;
+}
+
+/* A forma do cursor sobre as peças da Ruptura, para o tema (janelas_forma
+ * pergunta quando ruptura_em diz que o ponto é dela). A mão no que um
+ * clique faz alguma coisa, nas mesmas caixas e na mesma ordem de
+ * ruptura_clique: os ajustes da coluna, o menu da barra, o Início, a barra
+ * (a marca, Janela, Ajuda, o som e a rede), os ícones da doca e os widgets
+ * que abrem um programa. No resto (o vidro, os divisores, um widget que só
+ * mostra), a seta comum. */
+int
+ruptura_forma(struct moldura *m)
+{
+	struct ruptura *r = m->r;
+	const int seta = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
+	const int mao = WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER;
+	double x = m->px, y = m->py;
+	float a, b, c, d;
+
+	if (r->ajustes) {
+		ajustes_caixa(m, &a, &b, &c, &d);
+		if (dentro(x, y, a, b, c, d)) {
+			double px = x - a, py = y - b;
+			float pe = (float)ajustes_pe(), rb, pb;
+			ajustes_botoes(&rb, &pb);
+			if (dentro(px, py, pb, pe, 96, 28) || dentro(px, py, rb, pe, 150, 28))
+				return mao;
+			if (py < R_AJ_TOPO || py >= R_AJ_TOPO + W_N * R_AJ_LINHA)
+				return seta;
+			float ry, sobe, desce, chave;
+			ajustes_linha((int)((py - R_AJ_TOPO) / R_AJ_LINHA), &ry, &sobe, &desce, &chave);
+			return dentro(px, py, chave - 4, ry + 6, 48, 32) || dentro(px, py, sobe, ry + 8, 28, 28) ||
+			    dentro(px, py, desce, ry + 8, 28, 28) ? mao : seta;
+		}
+	}
+	if (r->menu != MB_NENHUM) {
+		menu_caixa(m, &a, &b, &c, &d);
+		if (dentro(x, y, a, b, c, d)) {
+			const char *it[4];
+			int i = (int)((y - b - 8) / R_MENU_ITEM);
+			return y >= b + 8 && i >= 0 && i < menu_itens(m, it) ? mao : seta;
+		}
+	}
+	if (m->menu_aberto) {
+		inicio_caixa(m, &a, &b, &c, &d);
+		if (dentro(x, y, a, b, c, d)) {
+			double px = x - a, py = y - b;
+			float bx[4], by, bw;
+			const char *rot[4];
+			int nb = inicio_botoes(m, bx, &by, &bw, rot);
+			for (int i = 0; i < nb; i++)
+				if (dentro(px, py, bx[i], by, bw, 28))
+					return mao;
+			if (r->confirmar || py < 116 || px < 20)
+				return seta;
+			int col = (int)((px - 20) / CELULA_W), lin = (int)((py - 116) / R_INICIO_CELULA);
+			return col < R_INICIO_COLS && lin * R_INICIO_COLS + col < m->nvistos ? mao : seta;
+		}
+	}
+	const struct tela *t = &m->telas[0];
+	if (!dentro(x, y, (float)t->lx, (float)t->ly, (float)t->lw, (float)t->lh) ||
+	    ruptura_tela_cheia(m, 0))
+		return seta;
+	if (y < t->ly + R_BARRA) {
+		double bx = x - t->lx;
+		bool na_marca = x < t->lx + 36;
+		bool no_janela = m->ativa != NULL && bx >= r->x_janela && bx < r->x_janela + r->w_janela;
+		bool no_resto = (bx >= r->x_ajuda && bx < r->x_ajuda + r->w_ajuda) ||
+		    (bx >= r->x_som && bx < r->x_som + 24) || (bx >= r->x_rede && bx < r->x_rede + 24);
+		return na_marca || no_janela || no_resto ? mao : seta;
+	}
+	int na_doca = doca_em(m, x, y);
+	if (na_doca > -2)
+		return na_doca >= 0 ? mao : seta;
+	int w = widget_em(m, x, y);
+	return w == W_DESEMPENHO || w == W_REDE ? mao : seta;
 }
 
 bool

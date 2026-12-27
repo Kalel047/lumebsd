@@ -359,8 +359,9 @@ jobs:
               ./telas-cliente ./ocioso-cliente ./camadas-cliente ./captura-cliente ./xcursor-contas \
               ./cursor-cliente
           # A Ruptura, a outra interface: a barra, a doca, os widgets, o
-          # Início, as molduras de vidro e os botões à esquerda (tests/ruptura.sh).
-          sh tests/ruptura.sh ./lume-moldura ruptura-teste ./lume-paginas ./lume-som
+          # Início, as molduras de vidro e os botões à esquerda; e o cursor
+          # nela (as formas com o tema de mentira do xcursor-contas).
+          sh tests/ruptura.sh ./lume-moldura ruptura-teste ./lume-paginas ./lume-som ./xcursor-contas
 
       - uses: actions/upload-artifact@v4
         if: matrix.base == 'fixado'
