@@ -305,8 +305,8 @@ O lume-moldura, o compositor Wayland do LumeBSD: C, sobre a libwayland-server,
 a libinput, o xkbcommon e o lume-motor (a biblioteca do motor vai junto, com a
 troca de quadros sem esperar). Os protocolos (app/lume-moldura/protocolos) viram
 código pelo wayland-scanner daqui. Vai para /usr/bin/lume-moldura, com o manual
-e a sessão da tela de login em /usr/share/lume/moldura (o \"lume tema
-integrar\" a instala).";
+e as duas sessões da tela de login (a Lume e a Ruptura) em /usr/share/lume/moldura
+(o \"lume tema integrar\" as instala).";
 
 fn compilar_moldura(base: &Path, pacotes: &Path, pasta: &Path) {
     let t = tmp();
@@ -376,13 +376,17 @@ pub fn moldura(args: &[String]) {
     let fonte = topo().join("app/lume-moldura");
     gzip(&fonte.join("lume-moldura.1"), &stage.join("usr/share/man/man1/lume-moldura.1.gz"));
     criar_pastas(stage.join(SESSAO_MOLDURA));
-    copiar(fonte.join("lume-moldura.desktop"), stage.join(SESSAO_MOLDURA).join("lume-moldura.desktop"));
-    let novas = vec![
+    // As duas sessões da tela de login: a Lume (o papel) e a Ruptura (o
+    // vidro escuro); o "lume tema" as liga em wayland-sessions.
+    let mut novas = vec![
         format!("./usr/bin/lume-moldura type=file {RAIZ} mode=0555 tags=package=lume"),
         format!("./usr/share/man/man1/lume-moldura.1.gz type=file {RAIZ} mode=0444 tags=package=lume"),
         format!("./{SESSAO_MOLDURA} type=dir {RAIZ} mode=0755 tags=package=lume"),
-        format!("./{SESSAO_MOLDURA}/lume-moldura.desktop type=file {RAIZ} mode=0444 tags=package=lume"),
     ];
+    for sessao in ["lume-moldura.desktop", "lume-ruptura.desktop"] {
+        copiar(fonte.join(sessao), stage.join(SESSAO_MOLDURA).join(sessao));
+        novas.push(format!("./{SESSAO_MOLDURA}/{sessao} type=file {RAIZ} mode=0444 tags=package=lume"));
+    }
     atualizar_build(&stage, &novas, None);
 }
 

@@ -126,7 +126,9 @@ area_inicial(const struct moldura *m, int t, int a[4], bool util)
 	a[1] = x->ly;
 	a[2] = x->lw;
 	a[3] = x->lh;
-	if (util && t == 0)
+	if (util && m->r != NULL)
+		ruptura_area(m, t, &a[0], &a[1], &a[2], &a[3]);	/* a barra, a doca e os widgets */
+	else if (util && t == 0)
 		reservar(a, B_CIMA, PAINEL);
 }
 
