@@ -52,7 +52,7 @@ eles criam, gerada por `ferramentas/montar fonte` e conferida no CI.
 | `app/comum/` | o que os apps dividem: `grafico.h` (os dados de um gráfico, o formato da área de transferência e o desenho), `grafico-arquivos.h` (o gráfico de verdade do Office, com a planilha embutida, e o do ODF, para gravar e ler), `replicante.h` (a mesa e a janela dos replicantes), `vinculo.h` (o gráfico vinculado à planilha) e `midia.h` (o anel, o protocolo e a biblioteca do servidor de mídia, sem Qt) |
 | `app/lume-midia/` | o servidor de mídia (o MediaKit): a thread de tempo real e o grafo de nós sobre o OSS |
 | `app/lume-som/` | a mesa de som: as faixas, o grafo (como o Cortex) e gravar |
-| `app/lume-moldura/` | o compositor Wayland (C): o protocolo, a libinput, o desenho com a tinta e a viscosidade, as molduras e as abas pelo lume-motor |
+| `app/lume-moldura/` | o compositor Wayland (C): o protocolo, a libinput, o desenho com a tinta e a viscosidade, as molduras e as abas pelo lume-motor, o horário dos quadros e a ociosidade |
 | `app/lume-mesa/` | a mesa dos replicantes: um processo por replicante, que volta se cair |
 | `app/lume-financas/` | as Finanças do LumeBSD (C++/Qt): juros, financiamento, projetos, inflação (SGS do Banco Central), regressão e o orçamento do mês; também na linha de comando |
 | `app/lume-mercados/` | os Mercados do LumeBSD (C++/Qt, com o QtNetwork): o terminal de mercados; `main.cpp` e as partes ao lado (`base.h` a rede, o gráfico e a configuração, `ws.h` um cliente de WebSocket, `dados.h` as cotações e as contas, `relcvm.h` o Formulário de Referência, `sec.h` a SEC, `telas1.h` a `telas6.h` as funções), o mapa (Natural Earth) e as relações entre empresas (`lume-mercados-relacoes.tsv`) |
@@ -937,6 +937,61 @@ soltar entre o X11 e o Wayland.
 - *O que falta:* monitores em placas diferentes (o PRIME, num híbrido com
   NVIDIA), em cima e embaixo, girados, e a tela que liga com a sessão
   aberta.
+
+**A 4.0, parte 1: o horário dos quadros, a ociosidade e o descanso.**
+
+- *O horário dos quadros* (`apresentacao.c`, `wp_presentation` v2): o
+  relógio é o `CLOCK_MONOTONIC`. Um `feedback` fica no estado pendente da
+  superfície e passa ao conteúdo atual no commit; o do conteúdo anterior,
+  que nenhum quadro desenhou, recebe `discarded`. Quando um quadro desenha
+  a superfície numa tela (dentro dela, não só na lista), o pedido vai para
+  a lista dos que esperam a troca de página. Com o DRM, o evento de flip
+  do `lume-motor` agora guarda a sequência, os segundos e os
+  microssegundos do vblank na `struct saida` (com vários monitores, os do
+  último CRTC que virou, quando o quadro termina); a moldura manda o
+  `sync_output` de cada `wl_output` do cliente na tela principal da
+  superfície (a do `enter`, ou a de maior área) e o `presented` com esse
+  horário, o refresh (1e9 / Hz da tela), a sequência e `vsync |
+  hw_clock | hw_completion` (sem `hw_clock` se o DRM não dá o horário no
+  relógio monotônico). Sem tela, e no primeiro quadro (que liga o modo),
+  o horário é o do relógio na hora do quadro, a sequência 0 e as flags 0.
+  Uma janela minimizada, outra aba ou fora das telas segura o pedido até
+  aparecer, receber outro commit ou morrer. Na troca de terminal, os que
+  esperavam a troca são descartados.
+- *A ociosidade* (`ocioso.c`): um relógio só, monotônico, desde a última
+  atividade (todo evento da libinput menos ligar e tirar um aparelho, e o
+  mouse e as teclas de mentira do controle). Um temporizador do laço só,
+  para o próximo vencimento. Com o DRM, depois de `apagar = N` minutos
+  (10 por padrão; 0 desliga) sem atividade e sem inibidor, os monitores
+  desligam pela propriedade `DPMS` do conector
+  (`drmModeConnectorSetProperty`); apagada, a moldura não desenha nem pede
+  troca de página (se uma troca está pendente, espera ela terminar). A
+  primeira atividade liga (`DPMS_ON`, o modo de novo e a tela inteira). Ao
+  sair para outro terminal, liga para ele; a volta conta como atividade.
+  Sem tela, só conta o tempo.
+- *As notificações* (`ext_idle_notifier_v1` v2): `idled` depois de
+  `timeout` ms sem atividade, contados da criação ou da última atividade;
+  `resumed` na primeira atividade depois. As comuns respeitam os
+  inibidores (enquanto um vale, não chega `idled`; um que aparece depois
+  do `idled` não muda nada); as de entrada (`get_input_idle_notification`)
+  os ignoram.
+- *Os inibidores* (`zwp_idle_inhibit_manager_v1` v1): um vale enquanto a
+  superfície está mapeada numa janela que aparece numa tela (não
+  minimizada, a aba da frente, dentro de alguma tela); as subsuperfícies e
+  os menus seguem a janela. A moldura confere a cada quadro (e quando um
+  inibidor nasce ou morre). Quando o último deixa de valer, a contagem das
+  notificações comuns e do apagar recomeça dali.
+- *O controle:* o `--estado` mostra `ocioso=<segundos>`, `apagada=sim|nao`
+  e `apagar=<minutos>`; `--ocioso S` (o pedido `ocioso S`) faz como se a
+  última atividade tivesse sido há S segundos (0: uma atividade agora).
+- *O teste* (`tests/ocioso-cliente.c`, na seção 14 do `tests/moldura.sh`):
+  o relógio, `presented` com o horário entre o commit e a chegada e o
+  refresh de 60 Hz, dois pedidos no mesmo commit com o mesmo horário,
+  `discarded` em dois commits seguidos; `idled` com `ocioso 61` e
+  `resumed` com `mover`; com o inibidor, a comum não fica ociosa e a de
+  entrada fica; sem ele, ou com a janela minimizada, a comum fica; a janela
+  minimizada segura o pedido, e o commit seguinte e a superfície destruída
+  o descartam. O DPMS de verdade só dá para conferir num monitor.
 
 ## O registro de serviços e a recuperação (2.8)
 

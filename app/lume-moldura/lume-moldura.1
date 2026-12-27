@@ -1,7 +1,7 @@
 .\"
 .\" SPDX-License-Identifier: BSD-2-Clause
 .\"
-.Dd December 21, 2026
+.Dd December 23, 2026
 .Dt LUME-MOLDURA 1
 .Os
 .Sh NAME
@@ -172,6 +172,44 @@ entram sem cópia, se a placa importa dmabuf
 .Pq Ev LUME_MOLDURA_SEM_DMABUF No desliga ;
 os outros desenham na memória
 .Pq wl_shm .
+.Ss A ociosidade e o horário dos quadros
+A moldura conta o tempo desde a última atividade: uma tecla, o mouse, a
+rolagem ou um toque.
+Depois de
+.Cm apagar
+minutos sem atividade
+.Pq 10 se a configuração não disser; 0 nunca apaga ,
+os monitores desligam
+.Pq a propriedade DPMS do conector ;
+apagada, a moldura não desenha.
+A primeira atividade liga a tela de novo, e a volta de outro terminal
+também.
+Sem tela
+.Pq Fl -sem-tela
+o tempo só é contado.
+.Pp
+Um programa que mostra um vídeo ou uma apresentação segura a tela ligada
+com um inibidor
+.Pq zwp_idle_inhibit_manager_v1 ,
+que vale enquanto a janela dele aparece numa tela: não minimizada, a aba
+da frente da pilha.
+Quando o último inibidor deixa de valer, a contagem recomeça dali.
+.Pp
+Os programas sabem quando a pessoa sai e volta
+.Pq ext_idle_notifier_v1 , versão 2 :
+um aviso depois de tantos milissegundos sem atividade, que respeita os
+inibidores, e outro quando ela volta; a notificação de entrada da versão
+2 conta só a atividade da pessoa e não olha os inibidores.
+Um bloqueio de tela ou um descanso de tela usa isso.
+.Pp
+Os tocadores de vídeo sabem quando cada quadro chegou à tela
+.Pq wp_presentation , versão 2 :
+o horário no relógio monotônico, o intervalo da tela e a sequência do
+vblank, da troca de página do DRM.
+O conteúdo que nenhum quadro mostrou
+.Pq substituído por outro commit, ou a janela fechou
+é descartado; o de uma janela minimizada ou de outra aba espera ela
+aparecer.
 .Ss Controle
 Com a sessão aberta, a mesma linha de comando conversa com ela (pelo
 socket
@@ -182,7 +220,17 @@ uma foto da tela
 .It Fl -janelas
 as janelas: id, app, título, lugar, tamanho e estado
 .It Fl -estado
-a tela, a saída, as janelas e o teclado
+a tela, a saída, as janelas, o teclado e a ociosidade:
+.Cm ocioso
+(os segundos desde a última atividade),
+.Cm apagada
+.Pq sim ou nao
+e
+.Cm apagar
+(os minutos da configuração)
+.It Fl -ocioso Ar SEGUNDOS
+para os testes: como se a última atividade tivesse sido há tantos
+segundos; 0 é uma atividade agora
 .It Fl -telas
 os monitores
 .It Fl -mover Ar X Y , Fl -clicar Op esq|dir|meio , Fl -apertar , Fl -soltar , Fl -rolar Ar N
@@ -227,7 +275,9 @@ os nomes saem em
 .Pq dia ou noite
 e
 .Cm cores
-(um app que fica com cor, pelo app_id; pode repetir)
+(um app que fica com cor, pelo app_id; pode repetir),
+.Cm apagar
+(os minutos sem atividade até desligar os monitores; 0 nunca)
 .It Pa /etc/lume/moldura
 o mesmo, para todos
 .El
@@ -241,6 +291,8 @@ próprio sobre o motor.
 No 2.9: o Xwayland, arrastar e soltar, a escala e os buffers da GPU.
 No 3.0, a fase 3: vários monitores, a escala de cada um e a escala
 fracionária.
+No 4.0: o horário dos quadros, a ociosidade, apagar a tela e os
+inibidores.
 .Sh BUGS
 Os monitores precisam estar na mesma placa de vídeo: num notebook com duas
 placas, um monitor ligado só na outra

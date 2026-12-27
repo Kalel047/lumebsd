@@ -163,6 +163,12 @@ ler_config(struct moldura *m, const char *caminho)
 			m->noite = strcmp(v, "noite") == 0;
 		else if (strcmp(k, "cores") == 0 && m->nexcecoes < 64)
 			snprintf(m->excecoes[m->nexcecoes++], 48, "%s", v);
+		else if (strcmp(k, "apagar") == 0) {
+			/* Minutos sem atividade até apagar a tela; 0: nunca. */
+			m->apagar = atoi(v);
+			if (m->apagar < 0)
+				m->apagar = 0;
+		}
 	}
 	fclose(f);
 }
@@ -176,6 +182,7 @@ moldura_config(struct moldura *m)
 	m->tinta_ligada = true;
 	m->grao = 0.6f;
 	m->viscosidade = 35.0f;
+	m->apagar = 10;
 	for (size_t i = 0; i < sizeof(EXCECOES) / sizeof(EXCECOES[0]); i++)
 		snprintf(m->excecoes[m->nexcecoes++], 48, "%s", EXCECOES[i]);
 	for (int i = 0; terminais[i]; i++)
@@ -251,28 +258,41 @@ responder(struct moldura *m, int c, char *linha)
 		wl_list_for_each(xj, &m->xjans, link)
 			np += xj->solta && xj->mapeada_x && xj->s != NULL;
 		dprintf(c, "ok escala=%g tela=%dx%d hz=%.0f saida=%s janelas=%d menus=%d menu=%s tinta=%s "
-		    "ponteiro=%.0f,%.0f teclado=%s%s%s socket=%s x11=%s soltos=%d telas=%d\n",
+		    "ponteiro=%.0f,%.0f teclado=%s%s%s socket=%s x11=%s soltos=%d telas=%d "
+		    "ocioso=%lld apagada=%s apagar=%d\n",
 		    (double)m->telas[0].escala, m->w, m->h, m->hz,
 		    m->drm ? "drm" : "sem-tela", n, np, m->menu_aberto ? "aberto" : "fechado",
 		    m->tinta_ligada ? "sim" : "nao", m->px, m->py,
 		    m->teclado[0] ? m->teclado : "us", m->variante[0] ? ":" : "", m->variante,
-		    m->nome_socket, xwm_display(m) ? xwm_display(m) : "nao", m->soltos, m->ntelas);
+		    m->nome_socket, xwm_display(m) ? xwm_display(m) : "nao", m->soltos, m->ntelas,
+		    (long long)((ocioso_agora() - m->atividade) / 1000), m->apagada ? "sim" : "nao",
+		    m->apagar);
 	} else if (strcmp(verbo, "telas") == 0) {
 		char t[2048];
 		telas_listar(m, t, sizeof(t));
 		dprintf(c, "%sfim\n", t);
 	} else if (strcmp(verbo, "mover") == 0 && b != NULL) {
+		/* O mouse e as teclas de mentira contam como atividade. */
+		ocioso_atividade(m);
 		assento_ponteiro_mover(m, atof(a), atof(b), ms);
 		dprintf(c, "ok\n");
 	} else if (strcmp(verbo, "botao") == 0 && b != NULL) {
 		uint32_t bt = strcmp(a, "dir") == 0 ? BTN_DIR : strcmp(a, "meio") == 0 ? BTN_MEIO : BTN_ESQ;
+		ocioso_atividade(m);
 		assento_ponteiro_botao(m, bt, atoi(b) != 0, ms);
 		dprintf(c, "ok\n");
 	} else if (strcmp(verbo, "tecla") == 0 && b != NULL) {
+		ocioso_atividade(m);
 		assento_tecla(m, (uint32_t)atoi(a), atoi(b) != 0, ms);
 		dprintf(c, "ok\n");
 	} else if (strcmp(verbo, "rolar") == 0 && a != NULL) {
+		ocioso_atividade(m);
 		assento_ponteiro_rolar(m, atof(a), 0, ms);
+		dprintf(c, "ok\n");
+	} else if (strcmp(verbo, "ocioso") == 0 && a != NULL) {
+		/* Os testes: como se a última atividade tivesse sido há tantos
+		 * segundos (0: atividade agora). */
+		ocioso_simular(m, atoi(a));
 		dprintf(c, "ok\n");
 	} else if (strcmp(verbo, "tinta") == 0 && a != NULL) {
 		m->tinta_ligada = strcmp(a, "sim") == 0;
@@ -568,6 +588,8 @@ controle_cliente(int argc, char **argv)
 		return pedir("rolar %s%s\n", a, "", false);
 	if (strcmp(op, "--abrir") == 0 && a)
 		return pedir("abrir %s%s\n", a, "", false);
+	if (strcmp(op, "--ocioso") == 0 && a)
+		return pedir("ocioso %s%s\n", a, "", false);
 	if (strcmp(op, "--tinta") == 0 && a)
 		return pedir("tinta %s%s\n", a, "", false);
 	if (strcmp(op, "--menu") == 0 && a)

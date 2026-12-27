@@ -517,9 +517,10 @@ virou_contar(int fd, unsigned int seq, unsigned int seg, unsigned int us, void *
 {
 	saida *s = dados;
 	(void)fd;
-	(void)seq;
-	(void)seg;
-	(void)us;
+	/* O horário do vblank: o do último monitor que trocou fica. */
+	s->virou_seq = seq;
+	s->virou_seg = seg;
+	s->virou_us = us;
 	/* Com vários monitores, o quadro só termina quando todos trocaram. */
 	if (--s->pendentes > 0)
 		return;
