@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Ruptura (experimental)
+Name[pt_BR]=Ruptura (experimental)
+Comment=The Ruptura desktop: dark glass on the LumeBSD compositor (lume-moldura)
+Comment[pt_BR]=O desktop Ruptura: vidro escuro, sobre o compositor do LumeBSD (lume-moldura)
+Exec=/usr/bin/lume-moldura --sessao --interface ruptura
+TryExec=/usr/bin/lume-moldura
+DesktopNames=Lume

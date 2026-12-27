@@ -432,11 +432,14 @@ uso(void)
 	    "                  [--executar COMANDO]...\n"
 	    "     lume-moldura --sem-tela LxA[@ESCALA][,LxA[@ESCALA]...] [--entrada] [--socket NOME]\n"
 	    "                  [--executar ...]   (várias: monitores lado a lado)\n"
-	    "     (--sem-x: sem o Xwayland; --escala E: 1, 1.25, 1.5, 2... em todas as telas)\n"
+	    "     (--sem-x: sem o Xwayland; --escala E: 1, 1.25, 1.5, 2... em todas as telas;\n"
+	    "      --interface ruptura|lume: a Ruptura, o vidro escuro, ou a Lume, o papel)\n"
 	    "     lume-moldura --foto ARQ | --janelas | --estado | --tecla COMBO | ...\n"
 	    "(man lume-moldura)\n");
 	exit(2);
 }
+
+int moldura_barra = 30, moldura_painel = 30;
 
 int
 main(int argc, char **argv)
@@ -449,13 +452,15 @@ main(int argc, char **argv)
 	saida_tela virtuais[MAX_TELAS];
 	float escalas_virtuais[MAX_TELAS];
 	bool com_sessao = false, entrada = false, com_x = true;
+	const char *interface = NULL;
 
 	setlocale(LC_ALL, "");
 	if (argc > 1 && strncmp(argv[1], "--", 2) == 0 &&
 	    strcmp(argv[1], "--sem-tela") != 0 && strcmp(argv[1], "--sessao") != 0 &&
 	    strcmp(argv[1], "--dispositivo") != 0 && strcmp(argv[1], "--socket") != 0 &&
 	    strcmp(argv[1], "--executar") != 0 && strcmp(argv[1], "--entrada") != 0 &&
-	    strcmp(argv[1], "--sem-x") != 0 && strcmp(argv[1], "--escala") != 0) {
+	    strcmp(argv[1], "--sem-x") != 0 && strcmp(argv[1], "--escala") != 0 &&
+	    strcmp(argv[1], "--interface") != 0) {
 		if (strcmp(argv[1], "--ajuda") == 0 || strcmp(argv[1], "--help") == 0)
 			uso();
 		pasta_runtime();
@@ -497,6 +502,10 @@ main(int argc, char **argv)
 			entrada = true;
 		} else if (strcmp(argv[i], "--sem-x") == 0) {
 			com_x = false;
+		} else if (strcmp(argv[i], "--interface") == 0 && i + 1 < argc) {
+			interface = argv[++i];
+			if (strcmp(interface, "ruptura") != 0 && strcmp(interface, "lume") != 0)
+				uso();
 		} else if (strcmp(argv[i], "--escala") == 0 && i + 1 < argc) {
 			escala = strtof(argv[++i], NULL);
 			if (!(escala >= 1 && escala <= 3))
@@ -518,6 +527,17 @@ main(int argc, char **argv)
 	}
 	m->laco = wl_display_get_event_loop(m->d);
 	moldura_config(m);
+	/* A interface: a da opção (a sessão do login), ou a da configuração. */
+	if (interface != NULL)
+		m->interface = strcmp(interface, "ruptura") == 0 ? IF_RUPTURA : IF_LUME;
+	if (m->interface == IF_RUPTURA) {
+		/* O vidro escuro: sem a tinta do e-ink nem a viscosidade. */
+		moldura_barra = 34;
+		moldura_painel = 32;
+		m->tinta_ligada = false;
+		m->viscosidade = 0;
+		m->grao = 0;
+	}
 	/* A escala de cada tela virtual (LxA@E) vale como "escala.Virtual-N"
 	 * (a última da lista vale: acima da configuração). */
 	for (int i = 0; i < nvirtuais; i++)
@@ -571,6 +591,10 @@ main(int argc, char **argv)
 		fprintf(stderr, "lume-moldura: não iniciou o desenho\n");
 		return 1;
 	}
+	if (m->interface == IF_RUPTURA && !ruptura_iniciar(m)) {
+		fprintf(stderr, "lume-moldura: não iniciou a Ruptura\n");
+		return 1;
+	}
 	/* Os buffers da GPU, se a placa importa dmabuf. */
 	bool gpu = dmabuf_iniciar(m);
 	if (entrada && !entrada_iniciar(m))
@@ -620,8 +644,8 @@ main(int argc, char **argv)
 #endif
 	}
 
-	printf("lume-moldura %s: %dx%d a %.0f Hz, escala %g (%s), %d tela%s, dmabuf %s, socket %s\n",
-	    VERSAO_MOLDURA, m->pw, m->ph, m->hz, (double)m->telas[0].escala,
+	printf("lume-moldura %s%s: %dx%d a %.0f Hz, escala %g (%s), %d tela%s, dmabuf %s, socket %s\n",
+	    VERSAO_MOLDURA, m->r != NULL ? " (Ruptura)" : "", m->pw, m->ph, m->hz, (double)m->telas[0].escala,
 	    m->drm ? "DRM/KMS" : "sem tela", m->ntelas, m->ntelas == 1 ? "" : "s",
 	    gpu ? "sim" : "não", m->nome_socket);
 	for (int i = 0; i < m->ntelas; i++)

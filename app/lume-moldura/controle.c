@@ -175,6 +175,18 @@ ler_config(struct moldura *m, const char *caminho)
 			if (m->apagar < 0)
 				m->apagar = 0;
 		}
+		else if (strcmp(k, "interface") == 0)
+			m->interface = strcmp(v, "ruptura") == 0 ? IF_RUPTURA : IF_LUME;
+		else if (strcmp(k, "fixos") == 0)
+			snprintf(m->fixos, sizeof(m->fixos), "%s", v);
+		else if (strcmp(k, "bloquear") == 0)
+			snprintf(m->bloquear, sizeof(m->bloquear), "%s", v);
+		else if (strcmp(k, "movimento") == 0)
+			m->menos_movimento = strcmp(v, "reduzido") == 0;
+		else if (strcmp(k, "transparencia") == 0)
+			m->menos_transparencia = strcmp(v, "reduzida") == 0;
+		else if (strcmp(k, "contraste") == 0)
+			m->mais_contraste = strcmp(v, "alto") == 0;
 	}
 	fclose(f);
 }
@@ -282,9 +294,13 @@ responder(struct moldura *m, int c, char *linha)
 			np += p->mapeado;
 		wl_list_for_each(xj, &m->xjans, link)
 			np += xj->solta && xj->mapeada_x && xj->s != NULL;
+		char rup[512] = "";
+		if (m->r != NULL)
+			ruptura_estado(m, rup, sizeof(rup));
 		dprintf(c, "ok escala=%g tela=%dx%d hz=%.0f saida=%s janelas=%d menus=%d menu=%s tinta=%s "
 		    "ponteiro=%.0f,%.0f teclado=%s%s%s socket=%s x11=%s soltos=%d telas=%d "
-		    "ocioso=%lld apagada=%s apagar=%d bloqueada=%s bloqueio=%s camadas=%d capturas=%d\n",
+		    "ocioso=%lld apagada=%s apagar=%d bloqueada=%s bloqueio=%s camadas=%d capturas=%d "
+		    "interface=%s%s\n",
 		    (double)m->telas[0].escala, m->w, m->h, m->hz,
 		    m->drm ? "drm" : "sem-tela", n, np, m->menu_aberto ? "aberto" : "fechado",
 		    m->tinta_ligada ? "sim" : "nao", m->px, m->py,
@@ -292,7 +308,7 @@ responder(struct moldura *m, int c, char *linha)
 		    m->nome_socket, xwm_display(m) ? xwm_display(m) : "nao", m->soltos, m->ntelas,
 		    (long long)((ocioso_agora() - m->atividade) / 1000), m->apagada ? "sim" : "nao",
 		    m->apagar, m->bloqueada ? "sim" : "nao", bloqueio_estado(m), camadas_contar(m),
-		    captura_contar(m));
+		    captura_contar(m), m->r != NULL ? "ruptura" : "lume", rup);
 	} else if (strcmp(verbo, "telas") == 0) {
 		char t[2048];
 		telas_listar(m, t, sizeof(t));
