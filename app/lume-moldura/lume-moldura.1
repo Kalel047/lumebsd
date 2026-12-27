@@ -174,6 +174,43 @@ entram sem cópia, se a placa importa dmabuf
 .Pq Ev LUME_MOLDURA_SEM_DMABUF No desliga ;
 os outros desenham na memória
 .Pq wl_shm .
+.Ss O cursor
+Com a tela, o cursor vai no plano do cursor da placa de vídeo: mover
+o mouse só muda a posição dele, sem redesenhar o quadro
+(o quadro só sai quando o desenho depende do ponteiro: arrastando uma
+janela, com o menu de programas aberto, sobre o painel ou sobre a
+moldura de uma janela).
+Cada monitor tem o seu plano, na sua escala; perto da divisa, o cursor
+aparece nos dois.
+.Pp
+O cursor volta a ser pintado no quadro, como sem tela, com
+.Li cursor = software
+na configuração ou
+.Ev LUME_MOLDURA_CURSOR Ns = Ns Cm software ,
+para as placas em que o plano do cursor pisca ou trava
+.Pq algumas NVIDIA ;
+e sozinho, com uma linha na saída de erros: até o fim da sessão, se
+a placa recusar o cursor; e enquanto durar uma imagem que não vai no
+plano: um dmabuf, um formato que não é ARGB8888 nem XRGB8888, ou uma
+imagem maior que o plano na escala de uma tela.
+.Fl -estado
+mostra o modo
+.Pq Li cursor=hardware , Li software No ou Li queda .
+Com o cursor no plano, as fotos
+.Pq Fl -foto , No Print
+saem sem o cursor.
+.Pp
+Com a tela de bloqueio, o cursor continua: a seta da moldura, ou o que o
+programa de bloqueio pedir, nunca o de uma janela.
+A tela apagada esconde o plano; ao acender, a imagem e a posição vão de
+novo.
+A captura de tela com
+.Li paint_cursors
+desenha o cursor na cópia
+.Pq na posição e na escala da tela ,
+já que ele não está no quadro; sem a opção, a cópia sai sem ele.
+Quem segue o cursor pela captura, e as capturas que o mostram, fazem o
+movimento pedir quadro, como sem o plano.
 .Ss A ociosidade e o horário dos quadros
 A moldura conta o tempo desde a última atividade: uma tecla, o mouse, a
 rolagem ou um toque.
@@ -325,7 +362,7 @@ uma foto da tela
 as janelas: id, app, título, lugar, tamanho e estado
 .It Fl -estado
 a tela, a saída, as janelas, o teclado, a ociosidade, o bloqueio, as
-camadas e a captura:
+camadas, a captura e o cursor:
 .Cm ocioso
 (os segundos desde a última atividade),
 .Cm apagada
@@ -343,9 +380,15 @@ o programa parou;
 .Cm nenhum
 .Pc ,
 .Cm camadas
-(quantas aparecem) e
+(quantas aparecem),
 .Cm capturas
-(as sessões de captura abertas)
+(as sessões de captura abertas) e
+.Cm cursor
+(o modo:
+.Cm hardware ,
+.Cm software
+ou
+.Cm queda )
 .It Fl -destravar
 solta a tela bloqueada sem o programa de bloqueio (a recuperação); só
 atende o mesmo usuário da sessão
@@ -375,6 +418,13 @@ de outro usuário
 .Pc .
 .Sh ENVIRONMENT
 .Bl -tag -width "LUME_MOLDURA_TESTE_CAIXA"
+.It Ev LUME_MOLDURA_CURSOR
+.Cm software
+pinta o cursor no quadro,
+.Cm hardware
+o põe no plano da placa; vence a chave
+.Cm cursor
+da configuração.
 .It Ev LUME_MOLDURA_TESTE_CAIXA
 só para os testes, fora do
 .Fx :
@@ -412,7 +462,9 @@ os nomes saem em
 (os monitores da esquerda para a direita: ex.:
 .Li ordem = HDMI-A-1 eDP-1 ) ,
 .Cm tema
-.Pq dia ou noite
+.Pq dia ou noite ,
+.Cm cursor
+.Pq Cm hardware , No o padrão, ou Cm software : No pintado no quadro
 e
 .Cm cores
 (um app que fica com cor, pelo app_id; pode repetir),
@@ -432,6 +484,7 @@ próprio sobre o motor.
 No 2.9: o Xwayland, arrastar e soltar, a escala e os buffers da GPU.
 No 3.0, a fase 3: vários monitores, a escala de cada um e a escala
 fracionária.
+Depois, o cursor no plano da placa.
 No 4.0: o horário dos quadros, a ociosidade, apagar a tela e os
 inibidores; a tela de bloqueio e os painéis de outros programas; a
 captura de tela, a lista das janelas e os protocolos que a caixa não vê.

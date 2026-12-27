@@ -107,6 +107,7 @@ apagar(struct moldura *m)
 		return;
 	}
 	m->apagada = true;
+	cursor_apagar(m);
 	if (getenv("LUME_MOLDURA_DEPURAR"))
 		fprintf(stderr, "lume-moldura: tela apagada por ociosidade\n");
 }
@@ -117,8 +118,10 @@ acender(struct moldura *m)
 	m->apagada = false;
 	if (m->drm && m->vt_ativa) {
 		/* O modo de novo no próximo quadro (liga o CRTC, se o driver o
-		 * desligou junto), e a tela inteira. */
+		 * desligou junto), e a tela inteira; o cursor do plano, a
+		 * imagem e a posição de novo depois dele. */
 		motor_saida_religar(&m->tela);
+		cursor_religar(m);
 		/* Bloqueada, o que ficou na tela quando apagou pode ser de antes
 		 * do bloqueio (o bloqueio veio com ela apagada): os monitores só
 		 * ligam depois do primeiro quadro novo. */

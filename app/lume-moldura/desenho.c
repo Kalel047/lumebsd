@@ -15,7 +15,9 @@
  *      programas, as camadas overlay (e os menus delas) e o ícone de
  *      arrastar; as camadas e os menus delas levam a tinta como as janelas;
  *   4. a viscosidade: o quadro novo assenta sobre o anterior;
- *   5. o cursor por cima, já na tela (sem assentar: ele segue a mão).
+ *   5. o cursor por cima, já na tela (sem assentar: ele segue a mão); com
+ *      o cursor por hardware (cursor.c), ele vai no plano da placa e não
+ *      é pintado aqui.
  *
  * Com a tela bloqueada, o passo 2 e o 3 são só as superfícies de bloqueio
  * (uma por tela, sem a tinta: o desenho é do programa de bloqueio), ou,
@@ -35,6 +37,7 @@
 #include <wayland-server-core.h>
 
 #include "moldura.h"
+#include "cursor-contas.h"
 #include "papel.h"
 #include "papel_glsl.inc"
 
@@ -176,60 +179,22 @@ alvo(GLuint *fb, GLuint *tex, int w, int h)
 	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, *tex, 0);
 }
 
-/* O cursor da moldura: uma seta de tinta com borda de papel. */
-static bool
-na_seta(float x, float y)
-{
-	static const float pts[][2] = { { 1, 1 }, { 1, 21 }, { 6, 16.5f }, { 9.5f, 24 },
-	    { 12.5f, 22.8f }, { 9.2f, 15.5f }, { 15.5f, 15.5f } };
-	const int np = sizeof(pts) / sizeof(pts[0]);
-	bool in = false;
-	for (int i = 0, j = np - 1; i < np; j = i++) {
-		float xi = pts[i][0], yi = pts[i][1], xj = pts[j][0], yj = pts[j][1];
-		if (((yi > y) != (yj > y)) && x < (xj - xi) * (y - yi) / (yj - yi) + xi)
-			in = !in;
-	}
-	return in;
-}
-
-/* O tamanho da textura da seta, em pixels (20x28 lógicos na escala). */
-static int seta_w = 20, seta_h = 28;
+/* O cursor da moldura: uma seta de tinta com borda de papel (as contas em
+ * cursor-contas.h, as mesmas do plano do cursor). O tamanho da textura, em
+ * pixels: os lógicos na escala. */
+static int seta_w = CURSOR_SETA_W, seta_h = CURSOR_SETA_H;
 
 static void
 fazer_seta(struct moldura *m)
 {
 	/* Desenhada no tamanho da escala (nítida numa tela 2x). */
-	const int e = (int)ceilf(m->escala - 0.001f), W = 20 * e, H = 28 * e;
+	const int e = (int)ceilf(m->escala - 0.001f), W = CURSOR_SETA_W * e, H = CURSOR_SETA_H * e;
 	seta_w = W;
 	seta_h = H;
 	unsigned char *px = malloc((size_t)(W * H * 4));
 	if (px == NULL)
 		return;
-	for (int y = 0; y < H; y++)
-		for (int x = 0; x < W; x++) {
-			int dentro = 0, perto = 0;
-			for (int sy = 0; sy < 4; sy++)
-				for (int sx = 0; sx < 4; sx++) {
-					float X = (x + (sx + 0.5f) / 4) / e, Y = (y + (sy + 0.5f) / 4) / e;
-					if (na_seta(X, Y))
-						dentro++;
-					/* a borda: a seta engordada de 1,3 pixel */
-					bool b = false;
-					for (int k = 0; k < 8 && !b; k++) {
-						float ang = k * 0.785398f;
-						b = na_seta(X + 1.3f / e * cosf(ang), Y + 1.3f / e * sinf(ang));
-					}
-					if (b || na_seta(X, Y))
-						perto++;
-				}
-			float a = dentro / 16.0f, b = perto / 16.0f;
-			unsigned char *p = &px[(y * W + x) * 4];
-			/* tinta sobre o papel, com o alfa pré-multiplicado */
-			p[0] = (unsigned char)((m->papel[0] * (b - a) + m->cor_tinta[0] * a) * 255);
-			p[1] = (unsigned char)((m->papel[1] * (b - a) + m->cor_tinta[1] * a) * 255);
-			p[2] = (unsigned char)((m->papel[2] * (b - a) + m->cor_tinta[2] * a) * 255);
-			p[3] = (unsigned char)(b * 255);
-		}
+	cursor_seta(px, W, H, (float)e, m->papel, m->cor_tinta, false);
 	glGenTextures(1, &m->tex_seta);
 	glBindTexture(GL_TEXTURE_2D, m->tex_seta);
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, W, H, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
@@ -756,9 +721,9 @@ desenho_cursor_imagem(struct moldura *m, struct imagem_cursor *ic)
 		ic->tex = m->tex_seta;
 		ic->tw = seta_w;
 		ic->th = seta_h;
-		ic->w = 20;
-		ic->h = 28;
-		ic->hx = ic->hy = 1;
+		ic->w = CURSOR_SETA_W;
+		ic->h = CURSOR_SETA_H;
+		ic->hx = ic->hy = CURSOR_SETA_PONTA;
 		return true;
 	}
 	return false;
@@ -771,8 +736,12 @@ cursor(struct moldura *m)
 	if (!desenho_cursor_imagem(m, &ic))
 		return;
 	float x = (float)m->px - ic.hx, y = (float)m->py - ic.hy;
+	/* No plano do cursor da placa ele também está na tela (o horário dos
+	 * quadros conta), mas não é pintado (nunca os dois). */
 	if (ic.sup != NULL)
 		apresentacao_visto(m, ic.sup, x, y);
+	if (cursor_em_hardware(m))
+		return;
 	textura(m, ic.tex, x, y, ic.w, ic.h, 0, 0, 1, 1, ic.bgra);
 }
 
@@ -1004,6 +973,11 @@ desenho_quadro(struct moldura *m)
 			fprintf(stderr, "lume-moldura: %s\n", motor_saida_erro());
 		apresentacao_quadro(m, r);
 		bloqueio_quadro(m, r);
+		/* O plano do cursor aparece depois de um quadro sem o cursor
+		 * pintado: já, se o do modeset está na tela; senão, quando a
+		 * troca terminar (main.c). */
+		if (r >= 0)
+			cursor_quadro_enviado(m, r == 0);
 	} else {
 		glFinish();
 		apresentacao_quadro(m, 0);
@@ -1065,6 +1039,33 @@ desenho_captura_janela(struct moldura *m, struct janela *j, GLuint fb, int w, in
 		textura(m, ic.tex, (float)m->px - ic.hx - sx, (float)m->py - ic.hy - sy, ic.w, ic.h,
 		    0, 0, 1, 1, ic.bgra);
 	}
+	vista_volta(m);
+}
+
+void
+desenho_captura_tela(struct moldura *m, int i, GLuint fb)
+{
+	const struct tela *t = &m->telas[i];
+	/* A parte da tela no quadro assentado (alinhada no alto: o GL conta
+	 * de baixo), no alvo inteiro... */
+	glBindFramebuffer(GL_READ_FRAMEBUFFER, m->fb_hist[m->lido]);
+	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fb);
+	glBlitFramebuffer(t->fx, m->ph - t->ph, t->fx + t->pw, m->ph, 0, 0, t->pw, t->ph,
+	    GL_COLOR_BUFFER_BIT, GL_NEAREST);
+	/* ... e o cursor por cima, como o passo 5 o pintaria nesta tela. */
+	glBindFramebuffer(GL_FRAMEBUFFER, fb);
+	glViewport(0, 0, t->pw, t->ph);
+	vista[0] = (float)t->lx;
+	vista[1] = (float)t->ly;
+	vista[2] = (float)t->lw;
+	vista[3] = (float)t->lh;
+	vista_escala = (float)t->pw / (float)t->lw;
+	glEnable(GL_BLEND);
+	glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+	struct imagem_cursor ic;
+	if (desenho_cursor_imagem(m, &ic))
+		textura(m, ic.tex, (float)m->px - ic.hx, (float)m->py - ic.hy, ic.w, ic.h,
+		    0, 0, 1, 1, ic.bgra);
 	vista_volta(m);
 }
 

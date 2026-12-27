@@ -842,7 +842,8 @@ conteúdo, com a tinta do e-ink no shader (as contas de `papel.glsl`, as
 mesmas do filtro do KWin; os apps de fotos e vídeo, pelo `app_id`, ficam
 com cor); os menus dos apps; o menu de programas. O quadro assenta sobre o
 anterior (a viscosidade, τ = 35 ms; depois de 6τ sem mudança, para de
-redesenhar). O cursor vai por cima, já na tela, sem assentar.
+redesenhar). O cursor vai por cima, já na tela, sem assentar (sem tela;
+com tela, no plano do cursor da placa: abaixo).
 
 **As peças do motor.** A barra de cada janela (as abas, os botões), o
 painel (o menu de programas, uma tarefa por janela, o relógio) e o menu de
@@ -937,6 +938,46 @@ soltar entre o X11 e o Wayland.
 - *O que falta:* monitores em placas diferentes (o PRIME, num híbrido com
   NVIDIA), em cima e embaixo, girados, e a tela que liga com a sessão
   aberta.
+
+**O cursor por hardware** (`cursor.c`, as contas em `cursor-contas.h`).
+Com a tela, o cursor vai no plano do cursor de cada CRTC, e mover o mouse
+vira uma chamada de posição ao driver, sem desenhar o quadro:
+
+- *O plano:* o tamanho que a placa aceita (`DRM_CAP_CURSOR_WIDTH` e
+  `HEIGHT`, ou 64 x 64), dois buffers GBM (`GBM_BO_USE_CURSOR |
+  GBM_BO_USE_WRITE`) por tela, alternados a cada imagem nova, com a imagem
+  no canto e o resto transparente; `drmModeSetCursor2` com o ponto quente
+  (ou `drmModeSetCursor`), `drmModeMoveCursor` com o canto da imagem.
+- *A imagem:* a seta da moldura (as mesmas contas da textura, rasterizada
+  na escala de cada tela) ou a do programa, copiada no commit da
+  superfície (entre `wl_shm_buffer_begin_access` e `end_access`: o buffer
+  volta ao programa logo depois). ARGB8888 vai igual (o Wayland já usa o
+  alfa pré-multiplicado); XRGB8888 ganha o alfa 255. Na escala de cada
+  tela (a dela / a do buffer), redimensionada na CPU (bilinear) se
+  preciso, com o ponto quente junto. Só vai de novo quando muda.
+- *Vários monitores:* cada tela mostra o cursor se a imagem a cruza (na
+  divisa, nas duas), na escala e na posição dela; senão, esconde.
+- *Quando redesenha:* com o plano, o movimento só pede quadro se o desenho
+  depende do ponteiro (`janelas_ponteiro_redesenha`: mover ou redimensionar,
+  arrastar e soltar, o menu de programas, o painel, a moldura de uma
+  janela), e um a mais quando deixa de depender. O foco, o enter e o
+  leave dos clientes não mudam.
+- *A queda:* sem tela, com `cursor = software` ou
+  `LUME_MOLDURA_CURSOR=software` (a variável vence; para drivers que
+  piscam ou travam com o plano), o cursor é pintado no quadro, como antes.
+  Volta a ser pintado sozinho, com uma linha no stderr: até o fim da
+  sessão se a placa recusar a imagem ou a posição; e enquanto durar uma
+  imagem que não serve (um dmabuf, outro formato do `wl_shm`, ou maior que
+  o plano na escala de uma tela). Nunca os dois: o plano some antes do
+  quadro pintado, e só aparece depois de um quadro sem o pintado.
+- *A tela:* na volta do terminal, a imagem e a posição vão de novo depois
+  do modeset; ao sair, o cursor sai de todos os CRTCs antes de a tela
+  voltar. As fotos (`--foto`, Print) saem sem o cursor. `--estado` mostra
+  `cursor=hardware`, `software` ou `queda`.
+- *O teste* (`tests/cursor-contas.c`, no CI antes do `tests/moldura.sh`):
+  as contas sem placa (os formatos, a seta, a escala 2x e 1,5x, o limite
+  do plano, a divisa de duas telas). O `tests/moldura.sh` roda sem tela,
+  com o cursor pintado.
 
 **A 4.0, parte 1: o horário dos quadros, a ociosidade e o descanso.**
 
@@ -1161,6 +1202,29 @@ soltar entre o X11 e o Wayland.
   caixa (o pid dele na variável) que não vê os sete globais e tem o bind
   de cada um recusado. O ramo do FreeBSD do `cliente_na_caixa` só compila
   no CI (o `ferramentas/montar moldura` contra o base.txz).
+
+**A 4.0 com o cursor por hardware.** O cursor do plano (acima) entrou na
+4.0 por um merge, e cada parte nova o respeita:
+
+- *A tela de bloqueio:* o `lock` volta à seta e o plano troca na hora
+  (`assento_bloquear` chama `cursor_atualizar`); depois, só o programa de
+  bloqueio (o foco do ponteiro passa por `bloqueio_aceita`) muda a imagem.
+  Uma janela de antes do bloqueio nunca fica no plano.
+- *A captura:* com o plano, o cursor não está no quadro. A cópia de uma
+  tela com `paint_cursors` lê o quadro assentado (`fb_hist`) para um alvo
+  à parte e pinta o cursor por cima, na posição e na escala daquela tela
+  (`desenho_captura_tela`); sem `paint_cursors`, lê o quadro direto, como
+  antes. A de janela e a imagem da sessão do cursor já eram desenhadas à
+  parte.
+- *Apagar a tela:* ao apagar, o plano some de todos os CRTCs
+  (`cursor_apagar`); ao acender, a imagem e a posição vão de novo depois
+  do primeiro quadro (`cursor_religar`, como na volta do terminal), e com
+  a tela apagada o plano não é tocado.
+- *Quando redesenha:* além do que já pedia quadro, uma sessão de cursor
+  da captura ou uma cópia com `paint_cursors` (`captura_segue_ponteiro`):
+  elas só ficam sabendo do ponteiro num quadro. Bloqueada, a moldura não
+  desenha nada que dependa do ponteiro (só a captura conta). As camadas
+  são dos programas: o ponteiro sobre elas não muda o desenho da moldura.
 
 ## O registro de serviços e a recuperação (2.8)
 

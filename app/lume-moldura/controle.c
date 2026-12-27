@@ -165,6 +165,8 @@ ler_config(struct moldura *m, const char *caminho)
 			    telas_arredondar(strtof(v, NULL));
 		} else if (strcmp(k, "ordem") == 0)
 			snprintf(m->ordem, sizeof(m->ordem), "%s", v);
+		else if (strcmp(k, "cursor") == 0)
+			m->cur_software = strcmp(v, "software") == 0;
 		else if (strcmp(k, "tema") == 0)
 			m->noite = strcmp(v, "noite") == 0;
 		else if (strcmp(k, "cores") == 0 && m->nexcecoes < 64)
@@ -284,7 +286,7 @@ responder(struct moldura *m, int c, char *linha)
 			np += xj->solta && xj->mapeada_x && xj->s != NULL;
 		dprintf(c, "ok escala=%g tela=%dx%d hz=%.0f saida=%s janelas=%d menus=%d menu=%s tinta=%s "
 		    "ponteiro=%.0f,%.0f teclado=%s%s%s socket=%s x11=%s soltos=%d telas=%d "
-		    "ocioso=%lld apagada=%s apagar=%d bloqueada=%s bloqueio=%s camadas=%d capturas=%d\n",
+		    "ocioso=%lld apagada=%s apagar=%d bloqueada=%s bloqueio=%s camadas=%d capturas=%d cursor=%s\n",
 		    (double)m->telas[0].escala, m->w, m->h, m->hz,
 		    m->drm ? "drm" : "sem-tela", n, np, m->menu_aberto ? "aberto" : "fechado",
 		    m->tinta_ligada ? "sim" : "nao", m->px, m->py,
@@ -292,7 +294,7 @@ responder(struct moldura *m, int c, char *linha)
 		    m->nome_socket, xwm_display(m) ? xwm_display(m) : "nao", m->soltos, m->ntelas,
 		    (long long)((ocioso_agora() - m->atividade) / 1000), m->apagada ? "sim" : "nao",
 		    m->apagar, m->bloqueada ? "sim" : "nao", bloqueio_estado(m), camadas_contar(m),
-		    captura_contar(m));
+		    captura_contar(m), cursor_modo_nome(m));
 	} else if (strcmp(verbo, "telas") == 0) {
 		char t[2048];
 		telas_listar(m, t, sizeof(t));

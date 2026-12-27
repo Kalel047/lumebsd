@@ -23,7 +23,8 @@
  *     quadro desenhado em que a fonte mudou (a tela: qualquer quadro novo;
  *     a janela: um commit novo dela; o primeiro, o próximo quadro) e então
  *     o glReadPixels copia para o buffer do cliente. Com paint_cursors, o
- *     cursor vai junto (a tela é lida depois do cursor; sem, antes).
+ *     cursor vai junto (a tela é lida depois do cursor; sem, antes; com
+ *     o cursor no plano da placa, ele é pintado numa cópia do quadro).
  *   - O cursor (create_pointer_cursor_session): enter, position, hotspot
  *     e leave conforme o cursor entra e sai da fonte, e uma sessão de cópia
  *     da imagem dele (a seta da moldura ou a do programa).
@@ -950,8 +951,17 @@ sessao_copiar(struct sessao *s)
 	case F_TELA: {
 		/* O quadro como foi para a tela: com o cursor, a tela de verdade
 		 * (o cursor já está nela); sem, o quadro assentado de antes do
-		 * cursor. A tela fica alinhada no alto (o GL conta de baixo). */
+		 * cursor. A tela fica alinhada no alto (o GL conta de baixo).
+		 * Com o cursor no plano da placa, ele não está no quadro: o
+		 * assentado vai para um alvo à parte com o cursor por cima. */
 		const struct tela *t = &m->telas[s->tela];
+		if (s->pintar_cursor && cursor_em_hardware(m)) {
+			if (alvo_fora(s, t->pw, t->ph)) {
+				desenho_captura_tela(m, s->tela, s->fb);
+				ok = copiar(q, s->fb, 0, 0, t->pw, t->ph, true);
+			}
+			break;
+		}
 		GLuint fb = s->pintar_cursor ? (m->drm ? 0 : m->tela.fb) : m->fb_hist[m->lido];
 		ok = copiar(q, fb, t->fx, m->ph - t->ph, t->pw, t->ph, true);
 		break;
@@ -1024,6 +1034,20 @@ captura_quadro(struct moldura *m)
 	}
 	if (algum)
 		glBindFramebuffer(GL_FRAMEBUFFER, m->drm ? 0 : m->tela.fb);
+}
+
+bool
+captura_segue_ponteiro(struct moldura *m)
+{
+	/* Quem segue o cursor (a sessão do cursor) ou copia com ele só fica
+	 * sabendo do ponteiro num quadro (captura_quadro). */
+	if (!wl_list_empty(&m->cap_cursores))
+		return true;
+	struct sessao *s;
+	wl_list_for_each(s, &m->cap_sessoes, link)
+		if (s->pintar_cursor && !s->parada)
+			return true;
+	return false;
 }
 
 int
