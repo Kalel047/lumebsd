@@ -265,6 +265,55 @@ com um clique
 .Pq on_demand
 ou nunca; os menus dele abrem como os das janelas.
 Eles levam a tinta do e-ink como as janelas.
+.Ss A captura de tela
+Os programas de captura e de gravação de tela
+.Pq ext_image_copy_capture_manager_v1 , versão 1
+copiam uma tela ou uma janela para um buffer deles
+.Pq wl_shm, ARGB8888 ou XRGB8888; sem dmabuf por enquanto .
+A fonte de uma tela
+.Pq ext_output_image_capture_source_manager_v1
+é o quadro como a pessoa vê, com a tinta e a viscosidade, nos pixels de
+verdade da tela
+.Pq na escala dela .
+A fonte de uma janela
+.Pq ext_foreign_toplevel_image_capture_source_manager_v1
+é a janela só, sem a barra e o fio da moldura, com a tinta dela, no
+tamanho do buffer dela: mesmo coberta, noutra aba ou minimizada
+.Pq o último conteúdo .
+Cada cópia espera um quadro em que a fonte mudou: a tela, qualquer quadro
+novo; a janela, um commit novo dela.
+Com a opção paint_cursors o cursor vai junto; sem ela, não.
+Um programa também segue o cursor
+.Pq create_pointer_cursor_session :
+quando ele entra e sai da fonte, onde está, a ponta e a imagem dele.
+.Pp
+A lista das janelas
+.Pq ext_foreign_toplevel_list_v1 , versão 1
+dá cada janela, do Wayland e do X11, com o título, o app_id e um
+identificador que não se repete
+.Pq novo a cada vez que ela aparece ,
+e avisa quando ela muda e quando fecha.
+.Pp
+Com a tela bloqueada, a captura de uma tela copia o que está nela
+.Pq o bloqueio, nunca as janelas ,
+e a de uma janela falha sem copiar nada.
+Com a tela apagada, as cópias esperam o próximo quadro.
+.Ss A caixa dos apps
+Os programas que o
+.Xr lume-caixa 8
+abre, cada um numa jail, não veem os protocolos que mostram ou seguram a
+sessão inteira: a captura de tela e as duas fontes, a lista das janelas,
+a tela de bloqueio, os painéis de outros programas e a ociosidade
+.Pq ext_idle_notifier_v1 .
+O global nem aparece no registro, e o bind pelo número é
+recusado; os outros protocolos continuam.
+Quem está na caixa sai das credenciais do socket: o kernel diz a jail do
+processo do outro lado
+.Pq sysctl KERN_PROC_PID, ki_jid ;
+se não dá para saber, conta como da caixa.
+O manifesto do app ainda não tem uma permissão que libere estes
+protocolos.
+Os programas que a pessoa roda direto veem tudo.
 .Ss Controle
 Com a sessão aberta, a mesma linha de comando conversa com ela (pelo
 socket
@@ -275,8 +324,8 @@ uma foto da tela
 .It Fl -janelas
 as janelas: id, app, título, lugar, tamanho e estado
 .It Fl -estado
-a tela, a saída, as janelas, o teclado, a ociosidade, o bloqueio e as
-camadas:
+a tela, a saída, as janelas, o teclado, a ociosidade, o bloqueio, as
+camadas e a captura:
 .Cm ocioso
 (os segundos desde a última atividade),
 .Cm apagada
@@ -292,10 +341,11 @@ um programa de bloqueio segura;
 .Cm sem-programa :
 o programa parou;
 .Cm nenhum
-.Pc
-e
+.Pc ,
 .Cm camadas
-(quantas aparecem)
+(quantas aparecem) e
+.Cm capturas
+(as sessões de captura abertas)
 .It Fl -destravar
 solta a tela bloqueada sem o programa de bloqueio (a recuperação); só
 atende o mesmo usuário da sessão
@@ -323,6 +373,18 @@ Só o dono abre o socket: ele é 0600, numa pasta 0700 do dono
 a moldura confere a pasta, fecha uma aberta para os outros e recusa uma
 de outro usuário
 .Pc .
+.Sh ENVIRONMENT
+.Bl -tag -width "LUME_MOLDURA_TESTE_CAIXA"
+.It Ev LUME_MOLDURA_TESTE_CAIXA
+só para os testes, fora do
+.Fx :
+os pids
+.Pq separados por vírgula
+que contam como programas da caixa.
+No
+.Fx
+não vale: quem diz é a jail.
+.El
 .Sh FILES
 .Bl -tag -width "~/.config/lume/moldura" -compact
 .It Pa ~/.config/lume/moldura
@@ -360,8 +422,9 @@ e
 o mesmo, para todos
 .El
 .Sh SEE ALSO
-.Xr lume-assento 8 ,
 .Xr lume-motor 1 ,
+.Xr lume-assento 8 ,
+.Xr lume-caixa 8 ,
 .Xr vigia 8
 .Sh HISTORY
 Apareceu no LumeBSD 2.8, a fase 2 das janelas do roteiro: o compositor
@@ -370,7 +433,8 @@ No 2.9: o Xwayland, arrastar e soltar, a escala e os buffers da GPU.
 No 3.0, a fase 3: vários monitores, a escala de cada um e a escala
 fracionária.
 No 4.0: o horário dos quadros, a ociosidade, apagar a tela e os
-inibidores; a tela de bloqueio e os painéis de outros programas.
+inibidores; a tela de bloqueio e os painéis de outros programas; a
+captura de tela, a lista das janelas e os protocolos que a caixa não vê.
 .Sh BUGS
 Os monitores precisam estar na mesma placa de vídeo: num notebook com duas
 placas, um monitor ligado só na outra

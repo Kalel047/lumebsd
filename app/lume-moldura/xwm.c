@@ -114,6 +114,8 @@ struct xwm {
 	pid_t pid;
 	int fd_wm;			/* o nosso lado do -wm */
 	int fd_display;			/* o -displayfd */
+	char lido[16];			/* o que já chegou dele (até o \n) */
+	size_t nlido;
 	struct wl_client *cliente;	/* o Xwayland, como cliente Wayland */
 	struct wl_listener cliente_saiu;
 	struct wl_event_source *f_display, *f_x;
@@ -303,15 +305,21 @@ atualizar_janela(struct xjan *x)
 	struct janela *j = x->j;
 	if (j == NULL)
 		return;
+	bool mudou = false;
 	if (strcmp(j->titulo, x->titulo) != 0) {
 		snprintf(j->titulo, sizeof(j->titulo), "%s", x->titulo);
 		j->barra_suja = true;
 		x->m->painel_sujo = true;
+		mudou = true;
 	}
 	if (strcmp(j->app, x->classe) != 0) {
 		snprintf(j->app, sizeof(j->app), "%s", x->classe);
 		janelas_tinta_de(x->m, j);
+		mudou = true;
 	}
+	/* A lista das janelas (captura.c). */
+	if (mudou)
+		captura_janela_mudou(j);
 	j->ssd = !x->sem_moldura;
 	j->min_w = x->min_w;
 	j->min_h = x->min_h;
@@ -947,27 +955,37 @@ comecar_wm(struct xwm *w)
 	return true;
 }
 
-/* O Xwayland escreveu o número do display: está pronto. */
+/* O Xwayland escreveu o número do display: está pronto. Ele escreve o
+ * número e o \n em duas vezes ("0", depois "\n"); se a moldura fechasse o
+ * pipe logo depois do primeiro pedaço, o segundo daria EPIPE e o Xwayland
+ * sairia ("Cannot write display number"), levando o socket do -wm junto.
+ * Então o pipe só fecha com a linha inteira (ou com o fim). */
 static int
 display_pronto(int fd, uint32_t mascara, void *dados)
 {
 	struct xwm *w = dados;
-	char buf[16];
-	ssize_t n = read(fd, buf, sizeof(buf) - 1);
+	ssize_t n = read(fd, w->lido + w->nlido, sizeof(w->lido) - 1 - w->nlido);
 	(void)mascara;
 
+	if (n < 0 && (errno == EINTR || errno == EAGAIN))
+		return 0;
+	if (n > 0) {
+		w->nlido += (size_t)n;
+		w->lido[w->nlido] = '\0';
+		if (strchr(w->lido, '\n') == NULL && w->nlido < sizeof(w->lido) - 1)
+			return 0;	/* falta o resto da linha */
+	}
 	wl_event_source_remove(w->f_display);
 	w->f_display = NULL;
 	close(w->fd_display);
 	w->fd_display = -1;
-	if (n <= 0) {
+	if (strchr(w->lido, '\n') == NULL) {
 		fprintf(stderr, "lume-moldura: o Xwayland não abriu (os programas do X11 não "
 		    "vão abrir)\n");
 		return 0;
 	}
-	buf[n] = '\0';
-	buf[strcspn(buf, "\n")] = '\0';
-	snprintf(w->display, sizeof(w->display), ":%s", buf);
+	w->lido[strcspn(w->lido, "\n")] = '\0';
+	snprintf(w->display, sizeof(w->display), ":%s", w->lido);
 	if (comecar_wm(w)) {
 		setenv("DISPLAY", w->display, 1);
 		xwm_selecao_mudou(w->m);

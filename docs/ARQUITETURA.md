@@ -52,7 +52,7 @@ eles criam, gerada por `ferramentas/montar fonte` e conferida no CI.
 | `app/comum/` | o que os apps dividem: `grafico.h` (os dados de um gráfico, o formato da área de transferência e o desenho), `grafico-arquivos.h` (o gráfico de verdade do Office, com a planilha embutida, e o do ODF, para gravar e ler), `replicante.h` (a mesa e a janela dos replicantes), `vinculo.h` (o gráfico vinculado à planilha) e `midia.h` (o anel, o protocolo e a biblioteca do servidor de mídia, sem Qt) |
 | `app/lume-midia/` | o servidor de mídia (o MediaKit): a thread de tempo real e o grafo de nós sobre o OSS |
 | `app/lume-som/` | a mesa de som: as faixas, o grafo (como o Cortex) e gravar |
-| `app/lume-moldura/` | o compositor Wayland (C): o protocolo, a libinput, o desenho com a tinta e a viscosidade, as molduras e as abas pelo lume-motor, o horário dos quadros, a ociosidade, a tela de bloqueio e os painéis de outros programas |
+| `app/lume-moldura/` | o compositor Wayland (C): o protocolo, a libinput, o desenho com a tinta e a viscosidade, as molduras e as abas pelo lume-motor, o horário dos quadros, a ociosidade, a tela de bloqueio, os painéis de outros programas, a captura de tela e o filtro dos protocolos sensíveis para a caixa |
 | `app/lume-mesa/` | a mesa dos replicantes: um processo por replicante, que volta se cair |
 | `app/lume-financas/` | as Finanças do LumeBSD (C++/Qt): juros, financiamento, projetos, inflação (SGS do Banco Central), regressão e o orçamento do mês; também na linha de comando |
 | `app/lume-mercados/` | os Mercados do LumeBSD (C++/Qt, com o QtNetwork): o terminal de mercados; `main.cpp` e as partes ao lado (`base.h` a rede, o gráfico e a configuração, `ws.h` um cliente de WebSocket, `dados.h` as cotações e as contas, `relcvm.h` o Formulário de Referência, `sec.h` a SEC, `telas1.h` a `telas6.h` as funções), o mapa (Natural Earth) e as relações entre empresas (`lume-mercados-relacoes.tsv`) |
@@ -1079,6 +1079,89 @@ soltar entre o X11 e o Wayland.
   superfícies de bloqueio e as camadas ficam nas telas do começo); o toque
   e a mesa digitalizadora (a moldura ainda não os entrega a ninguém).
 
+**A 4.0, parte 3: a captura de tela e quem usa os protocolos sensíveis.**
+
+- *A lista das janelas* (`captura.c`, `ext_foreign_toplevel_list_v1` v1):
+  `janelas_mapeou` dá a cada janela (Wayland e Xwayland) um identifier
+  novo (`lume-` e um contador que nunca volta, então a mesma janela que
+  some e volta ganha outro) e cria uma alça em cada lista que não parou,
+  com o identifier, o title, o app_id e o done; `set_title`, `set_app_id`
+  e as propriedades do X11 mandam o title, o app_id e o done de novo;
+  `janelas_saiu` manda `closed` e solta a janela de tudo o que a segura.
+  O `stop` manda `finished`.
+- *As fontes* (`ext_image_capture_source_v1`): a de uma tela guarda o
+  índice dela; a de uma janela (pela alça) guarda a janela, e fica morta
+  quando ela some (uma sessão criada dela já nasce `stopped`).
+- *A cópia* (`ext_image_copy_capture_manager_v1` v1): a sessão anuncia o
+  tamanho em pixels de verdade (a tela: `pw` x `ph`; a janela: o buffer,
+  com a escala e a parte do viewporter), ARGB8888 e XRGB8888 em wl_shm e o
+  done; dmabuf não, por enquanto. O `capture` confere o buffer (wl_shm,
+  um dos formatos, o tamanho e o passo; senão `buffer_constraints`), e os
+  erros do XML (`already_captured`, `no_buffer`, `invalid_buffer_damage`,
+  `duplicate_frame`, `invalid_option`, `duplicate_session`) são do
+  protocolo. A cópia acontece no `desenho_quadro`, depois do cursor e
+  antes da troca de página (`captura_quadro`), só se algum frame espera:
+  - *a tela*: qualquer quadro novo serve (o primeiro da sessão pede um
+    quadro). Com `paint_cursors`, o `glReadPixels` lê a tela de verdade,
+    com o cursor já nela; sem, o quadro assentado de antes do cursor
+    (`fb_hist[lido]`): o mesmo quadro, com a tinta e a viscosidade. A
+    parte da tela no quadro largo é a do desenho (`fx`, alinhada no alto);
+  - *a janela*: espera um commit novo dela (cada commit de uma superfície
+    da árvore dela conta em `janela.commits`) e é desenhada à parte, num
+    alvo do tamanho do buffer: a superfície e as subsuperfícies com a
+    tinta da janela, sem a barra e o fio, com o fundo transparente (o alfa
+    pré-multiplicado, como o ARGB8888 do wl_shm), mesmo coberta, noutra
+    aba ou minimizada (a textura guarda o último buffer). Esse desenho
+    não conta como visto para o horário dos quadros. Com `paint_cursors`,
+    o cursor por cima, se está sobre ela;
+  - *a conversão*: o GL lê de baixo para cima e em RGBA; a cópia vira as
+    linhas e monta cada pixel como 0xAARRGGBB (o alfa 255 na tela);
+  - *depois*: `transform` normal, o `damage` do retângulo inteiro, o
+    `presentation_time` no relógio monotônico e `ready`. O tamanho que
+    muda (um buffer novo da janela, outra imagem do cursor) manda as
+    restrições de novo, e o frame que esperava falha com
+    `buffer_constraints`; a janela que some para a sessão (`stopped`) e o
+    frame (`stopped`); um buffer destruído no meio falha com `unknown`.
+  - *bloqueada*: a captura da tela copia o quadro bloqueado (só o papel e
+    as superfícies de bloqueio; o quadro do lock não assenta sobre o de
+    antes), e a da janela falha com `unknown` sem desenhar nada, no
+    `capture` e no quadro. Apagada ou noutro terminal, não há quadro: os
+    frames esperam.
+  - *o cursor* (`create_pointer_cursor_session`): a cada quadro com alguém
+    olhando, a imagem do cursor de agora (`desenho_cursor_imagem`, a mesma
+    que o desenho usa: a seta da moldura ou a do programa) e a área da
+    fonte dão o `enter` (quando a imagem cruza a fonte), o `position` (a
+    ponta, em pixels da fonte), o `hotspot` (em pixels da imagem) e o
+    `leave`. A sessão de cópia dele tem o tamanho da textura do cursor e
+    copia quando a imagem muda (outro buffer, outro programa, a seta).
+- *O filtro da caixa* (`permissoes.c`, `wl_display_set_global_filter`):
+  para um cliente da caixa, os globais `ext_image_copy_capture_manager_v1`,
+  as duas fábricas de fonte, `ext_foreign_toplevel_list_v1`,
+  `ext_session_lock_manager_v1`, `zwlr_layer_shell_v1` e
+  `ext_idle_notifier_v1` não aparecem, e a libwayland recusa o bind pelo
+  número. `cliente_na_caixa`: o pid das credenciais do socket
+  (`wl_client_get_credentials`; no FreeBSD, se faltar, o
+  `LOCAL_PEERCRED`), e a jail do processo pelo `sysctl` `KERN_PROC_PID`
+  (`ki_jid`, diferente de 0 é jail); sem o pid ou sem a resposta, conta
+  como da caixa. A resposta fica guardada até o cliente sair. Fora do
+  FreeBSD, ninguém é da caixa, a não ser os pids de
+  `LUME_MOLDURA_TESTE_CAIXA` (só para os testes). O manifesto ainda não
+  tem uma permissão que libere estes protocolos.
+- *O teste* (`tests/captura-cliente.c`, na seção 16 do `tests/moldura.sh`,
+  com duas telas, a segunda em 1,5, e a tinta desligada): a lista (o
+  identifier, o title, o app_id, o título novo, uma segunda janela e o
+  `closed`, o `stop`); a tela (as restrições, o ready com o transform, o
+  damage e o horário, a cor da janela; a cópia das duas telas bate com uma
+  foto do controle numa grade de pontos com o painel; 1920x1200 na
+  segunda; a seta com `paint_cursors` e não sem); a janela (o tamanho, a
+  cor exata em todos os pixels coberta e minimizada, o buffer de outro
+  tamanho, o segundo frame que espera o commit, o tamanho novo, o
+  bloqueio, o fechar); o cursor (enter, position, hotspot, a imagem e o
+  leave, na tela e na janela); os erros do protocolo; e um cliente da
+  caixa (o pid dele na variável) que não vê os sete globais e tem o bind
+  de cada um recusado. O ramo do FreeBSD do `cliente_na_caixa` só compila
+  no CI (o `ferramentas/montar moldura` contra o base.txz).
+
 ## O registro de serviços e a recuperação (2.8)
 
 Duas ideias do sistema do Nintendo 3DS, tiradas só da documentação pública
@@ -1258,7 +1341,9 @@ para `/var/db/lume/caixas/applications` com o `Exec` trocado; o
 `/etc/profile.d/lume-caixa.sh` põe essa pasta na frente do
 `XDG_DATA_DIRS`, e o menu acha a cópia antes do original.
 
-Ainda não há o Capsicum dentro dos apps.
+Ainda não há o Capsicum dentro dos apps. Pelo Wayland, o app na caixa
+não vê a captura de tela, a lista das janelas, o bloqueio, as camadas nem
+a ociosidade (o `lume-moldura` pergunta a jail de cada cliente).
 
 ### O seletor de arquivos (2.13)
 

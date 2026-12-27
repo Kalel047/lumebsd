@@ -285,6 +285,8 @@ janelas_mapeou(struct moldura *m, struct janela *j)
 	janelas_tinta_de(m, j);
 	if (j->xw != NULL)
 		xwm_configurar(j);
+	/* A lista das janelas (ext_foreign_toplevel_list_v1). */
+	captura_janela_mapeou(m, j);
 	janelas_ativar(m, j);
 }
 
@@ -323,6 +325,9 @@ void
 janelas_saiu(struct moldura *m, struct janela *j)
 {
 	struct janela *outra = NULL;
+
+	/* A lista das janelas (closed) e as capturas dela (stopped). */
+	captura_janela_saiu(m, j);
 
 	/* Saindo de uma pilha, a aba vizinha aparece no lugar. */
 	if (j->pilha != NULL) {
