@@ -5,11 +5,11 @@
  *
  * Com a tela (DRM/KMS), o cursor vai no plano do cursor de cada CRTC: mover
  * o mouse vira uma chamada de posição ao driver (drmModeMoveCursor), sem
- * desenhar o quadro. A imagem (a seta da moldura ou a do programa) só vai
- * de novo quando muda: num buffer GBM do tamanho que a placa aceita
- * (DRM_CAP_CURSOR_WIDTH e HEIGHT, ou 64 x 64), com a imagem no canto e o
- * resto transparente; dois por tela, alternados, para não escrever no que
- * está na tela.
+ * desenhar o quadro. A imagem (a seta da moldura, a do programa ou uma do
+ * tema dos cursores, quadro a quadro na animação) só vai de novo quando
+ * muda: num buffer GBM do tamanho que a placa aceita (DRM_CAP_CURSOR_WIDTH
+ * e HEIGHT, ou 64 x 64), com a imagem no canto e o resto transparente;
+ * dois por tela, alternados, para não escrever no que está na tela.
  *
  * Com vários monitores, cada um tem o seu plano: o cursor aparece em cada
  * tela que a imagem cruza (perto da divisa, nas duas), na escala dela.
@@ -42,27 +42,24 @@
 
 #include "moldura.h"
 #include "cursor-contas.h"
+#include "xcursor-contas.h"
 
-/* A imagem que vale agora. */
-enum {
-	IMG_NENHUMA,	/* escondido (o programa pediu o cursor nulo) */
-	IMG_SETA,	/* a seta da moldura */
-	IMG_CLIENTE,	/* a superfície de cursor do programa */
-};
+/* A imagem que vale agora (formas.c: nenhuma, a seta, a do programa ou
+ * uma do tema). */
+#define IMG_NENHUMA	CI_NENHUMA
+#define IMG_SETA	CI_SETA
+#define IMG_CLIENTE	CI_CLIENTE
+#define IMG_TEMA	CI_TEMA
 
 /* O maior cursor de programa que guardamos (o resto não cabe em placa
  * nenhuma). */
 #define MAX_GUARDADO	512
 
-/* O mesmo critério do passo 5 do desenho (desenho.c, cursor()). */
+/* O mesmo critério do passo 5 do desenho (desenho_cursor_imagem). */
 static int
-imagem_de(const struct moldura *m)
+imagem_de(struct moldura *m)
 {
-	if (m->cursor != NULL && m->cursor->tem_buffer && m->cursor->tex && !m->cursor_nosso)
-		return IMG_CLIENTE;
-	if (m->cursor_nosso || (!m->cursor_escondido && m->cursor == NULL))
-		return IMG_SETA;
-	return IMG_NENHUMA;
+	return (int)formas_revisar(m);
 }
 
 bool
@@ -92,8 +89,15 @@ erro_de(int r)
 static void
 tamanho_em(const struct moldura *m, const struct tela *t, int *w, int *h, int *hx, int *hy)
 {
-	if (m->cur_tipo == IMG_SETA) {
+	/* (Do tema, sem o quadro: a revisão seguinte troca; até lá, a seta.) */
+	const struct xcursor_quadro *q = m->cur_tipo == IMG_TEMA ? formas_quadro(m) : NULL;
+	if (m->cur_tipo == IMG_SETA || (m->cur_tipo == IMG_TEMA && q == NULL)) {
 		cursor_seta_tamanho(t->escala, w, h, hx, hy);
+		return;
+	}
+	if (m->cur_tipo == IMG_TEMA) {
+		/* A imagem do tema tem ct_escala pixels por lógico. */
+		cursor_escalar(q->w, q->h, q->hx, q->hy, t->escala / m->ct_escala, w, h, hx, hy);
 		return;
 	}
 	const struct sup *s = m->cursor;
@@ -141,8 +145,15 @@ preparar(const struct moldura *m, const struct tela *t, uint8_t *plano, int *hx,
 	uint8_t *img = malloc((size_t)w * (size_t)h * 4);
 	if (img == NULL)
 		return false;
-	if (m->cur_tipo == IMG_SETA) {
+	const struct xcursor_quadro *q = m->cur_tipo == IMG_TEMA ? formas_quadro(m) : NULL;
+	if (m->cur_tipo == IMG_SETA || (m->cur_tipo == IMG_TEMA && q == NULL)) {
 		cursor_seta(img, w, h, t->escala, m->papel, m->cor_tinta, true);
+	} else if (m->cur_tipo == IMG_TEMA) {
+		/* Os pixels do tema já estão em B, G, R, A pré-multiplicado. */
+		if (w == q->w && h == q->h)
+			memcpy(img, q->px, (size_t)w * (size_t)h * 4);
+		else
+			cursor_redimensionar(q->px, q->w, q->h, img, w, h);
 	} else {
 		const struct sup *s = m->cursor;
 		if (w == s->cur_w && h == s->cur_h)
@@ -339,11 +350,16 @@ cursor_iniciar(struct moldura *m)
 void
 cursor_atualizar(struct moldura *m)
 {
-	if (m->cur_modo != CURSOR_HARDWARE)
+	if (m->cur_modo != CURSOR_HARDWARE) {
+		/* Pintado: só a revisão do tema (a animação liga ou para). */
+		formas_revisar(m);
 		return;
+	}
 	int tipo = imagem_de(m);
 	const struct sup *s = tipo == IMG_CLIENTE ? m->cursor : NULL;
-	unsigned ss = s ? s->cur_serie : 0;
+	/* A série: a do commit da superfície, ou a do tema (outra imagem ou
+	 * outro quadro da animação). */
+	unsigned ss = s ? s->cur_serie : tipo == IMG_TEMA ? m->ct_serie : 0;
 	int hx = s ? s->cursor_hx : 0, hy = s ? s->cursor_hy : 0;
 	if (tipo != m->cur_tipo || s != m->cur_sup || ss != m->cur_sup_serie ||
 	    hx != m->cur_hx || hy != m->cur_hy) {
@@ -401,6 +417,8 @@ cursor_quadro_saiu(struct moldura *m)
 void
 cursor_religar(struct moldura *m)
 {
+	/* A animação do tema volta (ela para com a tela apagada). */
+	formas_revisar(m);
 	if (m->cur_modo != CURSOR_HARDWARE)
 		return;
 	/* O modeset da volta pode apagar o plano: tudo de novo, depois do

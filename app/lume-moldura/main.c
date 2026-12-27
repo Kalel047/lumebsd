@@ -575,7 +575,10 @@ main(int argc, char **argv)
 		fprintf(stderr, "lume-moldura: não iniciou o desenho\n");
 		return 1;
 	}
-	/* O cursor no plano da placa, com a tela (cursor = software desliga). */
+	/* O tema dos cursores (tema_cursor, XCURSOR_THEME ou default; sem
+	 * tema, a seta da moldura) e o cursor no plano da placa, com a tela
+	 * (cursor = software desliga). */
+	xcursor_iniciar(m);
 	cursor_iniciar(m);
 	/* Os buffers da GPU, se a placa importa dmabuf. */
 	bool gpu = dmabuf_iniciar(m);
@@ -648,6 +651,8 @@ main(int argc, char **argv)
 	wl_display_destroy_clients(m->d);
 	controle_fechar(m);
 	cursor_fechar(m);	/* antes de devolver a tela */
+	formas_fechar(m);
+	xcursor_fechar(m);
 #ifdef LUME_VT
 	vt_restaurar(m);
 #endif

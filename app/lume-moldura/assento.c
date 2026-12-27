@@ -223,6 +223,7 @@ ponteiro_cursor(struct wl_client *c, struct wl_resource *r, uint32_t ser,
 	m->cursor = s;
 	m->cursor_escondido = s == NULL;
 	m->cursor_nosso = false;
+	m->cursor_forma = 0;	/* a superfície toma o lugar da forma */
 	/* Com o cursor por hardware, a imagem nova vai no plano; o quadro só
 	 * se ela for pintada. */
 	cursor_atualizar(m);
@@ -302,18 +303,26 @@ ponteiro_foco(struct moldura *m, struct sup *s, double ox, double oy, uint32_t m
 		}
 		m->foco_p = s;
 		if (s != NULL) {
+			/* Um serial só para o enter em todos os wl_pointer do
+			 * cliente: é ele que o set_shape confere (formas.c). */
 			struct wl_client *c = wl_resource_get_client(s->res);
+			uint32_t ser = serial(m);
+			formas_enter(m, c, ser);
 			wl_resource_for_each(p, &m->ponteiros)
 				if (wl_resource_get_client(p) == c) {
-					wl_pointer_send_enter(p, serial(m), s->res,
+					wl_pointer_send_enter(p, ser, s->res,
 					    wl_fixed_from_double(m->px - ox),
 					    wl_fixed_from_double(m->py - oy));
 					ponteiro_quadro(p);
 				}
-		} else if (!m->cursor_nosso) {
-			m->cursor = NULL;
-			m->cursor_escondido = false;
-			m->cursor_nosso = true;
+		} else {
+			formas_enter(m, NULL, 0);
+			if (!m->cursor_nosso) {
+				m->cursor = NULL;
+				m->cursor_escondido = false;
+				m->cursor_nosso = true;
+				m->cursor_forma = 0;
+			}
 		}
 	}
 	m->fx = ox;
@@ -364,6 +373,9 @@ assento_ponteiro_mover(struct moldura *m, double x, double y, uint32_t ms)
 	m->px = x;
 	m->py = y;
 	ponteiro_andou(m, x, y, ms);
+	/* A forma da moldura onde o ponteiro está (as bordas, o painel),
+	 * para o tema. */
+	m->forma_nossa = janelas_forma(m);
 
 	/* O cursor: no plano da placa, só a posição (e a imagem, se o foco
 	 * trocou); o quadro só se o desenho depende do ponteiro (e um a mais
@@ -574,10 +586,12 @@ assento_sup_morreu(struct moldura *m, struct sup *s)
 		m->cursor = NULL;
 		m->cursor_nosso = true;
 		m->cursor_escondido = false;
+		m->cursor_forma = 0;
 	}
 	if (m->cursor == s) {
 		m->cursor = NULL;
 		m->cursor_nosso = true;
+		m->cursor_forma = 0;
 	}
 	if (m->arrasto != NULL) {
 		if (m->arrasto->icone == s)
@@ -953,6 +967,7 @@ assento_bloquear(struct moldura *m)
 	m->cursor = NULL;
 	m->cursor_nosso = true;
 	m->cursor_escondido = false;
+	m->cursor_forma = 0;
 	/* A seta já, também no plano da placa: o cursor de uma janela não
 	 * fica na tela bloqueada. */
 	cursor_atualizar(m);

@@ -36,6 +36,7 @@
 #include <unistd.h>
 
 #include "moldura.h"
+#include "cursor-shape-v1-protocol.h"
 
 /* --- medidas -------------------------------------------------------------- */
 
@@ -949,6 +950,64 @@ bordas_em(const struct janela *j, double x, double y)
 	else if (y >= j->y + h)
 		b |= XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM;
 	return b;
+}
+
+/* A forma de redimensionar de umas bordas (as do xdg_toplevel). */
+static int
+forma_das_bordas(uint32_t b)
+{
+	bool e = b & XDG_TOPLEVEL_RESIZE_EDGE_LEFT, d = b & XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
+	bool c = b & XDG_TOPLEVEL_RESIZE_EDGE_TOP, x = b & XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM;
+	if (c && e)
+		return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NW_RESIZE;
+	if (c && d)
+		return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NE_RESIZE;
+	if (x && e)
+		return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SW_RESIZE;
+	if (x && d)
+		return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SE_RESIZE;
+	if (c)
+		return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_N_RESIZE;
+	if (x)
+		return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_S_RESIZE;
+	if (e)
+		return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_W_RESIZE;
+	if (d)
+		return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_E_RESIZE;
+	return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
+}
+
+int
+janelas_forma(struct moldura *m)
+{
+	bool moldura = false;
+	if (m->bloqueada)
+		return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
+	/* Redimensionando: a seta das bordas que se movem, mesmo fora delas. */
+	if (m->inter == I_REDIM)
+		return forma_das_bordas(m->bordas);
+	if (m->inter == I_MOVER || m->arrasto != NULL)
+		return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
+	/* O painel: a mão no botão do menu e nos itens das janelas. */
+	if (no_painel(m, m->px, m->py)) {
+		if (m->px < 140)
+			return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER;
+		struct item_painel itens[64];
+		int n = janelas_painel(m, itens, 64);
+		for (int i = 0; i < n; i++)
+			if (m->px >= itens[i].x && m->px < itens[i].x + itens[i].w)
+				return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER;
+		return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
+	}
+	/* A moldura de uma janela: fora da barra, as bordas. */
+	struct janela *j = janela_em(m, m->px, m->py, &moldura);
+	if (j == NULL || !moldura)
+		return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
+	bool barra = tem_barra(j) && m->py >= j->y - BARRA && m->py < j->y &&
+	    m->px >= j->x && m->px < j->x + janelas_largura(j);
+	if (barra)
+		return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
+	return forma_das_bordas(bordas_em(j, m->px, m->py));
 }
 
 void

@@ -1343,6 +1343,7 @@ protocolo_iniciar(struct moldura *m)
 	    bloqueio_iniciar(m) &&
 	    camadas_iniciar(m) &&
 	    captura_iniciar(m) &&
+	    formas_iniciar(m) &&
 	    wl_global_create(m->d, &xdg_wm_base_interface, 3, m, wm_ligar) &&
 	    wl_global_create(m->d, &zxdg_decoration_manager_v1_interface, 1, m,
 	        decoman_ligar);

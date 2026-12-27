@@ -45,6 +45,10 @@
  *                 o bloqueio, as camadas nem a ociosidade
  *   cursor.c      o cursor por hardware: o plano do cursor de cada tela
  *                 (as contas puras em cursor-contas.h)
+ *   xcursor.c     os temas de cursores: a cadeia do Inherits=, achar e ler
+ *                 os arquivos (o leitor de XCursor em xcursor-contas.h)
+ *   formas.c      as formas do cursor (wp_cursor_shape_manager_v1), qual
+ *                 imagem o cursor mostra e a animação dos do tema
  */
 #ifndef LUME_MOLDURA_H
 #define LUME_MOLDURA_H
@@ -121,6 +125,9 @@ struct xsup;
 struct xjan;
 struct bloqueio;
 struct gbm_bo;
+struct temas;
+struct xcursor_img;
+struct xcursor_quadro;
 
 enum papel {
 	P_NENHUM,
@@ -419,6 +426,24 @@ struct moldura {
 	struct sup *cursor;		/* o cursor do cliente; NULL: o nosso */
 	bool cursor_escondido;
 	bool cursor_nosso;
+	/* as formas (formas.c, wp_cursor_shape_manager_v1) e o tema
+	 * (xcursor.c) */
+	int cursor_forma;		/* a forma que o cliente pediu (0: nenhuma) */
+	int forma_nossa;		/* a da moldura sob o ponteiro (bordas, painel) */
+	uint32_t enter_serial;		/* o último enter do ponteiro... */
+	struct wl_client *enter_cliente;	/* ... e a quem */
+	char tema_cursor[64];		/* da configuração (tema_cursor) */
+	int tamanho_cursor;		/* da configuração (tamanho_cursor) */
+	struct temas *temas;		/* a cadeia do tema e os cursores lidos */
+	const struct xcursor_img *ct;	/* o cursor do tema à mostra (NULL: nenhum) */
+	const char *ct_nome;		/* o nome dele no tema */
+	float ct_escala;		/* os pixels por lógico da imagem */
+	int ct_quadro;			/* o quadro da animação */
+	unsigned ct_serie;		/* muda a cada imagem ou quadro novo */
+	unsigned ct_tex_serie;		/* a que está na textura */
+	GLuint ct_tex;
+	struct wl_event_source *ct_tempo;	/* a animação */
+	bool ct_animando;
 
 	/* o cursor por hardware (cursor.c) */
 	enum cursor_modo cur_modo;
@@ -646,6 +671,10 @@ void moldura_vt(struct moldura *m, int n);
  * a moldura de uma janela)? Com o cursor por hardware, mover o mouse só
  * redesenha nesses casos. */
 bool janelas_ponteiro_redesenha(struct moldura *m);
+/* A forma do cursor da moldura onde está o ponteiro (os valores do
+ * wp_cursor_shape_device_v1): as setas de redimensionar nas bordas, a mão
+ * nos itens do painel, senão default. */
+int janelas_forma(struct moldura *m);
 
 /* xwm.c: o Xwayland e o gerente de janelas X */
 bool xwm_iniciar(struct moldura *m);
@@ -824,6 +853,37 @@ void cursor_religar(struct moldura *m);
 void cursor_apagar(struct moldura *m);
 void cursor_fechar(struct moldura *m);
 const char *cursor_modo_nome(const struct moldura *m);
+
+/* xcursor.c: os temas de cursores (o leitor de XCursor em xcursor-contas.h) */
+/* O tema (tema_cursor, XCURSOR_THEME ou "default") e a cadeia dos que
+ * ele herda; false se nenhum tema existe (a seta da moldura). */
+bool xcursor_iniciar(struct moldura *m);
+/* As imagens do nome no tema, do tamanho nominal mais perto de "pedido"
+ * pixels (lidas uma vez e guardadas); NULL se o tema não tem o nome. */
+const struct xcursor_img *xcursor_achar(struct moldura *m, const char *nome, int pedido);
+/* O tamanho (tamanho_cursor, XCURSOR_SIZE ou 24) e o nome do tema. */
+int xcursor_tamanho(const struct moldura *m);
+const char *xcursor_tema(const struct moldura *m);
+void xcursor_fechar(struct moldura *m);
+
+/* formas.c: o wp_cursor_shape_manager_v1 e qual imagem o cursor mostra */
+enum cursor_img {
+	CI_NENHUMA,	/* escondido (o programa pediu o cursor nulo) */
+	CI_SETA,	/* a seta da moldura */
+	CI_CLIENTE,	/* a superfície de cursor do programa */
+	CI_TEMA,	/* um cursor do tema (m->ct, o quadro m->ct_quadro) */
+};
+bool formas_iniciar(struct moldura *m);
+/* Qual imagem vale agora (e, se é do tema, m->ct e o quadro certos; a
+ * animação liga ou para). */
+enum cursor_img formas_revisar(struct moldura *m);
+/* O quadro do tema à mostra (NULL: não é do tema). */
+const struct xcursor_quadro *formas_quadro(const struct moldura *m);
+/* Para o --estado: o nome no tema, superficie, seta ou nenhum. */
+const char *formas_estado(struct moldura *m);
+/* Um enter do ponteiro foi para o cliente c (o serial do set_shape). */
+void formas_enter(struct moldura *m, struct wl_client *c, uint32_t serial);
+void formas_fechar(struct moldura *m);
 
 /* controle.c */
 bool controle_iniciar(struct moldura *m);

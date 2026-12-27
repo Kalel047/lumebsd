@@ -126,6 +126,7 @@ soltar(struct moldura *m)
 	m->cursor = NULL;
 	m->cursor_nosso = true;
 	m->cursor_escondido = false;
+	m->cursor_forma = 0;
 	assento_ponteiro_revisar(m);
 	m->painel_sujo = true;
 	desenho_tela_mudou(m);

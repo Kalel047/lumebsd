@@ -38,6 +38,7 @@
 
 #include "moldura.h"
 #include "cursor-contas.h"
+#include "xcursor-contas.h"
 #include "papel.h"
 #include "papel_glsl.inc"
 
@@ -699,11 +700,35 @@ intensidade_de(struct moldura *m, const struct janela *j)
 	return m->tinta_ligada && j != NULL ? m->tinta * j->tinta : 0.0f;
 }
 
+/* A textura do cursor do tema, com o quadro de agora (só quando muda). */
+static void
+textura_tema(struct moldura *m, const struct xcursor_quadro *q)
+{
+	if (m->ct_tex && m->ct_tex_serie == m->ct_serie)
+		return;
+	if (!m->ct_tex) {
+		glGenTextures(1, &m->ct_tex);
+		glBindTexture(GL_TEXTURE_2D, m->ct_tex);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	} else {
+		glBindTexture(GL_TEXTURE_2D, m->ct_tex);
+	}
+	/* B, G, R, A na memória, como um wl_shm: o shader troca (bgra). */
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, q->w, q->h, 0, GL_RGBA, GL_UNSIGNED_BYTE, q->px);
+	m->ct_tex_serie = m->ct_serie;
+}
+
 bool
 desenho_cursor_imagem(struct moldura *m, struct imagem_cursor *ic)
 {
 	memset(ic, 0, sizeof(*ic));
-	if (m->cursor != NULL && m->cursor->tem_buffer && m->cursor->tex && !m->cursor_nosso) {
+	const struct xcursor_quadro *q;
+	switch (formas_revisar(m)) {
+	case CI_CLIENTE: {
 		struct sup *c = m->cursor;
 		ic->sup = c;
 		ic->tex = c->tex;
@@ -716,17 +741,33 @@ desenho_cursor_imagem(struct moldura *m, struct imagem_cursor *ic)
 		ic->bgra = !c->gpu;
 		return ic->w > 0 && ic->h > 0;
 	}
-	if (m->cursor_nosso || (!m->cursor_escondido && m->cursor == NULL)) {
-		/* A seta: a ponta em (1, 1). */
-		ic->tex = m->tex_seta;
-		ic->tw = seta_w;
-		ic->th = seta_h;
-		ic->w = CURSOR_SETA_W;
-		ic->h = CURSOR_SETA_H;
-		ic->hx = ic->hy = CURSOR_SETA_PONTA;
+	case CI_TEMA:
+		/* Do tema: ct_escala pixels por lógico. */
+		if ((q = formas_quadro(m)) == NULL)
+			break;
+		textura_tema(m, q);
+		ic->tex = m->ct_tex;
+		ic->tw = q->w;
+		ic->th = q->h;
+		ic->w = (float)q->w / m->ct_escala;
+		ic->h = (float)q->h / m->ct_escala;
+		ic->hx = (float)q->hx / m->ct_escala;
+		ic->hy = (float)q->hy / m->ct_escala;
+		ic->bgra = true;
 		return true;
+	case CI_SETA:
+		break;
+	case CI_NENHUMA:
+		return false;
 	}
-	return false;
+	/* A seta: a ponta em (1, 1). */
+	ic->tex = m->tex_seta;
+	ic->tw = seta_w;
+	ic->th = seta_h;
+	ic->w = CURSOR_SETA_W;
+	ic->h = CURSOR_SETA_H;
+	ic->hx = ic->hy = CURSOR_SETA_PONTA;
+	return true;
 }
 
 static void
