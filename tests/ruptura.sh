@@ -15,6 +15,9 @@
 #   - o Início abre pela marca da barra e pela doca, procura pelo teclado e
 #     abre o Som com Enter; Esc fecha; "Desligar" pede confirmação;
 #   - o botão vermelho fecha (o app sai);
+#   - a coluna padrão traz a bateria; o botão direito abre os ajustes, que
+#     ligam, desligam e mudam a ordem, guardam em ruptura-widgets e valem
+#     na sessão seguinte; sem bateria, o widget diz que não há;
 #   - a configuração movimento = reduzido, transparencia = reduzida e
 #     contraste = alto é lida (o estado mostra);
 #   - sem --interface, a moldura continua a Lume.
@@ -32,6 +35,12 @@ export WAYLAND_DISPLAY=ruptura-teste
 export LIBGL_ALWAYS_SOFTWARE=1
 export HOME="$PASTA/casa"
 mkdir -p "$HOME/.config/lume"
+rm -f "$HOME/.config/lume/ruptura-widgets"
+# Uma bateria de mentira (o sysctl do FreeBSD, num arquivo), para a coluna
+# padrão ter o widget da bateria em qualquer máquina.
+export LUME_MOLDURA_SYSCTL="$PASTA/sysctl"
+printf 'hw.acpi.battery.life=64\nhw.acpi.battery.state=1\nhw.acpi.acline=0\nhw.acpi.battery.time=150\nhw.acpi.battery.units=1\n' \
+    > "$LUME_MOLDURA_SYSCTL"
 # Os programas, pelos .desktop (a doca e o Início leem daqui).
 export XDG_DATA_DIRS="$PASTA/dados"
 mkdir -p "$PASTA/dados/applications"
@@ -263,18 +272,60 @@ set -- $(geo "Som"); B=$(borda Som)
 m --mover $(($2 - B + 8 + 6)) $(($3 - 17)); m --clicar
 if espera 15 sem_janela "Som"; then ok "o botão vermelho fechou o Som"; else falhou "o Som não fechou"; fi
 
+# 7b. A coluna de widgets: a bateria no lugar do vidro e os ajustes.
+if [ "$(campo_estado widgets)" = relogio,desempenho,rede,bateria ] && [ "$(campo_estado bateria)" = sim ]; then
+	ok "a coluna padrão: relógio, desempenho, rede e bateria"
+else
+	falhou "a coluna padrão: $(campo_estado widgets) (bateria=$(campo_estado bateria))"
+fi
+m --foto "$PASTA/ruptura-9-coluna.png"
+# O botão direito no relógio abre os ajustes.
+m --mover $((1440 - 16 - 125)) 88; m --clicar dir
+sleep 1
+if [ "$(campo_estado ajustes)" != fechado ]; then ok "o botão direito na coluna abre os ajustes"; else falhou "os ajustes não abriram"; fi
+m --foto "$PASTA/ruptura-10-ajustes.png"
+set -- $(peca ajustes); AX=$1; AY=$2
+linha() { echo $((AY + 96 + $1 * 44 + 22)); }
+# Vidro (a 6.ª linha): liga, e sobe duas vezes; Rede (a 3.ª) desliga.
+m --mover $((AX + 620 - 40)) "$(linha 5)"; m --clicar; sleep 0.3
+m --mover $((AX + 496)) "$(linha 5)"; m --clicar; sleep 0.3
+m --mover $((AX + 496)) "$(linha 4)"; m --clicar; sleep 0.3
+m --mover $((AX + 620 - 40)) "$(linha 2)"; m --clicar; sleep 0.5
+if [ "$(campo_estado widgets)" = relogio,desempenho,vidro,bateria ]; then
+	ok "ligar, desligar e mudar a ordem (relogio,desempenho,vidro,bateria)"
+else
+	falhou "a coluna depois dos ajustes: $(campo_estado widgets)"
+fi
+if grep -q '^rede desligado$' "$HOME/.config/lume/ruptura-widgets" &&
+    [ "$(grep -v '^#' "$HOME/.config/lume/ruptura-widgets" | sed -n 4p)" = "vidro ligado" ]; then
+	ok "a escolha fica no arquivo ruptura-widgets"
+else
+	falhou "o arquivo dos widgets: $(cat "$HOME/.config/lume/ruptura-widgets" 2>&1)"
+fi
+m --foto "$PASTA/ruptura-11-ajustes-mudados.png"
+m --tecla esc
+sleep 0.3
+if [ "$(campo_estado ajustes)" = fechado ]; then ok "Esc fecha os ajustes"; else falhou "Esc não fechou os ajustes"; fi
+
 m --sair
 wait $PID 2>/dev/null || true
 trap - EXIT
 
 # 8. A configuração de acessibilidade e a Lume como padrão.
 printf 'movimento = reduzido\ntransparencia = reduzida\ncontraste = alto\n' > "$HOME/.config/lume/moldura"
+: > "$LUME_MOLDURA_SYSCTL"	# agora sem bateria
 "$MOLDURA" --sem-tela 1280x800 --socket ruptura-teste --sem-x --interface ruptura \
     > "$PASTA/moldura-2.log" 2>&1 &
 PID=$!
 trap 'kill $PID 2>/dev/null || true' EXIT
 espera 20 test -S "$XDG_RUNTIME_DIR/ruptura-teste.lume" || { cat "$PASTA/moldura-2.log"; exit 1; }
 sleep 1
+if [ "$(campo_estado widgets)" = relogio,desempenho,vidro,bateria ]; then
+	ok "a coluna escolhida volta na sessão seguinte"
+else
+	falhou "a coluna não foi guardada: $(campo_estado widgets)"
+fi
+if [ "$(campo_estado bateria)" = nao ]; then ok "sem bateria, o widget diz que não há (nada inventado)"; else falhou "inventou uma bateria"; fi
 m --menu sim
 sleep 0.3
 m --foto "$PASTA/ruptura-8-acessivel.png"

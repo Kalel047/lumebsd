@@ -35,6 +35,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/types.h>
 #include <net/if.h>
@@ -94,6 +95,9 @@ static const float GRAFITE[3] = COR(0x3A, 0x3F, 0x47);
 #define R_INICIO_CELULA	82
 #define R_MENU_W	220
 #define R_MENU_ITEM	30
+#define R_AJ_LINHA	44	/* uma linha dos ajustes dos widgets */
+#define R_AJ_TOPO	96
+#define R_COLUNA_MAX	1000	/* a altura da textura da coluna */
 #define R_BOTAO		13	/* os botões de janela */
 #define R_BOTAO_PASSO	21	/* 13 px e 8 px de folga */
 
@@ -322,6 +326,28 @@ struct item_doca {
 	int x;			/* relativo à doca */
 };
 
+/* Os widgets que a coluna pode mostrar, na ordem do catálogo. */
+enum widget {
+	W_RELOGIO,
+	W_DESEMPENHO,
+	W_REDE,
+	W_BATERIA,
+	W_CALENDARIO,
+	W_VIDRO,
+	W_N
+};
+
+static const struct {
+	const char *id, *nome, *sobre;
+} WIDGETS[W_N] = {
+	[W_RELOGIO] = { "relogio", "Relógio", "A hora e a data" },
+	[W_DESEMPENHO] = { "desempenho", "Desempenho", "Processador, memória e disco" },
+	[W_REDE] = { "rede", "Rede", "A conexão e o tráfego agora" },
+	[W_BATERIA] = { "bateria", "Bateria", "A carga e quanto tempo ainda dura" },
+	[W_CALENDARIO] = { "calendario", "Calendário", "O mês, com o dia de hoje marcado" },
+	[W_VIDRO] = { "vidro", "Vidro", "Como o vidro está sendo composto" },
+};
+
 enum menu_barra {
 	MB_NENHUM,
 	MB_JANELA,
@@ -332,7 +358,7 @@ struct ruptura {
 	GLuint p_forma, p_mascara, p_papel, p_desfoque;
 	GLuint tex_papel, tex_desfocado;
 	motor_fonte *f_texto, *f_semi, *f_largo;
-	struct rtex barra, hora, widgets, inicio, menut;
+	struct rtex barra, hora, widgets, inicio, menut, ajt;
 
 	/* a doca */
 	struct item_doca doca[MAX_DOCA];
@@ -358,9 +384,21 @@ struct ruptura {
 	unsigned long long rx, tx;
 	double rx_taxa, tx_taxa, t_rede;
 	bool tem_temp, tem_rede;
-	int h_widgets[4];
+	bool tem_bat, bat_carregando, bat_tomada;
+	int bat_pct, bat_min;		/* bat_min < 0: o sistema não diz */
+
+	/* a coluna: a ordem de todos e quais aparecem (ruptura-widgets) */
+	int w_ordem[W_N];
+	bool w_ligado[W_N];
+	bool ajustes;			/* a tela de ajustes dos widgets */
+	int aj_sel;
+	double aj_t0;
 	char usuario[128];
 };
+
+static void pecas_ajustes(struct moldura *m);
+static bool dentro(double x, double y, float a, float b, float c, float d);
+static void ajustes_abrir(struct moldura *m);
 
 /* --- utilidades ----------------------------------------------------------- */
 
@@ -1055,6 +1093,99 @@ ler_rede(struct ruptura *r)
 	r->tem_rede = true;
 }
 
+/* Um número do sysctl. Com LUME_MOLDURA_SYSCTL, o arquivo nome=valor dos
+ * testes no lugar do sistema (como o LUME_EVENTOS_SYSCTL do lume-eventos). */
+static bool
+ler_sysctl_int(const char *nome, int *v)
+{
+	const char *falso = getenv("LUME_MOLDURA_SYSCTL");
+	if (falso != NULL && falso[0]) {
+		FILE *f = fopen(falso, "r");
+		char l[256];
+		size_t n = strlen(nome);
+		bool achou = false;
+		if (f == NULL)
+			return false;
+		while (!achou && fgets(l, sizeof(l), f) != NULL)
+			if (strncmp(l, nome, n) == 0 && l[n] == '=') {
+				*v = atoi(l + n + 1);
+				achou = true;
+			}
+		fclose(f);
+		return achou;
+	}
+#ifdef __FreeBSD__
+	size_t n = sizeof(*v);
+	return sysctlbyname(nome, v, &n, NULL, 0) == 0;
+#else
+	(void)v;
+	return false;
+#endif
+}
+
+#ifdef __linux__
+static bool
+ler_arquivo(const char *pasta, const char *nome, char *buf, size_t n)
+{
+	char c[PATH_MAX];
+	snprintf(c, sizeof(c), "%s/%s", pasta, nome);
+	FILE *f = fopen(c, "r");
+	if (f == NULL)
+		return false;
+	bool ok = fgets(buf, (int)n, f) != NULL;
+	fclose(f);
+	buf[strcspn(buf, "\n")] = '\0';
+	return ok;
+}
+#endif
+
+/* A bateria: a carga, se está carregando ou na tomada e quanto resta. No
+ * FreeBSD, pelo acpi_battery(4); no Linux (os testes), pelo power_supply. */
+static void
+ler_bateria(struct ruptura *r)
+{
+	int vida = -1, estado = 0, tomada = -1, tempo = -1, unidades = 1;
+	r->tem_bat = false;
+	r->bat_min = -1;
+	bool falso = getenv("LUME_MOLDURA_SYSCTL") != NULL && getenv("LUME_MOLDURA_SYSCTL")[0];
+#ifdef __linux__
+	if (!falso) {
+		char b[64], pasta[64];
+		for (int i = 0; i < 4 && !r->tem_bat; i++) {
+			snprintf(pasta, sizeof(pasta), "/sys/class/power_supply/BAT%d", i);
+			if (!ler_arquivo(pasta, "capacity", b, sizeof(b)))
+				continue;
+			r->bat_pct = atoi(b);
+			r->tem_bat = r->bat_pct >= 0 && r->bat_pct <= 100;
+			char st[64] = "";
+			ler_arquivo(pasta, "status", st, sizeof(st));
+			r->bat_carregando = strcmp(st, "Charging") == 0;
+			r->bat_tomada = r->bat_carregando || strcmp(st, "Full") == 0 ||
+			    strcmp(st, "Not charging") == 0;
+			char e[64], w[64];
+			if (strcmp(st, "Discharging") == 0 && ler_arquivo(pasta, "energy_now", e, sizeof(e)) &&
+			    ler_arquivo(pasta, "power_now", w, sizeof(w)) && atof(w) > 0)
+				r->bat_min = (int)(atof(e) / atof(w) * 60);
+		}
+		return;
+	}
+#endif
+	if (!ler_sysctl_int("hw.acpi.battery.life", &vida) || vida < 0 || vida > 100)
+		return;
+	ler_sysctl_int("hw.acpi.battery.units", &unidades);
+	if (unidades <= 0)
+		return;
+	ler_sysctl_int("hw.acpi.battery.state", &estado);
+	ler_sysctl_int("hw.acpi.acline", &tomada);
+	ler_sysctl_int("hw.acpi.battery.time", &tempo);
+	(void)falso;
+	r->tem_bat = true;
+	r->bat_pct = vida;
+	r->bat_carregando = (estado & 0x2) != 0;		/* ACPI_BATT_STAT_CHARGING */
+	r->bat_tomada = tomada == 1 || r->bat_carregando;
+	r->bat_min = !r->bat_tomada && tempo > 0 ? tempo : -1;
+}
+
 static void
 dados_atualizar(struct moldura *m)
 {
@@ -1077,6 +1208,7 @@ dados_atualizar(struct moldura *m)
 		r->disco = 1.0f - (float)v.f_bavail / (float)v.f_blocks;
 	ler_temperatura(r);
 	ler_rede(r);
+	ler_bateria(r);
 }
 
 /* No máximo a cada 5 segundos; parado com um jogo ou vídeo em tela cheia. */
@@ -1234,20 +1366,210 @@ pecas_hora(struct moldura *m)
 	motor_cena_liberar(&c);
 }
 
-/* Os widgets, em cartões: o relógio, o desempenho, a rede e o vidro. */
+/* --- a coluna de widgets: quais, em que ordem, e o arquivo -------------- */
+
+/* O padrão: relógio, desempenho e rede; no quarto lugar, a bateria num
+ * computador que tem uma (o caso dos notebooks) e o calendário nos outros,
+ * para nenhum cartão abrir vazio. O vidro fica guardado nos ajustes. */
 static void
-widgets_layout(struct moldura *m, int ys[4], int hs[4])
+widgets_padrao(struct ruptura *r)
+{
+	static const int ordem[W_N] = { W_RELOGIO, W_DESEMPENHO, W_REDE, W_BATERIA, W_CALENDARIO,
+		W_VIDRO };
+	memcpy(r->w_ordem, ordem, sizeof(ordem));
+	memset(r->w_ligado, 0, sizeof(r->w_ligado));
+	r->w_ligado[W_RELOGIO] = r->w_ligado[W_DESEMPENHO] = r->w_ligado[W_REDE] = true;
+	r->w_ligado[r->tem_bat ? W_BATERIA : W_CALENDARIO] = true;
+}
+
+static bool
+widgets_caminho(char *c, size_t n, bool pasta)
+{
+	const char *x = getenv("XDG_CONFIG_HOME"), *casa = getenv("HOME");
+	if (x != NULL && x[0])
+		snprintf(c, n, "%s/lume%s", x, pasta ? "" : "/ruptura-widgets");
+	else if (casa != NULL && casa[0])
+		snprintf(c, n, "%s/.config/lume%s", casa, pasta ? "" : "/ruptura-widgets");
+	else
+		return false;
+	return true;
+}
+
+static int
+widget_de(const char *id)
+{
+	for (int i = 0; i < W_N; i++)
+		if (strcmp(id, WIDGETS[i].id) == 0)
+			return i;
+	return -1;
+}
+
+/* ~/.config/lume/ruptura-widgets: um widget por linha, na ordem da coluna,
+ * "ligado" ou "desligado". O que faltar no arquivo entra no fim, desligado. */
+static void
+widgets_ler(struct moldura *m)
 {
 	struct ruptura *r = m->r;
-	hs[0] = 10 + 12 + 52 + 22 + 12;
-	hs[1] = 10 + 12 + 22 + 3 * 34 + (r->tem_temp ? 24 : 0) + 8;
-	hs[2] = 10 + 12 + 22 + 24 + 22 + 12;
-	hs[3] = 10 + 12 + 22 + 24 + 22 + 12;
-	int y = 0;
-	for (int i = 0; i < 4; i++) {
-		ys[i] = y;
-		y += hs[i] + R_ESPACO_W;
+	char c[PATH_MAX], l[256];
+	widgets_padrao(r);
+	if (!widgets_caminho(c, sizeof(c), false))
+		return;
+	FILE *f = fopen(c, "r");
+	if (f == NULL)
+		return;
+	int ordem[W_N], n = 0;
+	bool visto[W_N] = { false }, ligado[W_N] = { false };
+	while (fgets(l, sizeof(l), f) != NULL && n < W_N) {
+		char id[64] = "", est[64] = "";
+		if (l[0] == '#' || sscanf(l, "%63s %63s", id, est) < 1)
+			continue;
+		int w = widget_de(id);
+		if (w < 0 || visto[w])
+			continue;
+		visto[w] = true;
+		ligado[w] = strcmp(est, "desligado") != 0;
+		ordem[n++] = w;
 	}
+	fclose(f);
+	if (n == 0)
+		return;
+	for (int w = 0; w < W_N; w++)
+		if (!visto[w])
+			ordem[n++] = w;
+	memcpy(r->w_ordem, ordem, sizeof(ordem));
+	memcpy(r->w_ligado, ligado, sizeof(ligado));
+}
+
+static void
+widgets_gravar(struct moldura *m)
+{
+	struct ruptura *r = m->r;
+	char c[PATH_MAX], t[PATH_MAX + 8];
+	if (!widgets_caminho(c, sizeof(c), true))
+		return;
+	char *casa = strstr(c, "/.config/lume");
+	if (casa != NULL) {
+		*casa = '\0';
+		snprintf(t, sizeof(t), "%s/.config", c);
+		mkdir(t, 0755);
+		*casa = '/';
+	}
+	mkdir(c, 0755);
+	widgets_caminho(c, sizeof(c), false);
+	snprintf(t, sizeof(t), "%s.novo", c);
+	FILE *f = fopen(t, "w");
+	if (f == NULL) {
+		fprintf(stderr, "lume-moldura: não deu para guardar os widgets em %s\n", c);
+		return;
+	}
+	fprintf(f, "# A coluna de widgets da Ruptura, de cima para baixo.\n"
+	    "# Mude pela tela de ajustes (botão direito na coluna).\n");
+	for (int i = 0; i < W_N; i++)
+		fprintf(f, "%s %s\n", WIDGETS[r->w_ordem[i]].id,
+		    r->w_ligado[r->w_ordem[i]] ? "ligado" : "desligado");
+	if (fclose(f) != 0 || rename(t, c) != 0)
+		fprintf(stderr, "lume-moldura: não deu para guardar os widgets em %s\n", c);
+}
+
+/* As semanas do mês de hoje, de domingo a sábado (4 a 6). */
+static int
+calendario_semanas(int *primeiro, int *dias, int *hoje)
+{
+	time_t agora = time(NULL);
+	struct tm t, p;
+	localtime_r(&agora, &t);
+	p = t;
+	p.tm_mday = 1;
+	p.tm_hour = 12;
+	mktime(&p);
+	static const int mes[] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+	int ano = t.tm_year + 1900;
+	int d = mes[t.tm_mon] + (t.tm_mon == 1 && ((ano % 4 == 0 && ano % 100 != 0) || ano % 400 == 0));
+	if (primeiro)
+		*primeiro = p.tm_wday;
+	if (dias)
+		*dias = d;
+	if (hoje)
+		*hoje = t.tm_mday;
+	return (p.tm_wday + d + 6) / 7;
+}
+
+static int
+widget_altura(struct moldura *m, int w)
+{
+	struct ruptura *r = m->r;
+	switch (w) {
+	case W_RELOGIO:
+		return 10 + 12 + 58 + 22 + 12;
+	case W_DESEMPENHO:
+		return 10 + 12 + 22 + 3 * 34 + (r->tem_temp ? 24 : 0) + 8;
+	case W_BATERIA:
+		return r->tem_bat ? 10 + 12 + 22 + 34 + 22 + 12 : 10 + 12 + 22 + 24 + 22 + 12;
+	case W_CALENDARIO:
+		return 10 + 12 + 22 + 20 + calendario_semanas(NULL, NULL, NULL) * 22 + 8;
+	default:
+		return 10 + 12 + 22 + 24 + 22 + 12;
+	}
+}
+
+/* Os cartões ligados, na ordem, que cabem entre a barra e o pé da tela. */
+static int
+widgets_layout(struct moldura *m, int ids[W_N], int ys[W_N], int hs[W_N])
+{
+	struct ruptura *r = m->r;
+	const struct tela *t = &m->telas[0];
+	int limite = t->lh - R_BARRA - 2 * R_COLUNA_MARGEM;
+	if (limite > R_COLUNA_MAX)
+		limite = R_COLUNA_MAX;
+	int n = 0, y = 0;
+	for (int i = 0; i < W_N; i++) {
+		int w = r->w_ordem[i];
+		if (!r->w_ligado[w])
+			continue;
+		int h = widget_altura(m, w);
+		if (y + h > limite)
+			break;
+		ids[n] = w;
+		ys[n] = y;
+		hs[n] = h;
+		n++;
+		y += h + R_ESPACO_W;
+	}
+	return n;
+}
+
+static void
+linha_valor(motor_cena *c, struct ruptura *r, const char *nome, const char *valor, float x,
+    float d, float y)
+{
+	texto(c, r->f_texto, nome, x, y + 14, 13, 1);
+	float w = texto_num(c, r->f_semi, valor, 0, 0, 14, 1, true);
+	texto_num(c, r->f_semi, valor, d - w, y + 14, 14, 1, false);
+}
+
+static void
+duracao(char *buf, size_t n, int min)
+{
+	if (min >= 60)
+		snprintf(buf, n, "%d h %02d min", min / 60, min % 60);
+	else
+		snprintf(buf, n, "%d min", min);
+}
+
+static void
+bateria_textos(struct ruptura *r, char *pct, size_t npct, char *est, size_t nest)
+{
+	char d[32];
+	snprintf(pct, npct, "%d%%", r->bat_pct);
+	if (r->bat_carregando)
+		snprintf(est, nest, "Carregando na tomada");
+	else if (r->bat_tomada)
+		snprintf(est, nest, r->bat_pct >= 95 ? "Carregada, na tomada" : "Na tomada, sem carregar");
+	else if (r->bat_min > 0) {
+		duracao(d, sizeof(d), r->bat_min);
+		snprintf(est, nest, "Na bateria · restam %s", d);
+	} else
+		snprintf(est, nest, "Na bateria");
 }
 
 static void
@@ -1255,12 +1577,16 @@ pecas_widgets(struct moldura *m)
 {
 	struct ruptura *r = m->r;
 	char chave[1024], hora[16], data[96], cpu[16], mem[48], disco[16], temp[16], rede[96],
-	    taxas[96], rx[32], tx[32], vidro1[64], vidro2[64], a[32], b[32];
+	    taxas[96], rx[32], tx[32], vidro1[64], vidro2[64], a[32], b[32], bpct[16], best[96],
+	    mesano[64];
+	int ids[W_N], ys[W_N], hs[W_N];
+	int nw = widgets_layout(m, ids, ys, hs);
 	time_t agora = time(NULL);
 	struct tm t;
 	localtime_r(&agora, &t);
 	snprintf(hora, sizeof(hora), "%02d:%02d", t.tm_hour, t.tm_min);
 	snprintf(data, sizeof(data), "%s, %d de %s", DIAS[t.tm_wday], t.tm_mday, MESES[t.tm_mon]);
+	snprintf(mesano, sizeof(mesano), "%s de %d", MESES[t.tm_mon], t.tm_year + 1900);
 	snprintf(cpu, sizeof(cpu), "%.0f%%", (double)r->cpu * 100);
 	decimal(a, sizeof(a), r->mem_usada / 1073741824.0, 1);
 	decimal(b, sizeof(b), r->mem_total / 1073741824.0, 0);
@@ -1281,46 +1607,90 @@ pecas_widgets(struct moldura *m)
 	    "Desfoque guardado");
 	snprintf(vidro2, sizeof(vidro2), "%s", ruptura_tela_cheia(m, 0) ?
 	    "Tela cheia: fora da composição" : "Composição normal");
-	snprintf(chave, sizeof(chave), "%s|%s|%s|%s|%s|%s|%d|%s|%s|%s|%s|%d", hora, data, cpu, mem,
-	    disco, temp, r->tem_temp, rede, taxas, vidro1, vidro2, m->mais_contraste);
+	if (r->tem_bat)
+		bateria_textos(r, bpct, sizeof(bpct), best, sizeof(best));
+	else
+		bpct[0] = best[0] = '\0';
+	size_t nc = (size_t)snprintf(chave, sizeof(chave), "%s|%s|%s|%s|%s|%s|%d|%s|%s|%s|%s|%d|%d|%s|%s|",
+	    hora, data, cpu, mem, disco, temp, r->tem_temp, rede, taxas, vidro1, vidro2, m->mais_contraste,
+	    r->tem_bat, bpct, best);
+	for (int k = 0; k < nw && nc < sizeof(chave) - 4; k++)
+		nc += (size_t)snprintf(chave + nc, sizeof(chave) - nc, "%d,", ids[k]);
 	if (strcmp(chave, r->widgets.chave) == 0)
 		return;
 	snprintf(r->widgets.chave, sizeof(r->widgets.chave), "%s", chave);
 
-	int ys[4], hs[4];
-	widgets_layout(m, ys, hs);
 	motor_cena c;
 	motor_cena_iniciar(&c);
 	const float x = 14, d = R_COLUNA - 14;
-	float y = (float)ys[0] + 10 + 12;
-	texto_num(&c, r->f_largo, hora, x - 2, y + 44, 50, 1, false);
-	texto(&c, r->f_texto, data, x, y + 52 + 16, 12.5f, apoio(m));
-
-	static const char *rotulos[] = { "Desempenho", "Rede", "Vidro" };
-	for (int k = 1; k < 4; k++)
-		texto(&c, r->f_largo, rotulos[k - 1], x, (float)ys[k] + 10 + 12 + 12, 12, 1);
-	const char *nomes[] = { "Processador", "Memória", "Disco" };
-	const char *valores[] = { cpu, mem, disco };
-	y = (float)ys[1] + 10 + 12 + 22;
-	for (int i = 0; i < 3; i++) {
-		texto(&c, r->f_texto, nomes[i], x, y + 14, 13, 1);
-		float w = texto_num(&c, r->f_semi, valores[i], 0, 0, 14, 1, true);
-		texto_num(&c, r->f_semi, valores[i], d - w, y + 14, 14, 1, false);
-		y += 34;
-	}
-	if (r->tem_temp) {
-		texto(&c, r->f_texto, "Temperatura", x, y + 14, 13, 1);
-		float w = texto_num(&c, r->f_semi, temp, 0, 0, 14, 1, true);
-		texto_num(&c, r->f_semi, temp, d - w, y + 14, 14, 1, false);
-	}
-	y = (float)ys[2] + 10 + 12 + 22;
 	char tt[128];
-	desenho_caber(r->f_texto, rede, 13, d - x, tt, sizeof(tt));
-	texto(&c, r->f_texto, tt, x, y + 14, 13, 1);
-	texto_num(&c, r->f_texto, taxas, x, y + 38, 12.5f, apoio(m), false);
-	y = (float)ys[3] + 10 + 12 + 22;
-	texto(&c, r->f_texto, vidro1, x, y + 14, 13, 1);
-	texto(&c, r->f_texto, vidro2, x, y + 38, 12.5f, apoio(m));
+	for (int k = 0; k < nw; k++) {
+		float y0 = (float)ys[k], y = y0 + 10 + 12;
+		if (ids[k] != W_RELOGIO)
+			texto(&c, r->f_largo, WIDGETS[ids[k]].nome, x, y + 12, 12, 1);
+		y += 22;
+		switch (ids[k]) {
+		case W_RELOGIO:
+			/* 6 px abaixo do brilho do vidro, para o alto dos algarismos
+			 * não encostar nele */
+			texto_num(&c, r->f_largo, hora, x - 2, y0 + 10 + 12 + 50, 50, 1, false);
+			texto(&c, r->f_texto, data, x, y0 + 10 + 12 + 74, 12.5f, apoio(m));
+			break;
+		case W_DESEMPENHO: {
+			const char *nomes[] = { "Processador", "Memória", "Disco" };
+			const char *valores[] = { cpu, mem, disco };
+			for (int i = 0; i < 3; i++, y += 34)
+				linha_valor(&c, r, nomes[i], valores[i], x, d, y);
+			if (r->tem_temp)
+				linha_valor(&c, r, "Temperatura", temp, x, d, y);
+			break;
+		}
+		case W_REDE:
+			desenho_caber(r->f_texto, rede, 13, d - x, tt, sizeof(tt));
+			texto(&c, r->f_texto, tt, x, y + 14, 13, 1);
+			texto_num(&c, r->f_texto, taxas, x, y + 38, 12.5f, apoio(m), false);
+			break;
+		case W_BATERIA:
+			if (r->tem_bat) {
+				linha_valor(&c, r, "Carga", bpct, x, d, y);
+				desenho_caber(r->f_texto, best, 12.5f, d - x, tt, sizeof(tt));
+				texto_num(&c, r->f_texto, tt, x, y + 34 + 14, 12.5f, apoio(m), false);
+			} else {
+				/* sem bateria, dizer isso: nada de número inventado */
+				texto(&c, r->f_texto, "Nenhuma bateria encontrada", x, y + 14, 13, 1);
+				texto(&c, r->f_texto, "Este computador não informa carga.", x, y + 38, 12.5f,
+				    apoio(m));
+			}
+			break;
+		case W_CALENDARIO: {
+			float w = motor_fonte_largura(r->f_texto, mesano, 12.5f);
+			texto(&c, r->f_texto, mesano, d - w, y0 + 10 + 12 + 12, 12.5f, apoio(m));
+			static const char *letras_dia[] = { "D", "S", "T", "Q", "Q", "S", "S" };
+			float col = (d - x) / 7;
+			for (int i = 0; i < 7; i++) {
+				float lw = motor_fonte_largura(r->f_texto, letras_dia[i], 11.5f);
+				texto(&c, r->f_texto, letras_dia[i], x + col * (float)i + (col - lw) / 2, y + 12,
+				    11.5f, apoio(m));
+			}
+			int primeiro, dias, hoje;
+			calendario_semanas(&primeiro, &dias, &hoje);
+			for (int dia = 1; dia <= dias; dia++) {
+				int p = primeiro + dia - 1;
+				char n[4];
+				snprintf(n, sizeof(n), "%d", dia);
+				motor_fonte *f = dia == hoje ? r->f_semi : r->f_texto;
+				float nw2 = motor_fonte_largura(f, n, 12.5f);
+				texto(&c, f, n, x + col * (float)(p % 7) + (col - nw2) / 2,
+				    y + 20 + (float)(p / 7) * 22 + 15, 12.5f, 1);
+			}
+			break;
+		}
+		case W_VIDRO:
+			texto(&c, r->f_texto, vidro1, x, y + 14, 13, 1);
+			texto(&c, r->f_texto, vidro2, x, y + 38, 12.5f, apoio(m));
+			break;
+		}
+	}
 	desenho_renderizar(m, r->widgets.mot, &c, r->widgets.tex);
 	motor_cena_liberar(&c);
 }
@@ -1568,6 +1938,8 @@ ruptura_pecas(struct moldura *m)
 		pecas_inicio(m);
 	if (r->menu != MB_NENHUM)
 		pecas_menu(m);
+	if (r->ajustes)
+		pecas_ajustes(m);
 	wl_list_for_each(j, &m->janelas, link)
 		if (janelas_visivel(j) && j->ssd && (j->barra_suja ||
 		    j->barra_w != (janelas_largura(j) < m->w ? janelas_largura(j) : m->w)))
@@ -1582,7 +1954,8 @@ ruptura_animando(struct moldura *m)
 		return false;
 	float agora = tempo_ms();
 	return (m->menu_aberto && agora - r->inicio_t0 < 620) ||
-	    (r->menu != MB_NENHUM && agora - r->menu_t0 < 620);
+	    (r->menu != MB_NENHUM && agora - r->menu_t0 < 620) ||
+	    (r->ajustes && agora - r->aj_t0 < 620);
 }
 
 /* --- a cena --------------------------------------------------------------- */
@@ -1803,24 +2176,44 @@ static void
 desenhar_widgets(struct moldura *m)
 {
 	struct ruptura *r = m->r;
-	int ys[4], hs[4];
+	int ids[W_N], ys[W_N], hs[W_N];
 	float wx, wy;
-	widgets_layout(m, ys, hs);
+	int nw = widgets_layout(m, ids, ys, hs);
 	widgets_caixa(m, &wx, &wy);
-	for (int k = 0; k < 4; k++) {
+	if (nw == 0)
+		return;
+	for (int k = 0; k < nw; k++) {
 		float y = wy + (float)ys[k];
 		vidro(m, wx, y, R_COLUNA, (float)hs[k], R_CANTO, A_VIDRO_TEXTO, NULL, 0);
 		azulejo(m, wx + R_CANTO, y + 1, R_COLUNA - 2 * R_CANTO, 10);
+		if (ids[k] == W_CALENDARIO) {
+			/* hoje: um bloco creme claro e um ponto vermelho embaixo */
+			int primeiro, hoje;
+			calendario_semanas(&primeiro, NULL, &hoje);
+			int p = primeiro + hoje - 1;
+			float col = (R_COLUNA - 28) / 7.0f;
+			float cx = wx + 14 + col * (float)(p % 7), cy = y + 10 + 12 + 22 + 20 + (float)(p / 7) * 22;
+			cheio(m, cx + 2, cy, col - 4, 21, 5, TEXTO, 0.14f);
+			cheio(m, cx + col / 2 - 2, cy + 17, 4, 2.5f, 1.25f, VERMELHO, 1);
+		}
 	}
-	float total = (float)(ys[3] + hs[3]);
+	float total = (float)(ys[nw - 1] + hs[nw - 1]);
 	letras(m, &r->widgets, wx, wy, 1, total / (float)r->widgets.h, 1, true);
-	float y = wy + (float)ys[1] + 10 + 12 + 22 + 22;
-	barra_medida(m, wx + 14, y, r->cpu, VERDE, 1);
-	barra_medida(m, wx + 14, y + 34, r->mem, OCRE, 1);
-	if (r->disco >= 0.9f)
-		barra_medida(m, wx + 14, y + 68, r->disco, VERMELHO, 1);
-	else
-		barra_medida(m, wx + 14, y + 68, r->disco, TEXTO, 0.55f);
+	for (int k = 0; k < nw; k++) {
+		float y = wy + (float)ys[k] + 10 + 12 + 22 + 22;
+		if (ids[k] == W_DESEMPENHO) {
+			barra_medida(m, wx + 14, y, r->cpu, VERDE, 1);
+			barra_medida(m, wx + 14, y + 34, r->mem, OCRE, 1);
+			if (r->disco >= 0.9f)
+				barra_medida(m, wx + 14, y + 68, r->disco, VERMELHO, 1);
+			else
+				barra_medida(m, wx + 14, y + 68, r->disco, TEXTO, 0.55f);
+		} else if (ids[k] == W_BATERIA && r->tem_bat) {
+			/* verde, ocre com até um quarto, vermelho com até um décimo */
+			const float *cor = r->bat_pct <= 10 ? VERMELHO : r->bat_pct <= 25 ? OCRE : VERDE;
+			barra_medida(m, wx + 14, y, (float)r->bat_pct / 100.0f, cor, 1);
+		}
+	}
 }
 
 static void
@@ -1922,6 +2315,270 @@ desenhar_menu(struct moldura *m, const float *embaixo, int nembaixo)
 	opacidade = 1;
 }
 
+/* --- os ajustes dos widgets ---------------------------------------------- */
+
+/* Um painel de vidro como o Início, no meio da tela: cada widget numa linha,
+ * com as setas de subir e descer e o interruptor; embaixo, Restaurar padrão
+ * e Pronto. Abre com o botão direito na coluna; o que muda fica guardado. */
+static int
+ajustes_pe(void)
+{
+	return R_AJ_TOPO + W_N * R_AJ_LINHA + 16;
+}
+
+static void
+ajustes_caixa(struct moldura *m, float *x, float *y, float *w, float *h)
+{
+	const struct tela *t = &m->telas[0];
+	*w = R_INICIO_W;
+	*h = (float)(ajustes_pe() + 28 + 20);
+	*x = (float)t->lx + ((float)t->lw - *w) / 2;
+	float livre = (float)(t->lh - R_BARRA - R_DOCA_H - R_DOCA_BORDA) - *h;
+	*y = (float)(t->ly + R_BARRA) + (livre > 48 ? livre / 2 : 24);
+}
+
+/* As peças de uma linha, relativas ao painel. */
+static void
+ajustes_linha(int i, float *ry, float *sobe, float *desce, float *chave)
+{
+	*ry = (float)(R_AJ_TOPO + i * R_AJ_LINHA);
+	*chave = R_INICIO_W - 20 - 40;
+	*desce = *chave - 16 - 28;
+	*sobe = *desce - 6 - 28;
+}
+
+static void
+ajustes_botoes(float *restaurar, float *pronto)
+{
+	*pronto = R_INICIO_W - 20 - 96;
+	*restaurar = *pronto - 12 - 150;
+}
+
+static void
+pecas_ajustes(struct moldura *m)
+{
+	struct ruptura *r = m->r;
+	char chave[256];
+	size_t n = (size_t)snprintf(chave, sizeof(chave), "%d|%d|%d|", r->aj_sel, r->tem_bat,
+	    m->mais_contraste);
+	for (int i = 0; i < W_N; i++)
+		n += (size_t)snprintf(chave + n, sizeof(chave) - n, "%d%c", r->w_ordem[i],
+		    r->w_ligado[r->w_ordem[i]] ? '+' : '-');
+	if (strcmp(chave, r->ajt.chave) == 0)
+		return;
+	snprintf(r->ajt.chave, sizeof(r->ajt.chave), "%s", chave);
+	motor_cena c;
+	motor_cena_iniciar(&c);
+	texto(&c, r->f_largo, "Widgets", 20, 50, 18, 1);
+	texto(&c, r->f_texto, "O que aparece na coluna à direita, e em que ordem.", 20, 74, 12.5f,
+	    apoio(m));
+	for (int i = 0; i < W_N; i++) {
+		int w = r->w_ordem[i];
+		float ry, a, b, k;
+		ajustes_linha(i, &ry, &a, &b, &k);
+		texto(&c, r->f_texto, WIDGETS[w].nome, 20, ry + 19, 13, r->w_ligado[w] ? 1 : apoio(m));
+		const char *sobre = WIDGETS[w].sobre;
+		if (w == W_BATERIA && !r->tem_bat)
+			sobre = "Este computador não informa bateria";
+		texto(&c, r->f_texto, sobre, 20, ry + 36, 12.5f, apoio(m));
+	}
+	float pe = (float)ajustes_pe(), rb, pb;
+	ajustes_botoes(&rb, &pb);
+	texto(&c, r->f_texto, "Fica guardado para as próximas sessões.", 20, pe + 19, 12.5f, apoio(m));
+	float w = motor_fonte_largura(r->f_texto, "Restaurar padrão", 13);
+	texto(&c, r->f_texto, "Restaurar padrão", rb + (150 - w) / 2, pe + 19, 13, 1);
+	w = motor_fonte_largura(r->f_semi, "Pronto", 13);
+	texto(&c, r->f_semi, "Pronto", pb + (96 - w) / 2, pe + 19, 13, 1);
+	desenho_renderizar(m, r->ajt.mot, &c, r->ajt.tex);
+	motor_cena_liberar(&c);
+}
+
+/* O interruptor: 40 x 22, verde ligado, preto a 40% desligado, bolinha
+ * branca de 16 px. */
+static void
+interruptor(struct moldura *m, float x, float y, bool ligado)
+{
+	if (ligado) {
+		struct forma f = { .x = x, .y = y, .w = 40, .h = 22, .raio = 11,
+			.cor = { VERDE[0], VERDE[1], VERDE[2], 1 }, .brilho = 2 };
+		forma(m, &f);
+	} else {
+		struct forma f = { .x = x, .y = y, .w = 40, .h = 22, .raio = 11,
+			.cor = { 0, 0, 0, 0.40f }, .borda = { 1, 1, 1, 0.14f } };
+		forma(m, &f);
+	}
+	float bx = ligado ? x + 40 - 3 - 16 : x + 3;
+	struct forma b = { .x = bx, .y = y + 3, .w = 16, .h = 16, .raio = 8,
+		.cor = { 1, 1, 1, 1 }, .borda = { 0, 0, 0, 0.25f }, .brilho = 2 };
+	forma(m, &b);
+}
+
+static void
+seta(struct moldura *m, float x, float y, bool sobe, bool vale)
+{
+	float cx = x + 14, cy = y + 14, d = sobe ? -1 : 1, a = vale ? 0.95f : 0.28f;
+	traco(m, cx - 5, cy - 2.5f * d, cx, cy + 2.5f * d, 1.6f, TEXTO, a);
+	traco(m, cx, cy + 2.5f * d, cx + 5, cy - 2.5f * d, 1.6f, TEXTO, a);
+}
+
+static void
+desenhar_ajustes(struct moldura *m, const float *embaixo, int nembaixo)
+{
+	struct ruptura *r = m->r;
+	float x, y, w, h;
+	ajustes_caixa(m, &x, &y, &w, &h);
+	float k = abertura(m, r->aj_t0);
+	opacidade = k;
+	y += (1 - k) * 8;
+	sombra(m, x, y, w, h, R_CANTO, 0.45f);
+	vidro(m, x, y, w, h, R_CANTO, A_VIDRO_TEXTO, embaixo, nembaixo);
+	azulejo(m, x + R_CANTO, y + 1, w - 2 * R_CANTO, 14);
+	for (int i = 0; i < W_N; i++) {
+		float ry, sobe, desce, chave;
+		ajustes_linha(i, &ry, &sobe, &desce, &chave);
+		if (i == r->aj_sel) {
+			cheio(m, x + 10, y + ry + 2, w - 20, R_AJ_LINHA - 4, 5, TEXTO, 0.07f);
+			anel(m, x + 10, y + ry + 2, w - 20, R_AJ_LINHA - 4, 5);
+		} else if (i > 0 && i - 1 != r->aj_sel) {
+			cheio(m, x + 20, y + ry, w - 40, 1, 0, TEXTO, 0.08f);
+		}
+		botao(m, x + sobe, y + ry + 8, 28, false);
+		botao(m, x + desce, y + ry + 8, 28, false);
+		seta(m, x + sobe, y + ry + 8, true, i > 0);
+		seta(m, x + desce, y + ry + 8, false, i < W_N - 1);
+		interruptor(m, x + chave, y + ry + 11, r->w_ligado[r->w_ordem[i]]);
+	}
+	float pe = (float)ajustes_pe(), rb, pb;
+	ajustes_botoes(&rb, &pb);
+	cheio(m, x + 20, y + pe - 8, w - 40, 1, 0, TEXTO, 0.12f);
+	botao(m, x + rb, y + pe, 150, false);
+	botao(m, x + pb, y + pe, 96, true);
+	letras(m, &r->ajt, x, y, 1, h / (float)r->ajt.h, 1, true);
+	letras_pedaco(m, &r->ajt, pb + 2, pe + 2, 92, 24, x + pb + 2, y + pe + 2, FUNDO);
+	opacidade = 1;
+}
+
+static void
+ajustes_abrir(struct moldura *m)
+{
+	struct ruptura *r = m->r;
+	if (m->menu_aberto)
+		janelas_menu(m, false);
+	r->menu = MB_NENHUM;
+	if (!r->ajustes) {
+		r->ajustes = true;
+		r->aj_sel = 0;
+		r->aj_t0 = tempo_ms();
+	}
+	r->ajt.chave[0] = '\0';
+	desenho_mudou(m);
+}
+
+static void
+ajustes_fechar(struct moldura *m)
+{
+	m->r->ajustes = false;
+	desenho_mudou(m);
+}
+
+static void
+ajustes_mudou(struct moldura *m)
+{
+	widgets_gravar(m);
+	m->r->widgets.chave[0] = '\0';
+	desenho_mudou(m);
+}
+
+static void
+ajustes_alternar(struct moldura *m, int i)
+{
+	struct ruptura *r = m->r;
+	int w = r->w_ordem[i];
+	r->w_ligado[w] = !r->w_ligado[w];
+	ajustes_mudou(m);
+}
+
+static void
+ajustes_mover(struct moldura *m, int i, int d)
+{
+	struct ruptura *r = m->r;
+	int j = i + d;
+	if (j < 0 || j >= W_N)
+		return;
+	int t = r->w_ordem[i];
+	r->w_ordem[i] = r->w_ordem[j];
+	r->w_ordem[j] = t;
+	r->aj_sel = j;
+	ajustes_mudou(m);
+}
+
+static void
+ajustes_clique(struct moldura *m, double px, double py)
+{
+	struct ruptura *r = m->r;
+	float pe = (float)ajustes_pe(), rb, pb;
+	ajustes_botoes(&rb, &pb);
+	if (dentro(px, py, pb, pe, 96, 28)) {
+		ajustes_fechar(m);
+		return;
+	}
+	if (dentro(px, py, rb, pe, 150, 28)) {
+		widgets_padrao(r);
+		r->aj_sel = 0;
+		ajustes_mudou(m);
+		return;
+	}
+	if (py < R_AJ_TOPO || py >= R_AJ_TOPO + W_N * R_AJ_LINHA)
+		return;
+	int i = (int)((py - R_AJ_TOPO) / R_AJ_LINHA);
+	float ry, sobe, desce, chave;
+	ajustes_linha(i, &ry, &sobe, &desce, &chave);
+	r->aj_sel = i;
+	if (dentro(px, py, chave - 4, ry + 6, 48, 32))
+		ajustes_alternar(m, i);
+	else if (dentro(px, py, sobe, ry + 8, 28, 28))
+		ajustes_mover(m, i, -1);
+	else if (dentro(px, py, desce, ry + 8, 28, 28))
+		ajustes_mover(m, i, 1);
+	desenho_mudou(m);
+}
+
+/* O teclado nos ajustes: setas escolhem, Ctrl com setas muda a ordem,
+ * Espaço liga e desliga, Esc e Enter fecham. */
+static bool
+ajustes_tecla(struct moldura *m, xkb_keysym_t sym)
+{
+	struct ruptura *r = m->r;
+	bool ctrl = m->est != NULL &&
+	    xkb_state_mod_name_is_active(m->est, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE) > 0;
+	switch (sym) {
+	case XKB_KEY_Escape:
+	case XKB_KEY_Return:
+	case XKB_KEY_KP_Enter:
+		ajustes_fechar(m);
+		break;
+	case XKB_KEY_Up:
+		if (ctrl)
+			ajustes_mover(m, r->aj_sel, -1);
+		else if (r->aj_sel > 0)
+			r->aj_sel--;
+		break;
+	case XKB_KEY_Down:
+		if (ctrl)
+			ajustes_mover(m, r->aj_sel, 1);
+		else if (r->aj_sel < W_N - 1)
+			r->aj_sel++;
+		break;
+	case XKB_KEY_space:
+		ajustes_alternar(m, r->aj_sel);
+		break;
+	default:
+		return true;	/* o painel fica na frente: nada vai à janela */
+	}
+	desenho_mudou(m);
+	return true;
+}
+
 void
 ruptura_cena(struct moldura *m, const struct tela *t)
 {
@@ -1975,6 +2632,8 @@ ruptura_cena(struct moldura *m, const struct tela *t)
 		desenhar_inicio(m, em, nq - ini);
 	if (principal && r->menu != MB_NENHUM)
 		desenhar_menu(m, em, nq - ini);
+	if (principal && r->ajustes)
+		desenhar_ajustes(m, em, nq - ini);
 	desenho_camadas(m, t, C_CIMA);
 	desenho_menus(m, true);
 	if (m->arrasto != NULL && m->arrasto->icone != NULL && m->arrasto->icone->tem_buffer)
@@ -2022,17 +2681,17 @@ coberto_por_janela(struct moldura *m, double x, double y)
 	return false;
 }
 
-/* O cartão de widget debaixo do ponto (-1: nenhum). */
+/* O widget debaixo do ponto (-1: nenhum; -2: a coluna, entre os cartões). */
 static int
 widget_em(struct moldura *m, double x, double y)
 {
-	int ys[4], hs[4];
+	int ids[W_N], ys[W_N], hs[W_N];
 	float wx, wy;
-	widgets_layout(m, ys, hs);
+	int nw = widgets_layout(m, ids, ys, hs);
 	widgets_caixa(m, &wx, &wy);
-	for (int k = 0; k < 4; k++)
+	for (int k = 0; k < nw; k++)
 		if (dentro(x, y, wx, wy + (float)ys[k], R_COLUNA, (float)hs[k]))
-			return coberto_por_janela(m, x, y) ? -1 : k;
+			return coberto_por_janela(m, x, y) ? -1 : ids[k];
 	return -1;
 }
 
@@ -2056,12 +2715,13 @@ ruptura_fechar_menus(struct moldura *m)
 {
 	m->r->menu = MB_NENHUM;
 	m->r->confirmar = false;
+	m->r->ajustes = false;
 }
 
 bool
 ruptura_paineis_abertos(struct moldura *m)
 {
-	return m->menu_aberto || m->r->menu != MB_NENHUM;
+	return m->menu_aberto || m->r->menu != MB_NENHUM || m->r->ajustes;
 }
 
 bool
@@ -2075,6 +2735,11 @@ ruptura_paineis_em(struct moldura *m, double x, double y)
 	}
 	if (m->menu_aberto) {
 		inicio_caixa(m, &a, &b, &c, &d);
+		if (dentro(x, y, a, b, c, d))
+			return true;
+	}
+	if (m->r->ajustes) {
+		ajustes_caixa(m, &a, &b, &c, &d);
 		if (dentro(x, y, a, b, c, d))
 			return true;
 	}
@@ -2219,6 +2884,15 @@ ruptura_clique(struct moldura *m, uint32_t botao, bool apertou)
 
 	if (!apertou)
 		return ruptura_em(m, x, y);
+	if (r->ajustes) {
+		ajustes_caixa(m, &a, &b, &c, &d);
+		if (dentro(x, y, a, b, c, d)) {
+			if (botao == BTN_ESQ)
+				ajustes_clique(m, x - a, y - b);
+			return true;
+		}
+		ajustes_fechar(m);
+	}
 	enum menu_barra antes = r->menu;
 	if (r->menu != MB_NENHUM) {
 		menu_caixa(m, &a, &b, &c, &d);
@@ -2287,9 +2961,13 @@ ruptura_clique(struct moldura *m, uint32_t botao, bool apertou)
 	}
 	int w = widget_em(m, x, y);
 	if (w >= 0) {
-		if (botao == BTN_ESQ && w == 1)
+		/* os widgets só mostram: um clique abre o programa certo, e o botão
+		 * direito, os ajustes da coluna */
+		if (botao == BTN_DIR)
+			ajustes_abrir(m);
+		else if (botao == BTN_ESQ && w == W_DESEMPENHO)
 			lancar_terminal(m, "top");
-		else if (botao == BTN_ESQ && w == 2)
+		else if (botao == BTN_ESQ && w == W_REDE)
 			lancar(m, "lume-rede");
 		return true;
 	}
@@ -2321,6 +2999,8 @@ bool
 ruptura_tecla(struct moldura *m, xkb_keysym_t sym, const char *utf8)
 {
 	struct ruptura *r = m->r;
+	if (r->ajustes)
+		return ajustes_tecla(m, sym);
 	/* Um menu da barra aberto, sem o Início: o Esc o fecha; o resto vai
 	 * à janela ativa. */
 	if (!m->menu_aberto) {
@@ -2443,7 +3123,8 @@ ruptura_iniciar(struct moldura *m)
 	if (r->f_largo == NULL)
 		r->f_largo = r->f_semi;
 	if (!rtex_criar(m, &r->barra, m->telas[0].lw, R_BARRA) || !rtex_criar(m, &r->hora, 200, R_BARRA) ||
-	    !rtex_criar(m, &r->widgets, R_COLUNA, 560) || !rtex_criar(m, &r->inicio, R_INICIO_W, 540) ||
+	    !rtex_criar(m, &r->widgets, R_COLUNA, R_COLUNA_MAX) ||
+	    !rtex_criar(m, &r->ajt, R_INICIO_W, R_AJ_TOPO + W_N * R_AJ_LINHA + 72) || !rtex_criar(m, &r->inicio, R_INICIO_W, 540) ||
 	    !rtex_criar(m, &r->menut, R_MENU_W, 4 * R_MENU_ITEM + 16))
 		return false;
 	fazer_papel(m);
@@ -2460,6 +3141,7 @@ ruptura_iniciar(struct moldura *m)
 	r->doca_suja = true;
 	r->rx_taxa = r->tx_taxa = -1;
 	dados_atualizar(m);
+	widgets_ler(m);
 	r->t_widgets = wl_event_loop_add_timer(m->laco, widgets_tempo, m);
 	wl_event_source_timer_update(r->t_widgets, 1000);
 	return true;
@@ -2473,9 +3155,23 @@ ruptura_estado(struct moldura *m, char *buf, size_t n)
 	float dx, dy, dw, dh, ix, iy, iw, ih;
 	doca_caixa(m, &dx, &dy, &dw, &dh);
 	inicio_caixa(m, &ix, &iy, &iw, &ih);
+	char lista[160] = "", aj[64] = "fechado";
+	int ids[W_N], ys[W_N], hs[W_N];
+	int nw = widgets_layout(m, ids, ys, hs);
+	size_t k = 0;
+	for (int i = 0; i < nw && k < sizeof(lista) - 16; i++)
+		k += (size_t)snprintf(lista + k, sizeof(lista) - k, "%s%s", i ? "," : "",
+		    WIDGETS[ids[i]].id);
+	if (r->ajustes) {
+		float ax, ay, aw, ah;
+		ajustes_caixa(m, &ax, &ay, &aw, &ah);
+		snprintf(aj, sizeof(aj), "%.0f,%.0f,%.0f,%.0f", (double)ax, (double)ay, (double)aw,
+		    (double)ah);
+	}
 	return snprintf(buf, n, " janela=%d,%d ajuda=%d,%d doca=%.0f,%.0f,%.0f,%.0f "
-	    "inicio=%.0f,%.0f,%.0f,%.0f menu_barra=%s", r->x_janela, r->w_janela, r->x_ajuda,
+	    "inicio=%.0f,%.0f,%.0f,%.0f menu_barra=%s widgets=%s bateria=%s ajustes=%s",
+	    r->x_janela, r->w_janela, r->x_ajuda,
 	    r->w_ajuda, (double)dx, (double)dy, (double)dw, (double)dh, (double)ix, (double)iy,
 	    (double)iw, (double)ih, r->menu == MB_JANELA ? "janela" : r->menu == MB_AJUDA ? "ajuda" :
-	    "nenhum");
+	    "nenhum", nw ? lista : "nenhum", r->tem_bat ? "sim" : "nao", aj);
 }

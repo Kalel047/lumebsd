@@ -43,7 +43,7 @@ as cores estão em `ruptura.c`, com os nomes do manual.
 | Barra de comando       | marca da Ruptura, programa da frente em negrito, menus, som, rede, cápsula da hora |
 | Doca                   | Início, divisor, fixos, abertos, divisor, Lixeira; ponto creme de 5 px |
 | Início                 | painel de 620 px com faixa de azulejo, busca ativa, grade de 6 colunas, Bloquear e Desligar |
-| Widgets                | relógio, desempenho, rede, vidro; a cada 5 s; param em tela cheia |
+| Widgets                | relógio, desempenho, rede e bateria (ou calendário, sem bateria); calendário e vidro nos ajustes; a cada 5 s; param em tela cheia |
 | Ícones                 | redondos, degradê de três tons, brilho em cima, desenho de nós e linhas |
 | Movimento              | Início e menus sobem 8 px em 0,6 s na curva do manual; o resto, direto |
 | Acessibilidade         | movimento reduzido, transparência reduzida e contraste alto     |
@@ -98,6 +98,19 @@ minimizar e trazer pela doca, maximizar dentro da área, os menus da barra, o
 Início (busca, Enter, Esc, a confirmação de Desligar), fechar, a
 transparência reduzida e a Lume como padrão. As fotos vão como artefato
 (`moldura-fotos`) no CI.
+
+## Os ajustes dos widgets
+
+O botão direito na coluna abre um painel de vidro no meio da tela, com
+cada widget numa linha: as setas mudam a ordem e o interruptor liga e
+desliga. A escolha fica em `~/.config/lume/ruptura-widgets` e vale nas
+próximas sessões; Restaurar padrão volta à coluna de fábrica.
+
+A bateria entrou no lugar do vidro porque é o que se olha de relance num
+notebook, e o dado é do próprio sistema (`hw.acpi.battery.*`), sem rede.
+Num computador sem bateria, a coluna de fábrica traz o calendário no lugar
+dela; se a pessoa ligar a bateria mesmo assim, o widget diz que não há,
+sem número.
 
 ## O que falta
 
