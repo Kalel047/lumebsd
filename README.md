@@ -1,4 +1,4 @@
-# LumeBSD 3.1 "Farol" (beta)
+# LumeBSD 3.2 "Farol" (beta)
 
 [![Verificar](https://github.com/Kalel047/lumebsd/actions/workflows/verificar.yml/badge.svg)](https://github.com/Kalel047/lumebsd/actions/workflows/verificar.yml)
 [![Build completo](https://github.com/Kalel047/lumebsd/actions/workflows/build.yml/badge.svg)](https://github.com/Kalel047/lumebsd/actions/workflows/build.yml)
@@ -26,7 +26,7 @@ usava no Windows ou no Mac e abre um `.exe` com dois cliques.
    ---  (( ))  ---
      /   _|_   \
         /___\
-        |[_]|        LumeBSD 3.1
+        |[_]|        LumeBSD 3.2
         |===|        "Farol"
         |   |
         |===|
@@ -55,6 +55,7 @@ nas [Issues](https://github.com/Kalel047/lumebsd/issues).
 
 | | |
 |---|---|
+| **A beta 2** (3.2) | o cursor pela placa de vídeo na sessão LumeBSD; os programas do X11 abrem sempre nela; o teste antes de publicar entra no Plasma |
 | **A beta** (3.1) | os recursos congelados até a 4.0; cada versão é instalada num disco e atualizada a partir da anterior no QEMU antes de sair; `lume relatorio` junta o que é preciso para relatar um problema, e `lume relatorio hardware` grava a lista de teste do computador ([docs/hardware/](docs/hardware/)); o touchpad I2C dos notebooks novos; o que é experimental diz isso |
 | **Identidade própria** (2.0) | o farol do LumeBSD no boot, na abertura da sessão, no login, no botão do menu e em "Sobre o sistema"; a decoração de janelas **Papel** |
 | **Abas de janelas** (2.0) | como no BeOS: **Ctrl+Meta+E** empilha janelas no mesmo lugar, com uma aba para cada uma na barra de título |
@@ -100,7 +101,7 @@ nas [Issues](https://github.com/Kalel047/lumebsd/issues).
 
 ### 1. Gravar
 
-Baixe `LumeBSD-3.1-Farol-pendrive.img.xz` (ou a `LumeBSD-3.1-Farol.iso`) das
+Baixe `LumeBSD-3.2-Farol-pendrive.img.xz` (ou a `LumeBSD-3.2-Farol.iso`) das
 [Releases](https://github.com/Kalel047/lumebsd/releases) (ou do último
 [Build completo](https://github.com/Kalel047/lumebsd/actions/workflows/build.yml),
 em "Artifacts"), confira o SHA256 com o `SHA256SUMS` que vem junto, extraia
@@ -108,7 +109,7 @@ em "Artifacts"), confira o SHA256 com o `SHA256SUMS` que vem junto, extraia
 
 - **Windows**: [Rufus](https://rufus.ie), escolha a imagem e, quando ele
   perguntar, **modo DD**.
-- **Linux/FreeBSD**: `dd if=LumeBSD-3.1-Farol-pendrive.img of=/dev/SEU_PENDRIVE bs=1M`
+- **Linux/FreeBSD**: `dd if=LumeBSD-3.2-Farol-pendrive.img of=/dev/SEU_PENDRIVE bs=1M`
 
 A `.iso` serve para gravar num DVD, abrir numa máquina virtual (VirtualBox,
 VMware, QEMU, GNOME Boxes) ou num pendrive com o Ventoy; também pode ser
@@ -603,7 +604,7 @@ O script clona o FreeBSD `releng/15.1`, aplica os patches, compila
 userland e kernel `LUME`, instala num diretório de staging sem precisar de
 root, baixa os pacotes essenciais do repositório trimestral do FreeBSD
 (conferindo os hashes), compila os apps contra o `qt6-base`
-do FreeBSD e gera `LumeBSD-3.1-Farol-pendrive.img`, a `LumeBSD-3.1-Farol.iso` e, em `atualizacao/`, o
+do FreeBSD e gera `LumeBSD-3.2-Farol-pendrive.img`, a `LumeBSD-3.2-Farol.iso` e, em `atualizacao/`, o
 pacote de atualização com o índice e as novidades (`docs/novidades.md`).
 Leva várias horas numa máquina de 2 núcleos (o world é a parte longa).
 

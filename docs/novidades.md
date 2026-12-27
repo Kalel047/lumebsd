@@ -1,3 +1,11 @@
+# LumeBSD 3.2 "Farol" (beta)
+
+**A beta 2.** Correções e testes, sem recurso novo; o que falta para o meio da beta (a lista do notebook de referência) está em `docs/ROTEIRO-BETA.md`.
+
+- **O cursor pela placa de vídeo na sessão LumeBSD (experimental):** mover o mouse não redesenha mais a tela inteira; só a posição do cursor muda. Sem tela, ou se a placa recusar, volta sozinho ao cursor desenhado. `lume-moldura --estado` mostra qual está em uso (`cursor=hardware` ou `software`).
+- **Corrigido:** na sessão LumeBSD, os programas do X11 às vezes não abriam (o Xwayland saía com "Cannot write display number" e as janelas X não apareciam).
+- **O teste antes de publicar entra no Plasma:** além de instalar e atualizar, o Build completo agora digita a senha na tela de login e confere que o Plasma e o KWin sobem.
+
 # LumeBSD 3.1 "Farol" (beta)
 
 **O começo da beta.** Nada de recurso novo até a 4.0: daqui até lá, correções e testes. O caminho até o meio da beta, em 31/12, está em `docs/ROTEIRO-BETA.md`.

@@ -60,7 +60,7 @@ completo com "Publicar como Release".
 |---|---|---|---|
 | **3.0** | 21-22/12 | os cinco itens do roteiro (PR 21); o último com recursos novos | mesclar o PR 21; Build completo, Release v3.0.0 |
 | **3.1, beta 1** | 22-23/12 | o congelamento; o Build completo instala, atualiza da 3.0 e volta, e só publica se passar; `lume relatorio` e `lume hardware relatorio`; a lista de hardware; os problemas conhecidos; o README, as notas e o guia na versão certa; o experimental marcado | mesclar; Build completo, Release v3.1.0; testar no Dell pela lista e mandar o `lume relatorio` |
-| **3.2, beta 2 (o meio da beta)** | 27-28/12 | as correções do que o Dell e o desktop mostrarem; nada crítico aberto; a atualização 3.1 → 3.2 testada no CI | mesclar; Build completo, Release v3.2.0; repetir a lista no Dell |
+| **3.2, beta 2 (o meio da beta)** | 27-28/12 | o cursor pela placa na sessão LumeBSD (PR 24, a pedido de Kalel); a correção do Xwayland que às vezes não abria (do ramo da 4.0); o teste antes de publicar entra no Plasma; as correções do que o Dell e o desktop mostrarem; nada crítico aberto; a atualização 3.1 → 3.2 testada no CI | mesclar; Build completo, Release v3.2.0; repetir a lista no Dell |
 | **3.2.x** | 29-31/12 | só se o teste da 3.2 achar algo | mesclar e publicar |
 
 Depois da virada (a caminho da beta 3 e da versão estável): o pkgbase e um
@@ -75,3 +75,5 @@ o Recado fase 4, o `lume-macho`) voltam na 4.0.
 |---|---|
 | 21/12 | critério e roteiro escritos; a 3.0 no PR 21, verde, esperando o merge |
 | 21/12 | 3.1 (beta 1) no PR 22, por cima do PR 21 |
+| 21/12 | a 3.0 publicada (v3.0.0) |
+| 27/12 | o cursor por hardware (PR 24) no main; a 3.1 ainda no PR 23; a 3.2 aberta por cima dela, sem a lista do Dell ainda |
