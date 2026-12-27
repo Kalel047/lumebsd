@@ -202,6 +202,12 @@ m --foto "$PASTA/ruptura-4-menu-ajuda.png"
 m --clicar
 sleep 0.3
 if [ "$(campo_estado menu_barra)" = nenhum ]; then ok "outro clique fecha o menu"; else falhou "o menu ficou aberto"; fi
+# Esc também fecha um menu da barra (e não vai à janela da frente).
+m --mover $(($1 + $2 / 2)) 16; m --clicar
+sleep 0.5
+m --tecla esc
+sleep 0.3
+if [ "$(campo_estado menu_barra)" = nenhum ]; then ok "Esc fecha o menu da barra"; else falhou "Esc não fechou o menu da barra"; fi
 set -- $(peca janela); JX=$1
 m --mover $(($1 + $2 / 2)) 16; m --clicar
 sleep 1

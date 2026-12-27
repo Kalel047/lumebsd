@@ -654,14 +654,14 @@ static const struct {
 	[I_LIXEIRA] = { "lixeira trash", GRAFITE,
 	    "M 5 7 L 19 7 M 7 7 L 8 19 L 16 19 L 17 7 M 10 7 L 10 5 L 14 5 L 14 7 M 10 10 L 10 16 "
 	    "M 14 10 L 14 16 N 8 19 N 16 19" },
-	[I_REDE] = { "rede network wifi recado", VERDE,
+	[I_REDE] = { "rede network wifi", VERDE,
 	    "M 12 12 L 6 6 M 12 12 L 18 6 M 12 12 L 12 19 M 6 6 L 18 6 N 12 12 N 6 6 N 18 6 N 12 19" },
 	[I_MIDIA] = { "midia video vlc mpv player tocador", ROXO,
 	    "M 8 6 L 18 12 L 8 18 L 8 6 N 8 6 N 18 12 N 8 18" },
-	[I_DINHEIRO] = { "financas mercados dinheiro bolsa", VERDE,
+	[I_DINHEIRO] = { "financas mercados dinheiro bolsa", OCRE,
 	    "M 4 19 L 20 19 M 6 19 L 6 13 M 10 19 L 10 9 M 14 19 L 14 11 M 18 19 L 18 5 "
 	    "N 6 13 N 10 9 N 14 11 N 18 5" },
-	[I_MENSAGEM] = { "mensag chat correio mail thunderbird", TERRACOTA,
+	[I_MENSAGEM] = { "recado mensag chat correio mail thunderbird", TERRACOTA,
 	    "M 4 7 L 20 7 L 20 17 L 4 17 L 4 7 M 4 7 L 12 13 L 20 7 N 12 13 N 4 7 N 20 7" },
 };
 
@@ -1344,6 +1344,9 @@ inicio_grade_fim(struct moldura *m)
 static int
 inicio_altura(struct moldura *m)
 {
+	/* a pergunta de desligar: só o texto e os botões, sem sobra embaixo */
+	if (m->r->confirmar)
+		return 116 + 92 + 28 + 20;
 	return inicio_grade_fim(m) + 25 + 28 + 20;
 }
 
@@ -1672,7 +1675,9 @@ desenhar_janela(struct moldura *m, struct janela *j, const float *embaixo, int n
 			.modo = 1, .tinta = m->menos_transparencia ? 0.92f : A_VIDRO_JANELA,
 			.tinta2 = m->menos_transparencia ? 0.92f : A_VIDRO_TEXTO, .corte = (float)j->y,
 			.brilho = 1, .borda = { 1, 1, 1, 0.42f }, .fio = { 1, 1, 1, 0.65f * 0.5f },
-			.desfoque = 1, .embaixo = embaixo, .nembaixo = nembaixo, .sobre_min_topo = 0.88f };
+			.desfoque = 1, .embaixo = embaixo, .nembaixo = nembaixo,
+			/* maximizada, a barra cobre o título das de trás: quase opaca */
+			.sobre_min_topo = j->max ? 0.97f : 0.88f };
 		forma(m, &f);
 		struct rtex t = { .tex = j->barra_tex, .w = m->w, .h = BARRA };
 		if (j->barra_tex)
@@ -2316,6 +2321,15 @@ bool
 ruptura_tecla(struct moldura *m, xkb_keysym_t sym, const char *utf8)
 {
 	struct ruptura *r = m->r;
+	/* Um menu da barra aberto, sem o Início: o Esc o fecha; o resto vai
+	 * à janela ativa. */
+	if (!m->menu_aberto) {
+		if (sym != XKB_KEY_Escape || r->menu == MB_NENHUM)
+			return false;
+		r->menu = MB_NENHUM;
+		desenho_mudou(m);
+		return true;
+	}
 	switch (sym) {
 	case XKB_KEY_Escape:
 		if (r->confirmar)

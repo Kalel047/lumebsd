@@ -1263,16 +1263,42 @@ janelas_menu_altura(const struct moldura *m)
 	return MENU_ITEM + 8 + (m->nvistos + 1) * MENU_ITEM + 8;
 }
 
+/* Sem acentos e em minúsculas, para procurar ("pag" acha "Páginas"). */
+static void
+dobrar(const char *t, char *saida, size_t n)
+{
+	static const char *de[] = { "á", "à", "â", "ã", "ä", "é", "ê", "è", "í", "ì", "ó", "ô",
+		"õ", "ò", "ö", "ú", "ù", "ü", "ç", "ñ", "Á", "À", "Â", "Ã", "É", "Ê", "Í", "Ó",
+		"Ô", "Õ", "Ú", "Ç", "Ñ", NULL };
+	static const char para[] = "aaaaaeeeiiooooouuucnaaaaeeiooouc" "n";
+	size_t k = 0;
+	while (*t && k + 1 < n) {
+		int achou = -1;
+		for (int i = 0; de[i]; i++)
+			if (strncmp(t, de[i], strlen(de[i])) == 0) {
+				achou = i;
+				break;
+			}
+		if (achou >= 0) {
+			saida[k++] = para[achou];
+			t += strlen(de[achou]);
+		} else {
+			saida[k++] = (char)tolower((unsigned char)*t);
+			t++;
+		}
+	}
+	saida[k] = '\0';
+}
+
 static bool
 contem(const char *texto, const char *busca)
 {
-	size_t n = strlen(busca);
-	if (n == 0)
+	char t[256], b[128];
+	if (busca[0] == '\0')
 		return true;
-	for (const char *p = texto; *p; p++)
-		if (strncasecmp(p, busca, n) == 0)
-			return true;
-	return false;
+	dobrar(texto, t, sizeof(t));
+	dobrar(busca, b, sizeof(b));
+	return strstr(t, b) != NULL;
 }
 
 void
