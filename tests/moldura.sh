@@ -38,14 +38,26 @@
 #     controle) e o zwp_idle_inhibit_manager_v1 (a comum não fica ociosa
 #     com o inibidor na janela visível; a de entrada fica); o --estado
 #     (ocioso, apagada) e a chave "apagar" da configuração;
+#   - a tela de bloqueio e as camadas, pelo tests/camadas-cliente.c: um
+#     painel de camada com zona exclusiva empurra a janela maximizada, o
+#     erro do set_size, o teclado exclusive, o menu de uma camada; o lock
+#     (locked, o configure com o tamanho da tela, o teclado e o ponteiro só
+#     na superfície de bloqueio, os atalhos e a área de transferência
+#     recusados, o segundo lock com finished, o unlock), o programa que
+#     morre (sem-programa, o aviso na foto) e o "destravar" do controle; as
+#     fotos com a tela bloqueada não mostram a janela nem as camadas; com
+#     duas telas, uma superfície por tela e o teclado que passa com um
+#     clique;
 #
-#   sh tests/moldura.sh LUME-MOLDURA PASTA LUME-PAGINAS LUME-SOM [DMABUF-CLIENTE [TELAS-CLIENTE [OCIOSO-CLIENTE]]]
+#   sh tests/moldura.sh LUME-MOLDURA PASTA LUME-PAGINAS LUME-SOM [DMABUF-CLIENTE [TELAS-CLIENTE
+#       [OCIOSO-CLIENTE [CAMADAS-CLIENTE]]]]
 set -eu
 
 MOLDURA=$(realpath "$1"); PASTA=$2; PAGINAS=$(realpath "$3"); SOM=$(realpath "$4")
 DMABUF=${5:+$(realpath "$5")}
 TELAS=${6:+$(realpath "$6")}
 OCIOSO=${7:+$(realpath "$7")}
+CAMADAS=${8:+$(realpath "$8")}
 mkdir -p "$PASTA"
 PASTA=$(realpath "$PASTA")
 export XDG_RUNTIME_DIR="$PASTA/rt"
@@ -465,6 +477,100 @@ if [ -n "$OCIOSO" ]; then
 	else
 		cat "$PASTA/ocioso-cliente.log"
 		falhou "o ocioso-cliente"
+	fi
+	m --sair
+	espera 10 sh -c "! kill -0 $PID 2>/dev/null" || true
+	trap - EXIT
+fi
+
+# 15. A tela de bloqueio e as camadas (ext_session_lock_manager_v1,
+# zwlr_layer_shell_v1). O cliente tira as fotos; aqui, os pixels: onde
+# havia a janela, o painel, a barra e o menu de camada, com a tela
+# bloqueada fica o papel (claro), ou a superfície de bloqueio (cinza 128,
+# sem a tinta); sem o programa, o aviso no meio.
+pixel() { python3 "$(dirname "$0")/pixel.py" "$@"; }
+claro() { pixel "$@" | awk '$1 < 200 || $2 < 200 || $3 < 200 { r = 1 } END { exit r }'; }
+escuro() { pixel "$@" | awk '$1 > 100 || $2 > 100 || $3 > 100 { r = 1 } END { exit r }'; }
+cinza() { pixel "$@" | awk -v c="$CINZA" '$1 != c || $2 != c || $3 != c { r = 1 } END { exit r }'; }
+if [ -n "$CAMADAS" ]; then
+	export WAYLAND_DISPLAY=lume-teste-camadas
+	"$MOLDURA" --sem-tela 1280x800 --sem-x --socket lume-teste-camadas \
+	    > "$PASTA/moldura-camadas.log" 2>&1 &
+	PID=$!
+	trap 'kill $PID 2>/dev/null || true' EXIT
+	espera 20 test -S "$XDG_RUNTIME_DIR/lume-teste-camadas.lume" || { cat "$PASTA/moldura-camadas.log"; exit 1; }
+	if timeout 180 "$CAMADAS" "$PASTA" > "$PASTA/camadas-cliente.log" 2>&1; then
+		grep -v '^janela ' "$PASTA/camadas-cliente.log"
+	else
+		grep -v '^janela ' "$PASTA/camadas-cliente.log"
+		falhou "o camadas-cliente"
+	fi
+	set -- $(sed -n 's/^janela //p' "$PASTA/camadas-cliente.log")
+	if [ $# -eq 4 ]; then
+		# A janela, o painel (30 a 70), a barra (70 a 110) e o menu dela.
+		PONTOS="$(($1 + 10)) $(($2 + 10)) 640 50 150 90 20 150"
+		if escuro "$PASTA/bloqueio-1-antes.png" $PONTOS &&
+		    escuro "$PASTA/bloqueio-4-destravada.png" $PONTOS; then
+			ok "as fotos sem bloqueio mostram a janela e as camadas"
+		else
+			falhou "as fotos sem bloqueio ($(pixel "$PASTA/bloqueio-1-antes.png" $PONTOS | tr '\n' ';'))"
+		fi
+		if claro "$PASTA/bloqueio-2-so-papel.png" $PONTOS; then
+			ok "bloqueada, sem a superfície: só o papel (nem a janela, nem o painel, nem o menu)"
+		else
+			falhou "bloqueada, a foto mostra a sessão ($(pixel "$PASTA/bloqueio-2-so-papel.png" $PONTOS | tr '\n' ';'))"
+		fi
+		if CINZA=128 cinza "$PASTA/bloqueio-3-superficie.png" $PONTOS; then
+			ok "bloqueada, com a superfície: só ela, sem a tinta (128 128 128)"
+		else
+			falhou "a superfície de bloqueio na foto ($(pixel "$PASTA/bloqueio-3-superficie.png" $PONTOS | tr '\n' ';'))"
+		fi
+		# O aviso: tinta nas linhas do meio; a janela, não.
+		linhas=""
+		for y in $(seq 366 3 420); do
+			for x in $(seq 160 4 1120); do linhas="$linhas $x $y"; done
+		done
+		minimo=$(pixel "$PASTA/bloqueio-5-sem-programa.png" $linhas | awk 'NR == 1 || $1 < m { m = $1 } END { print m }')
+		if claro "$PASTA/bloqueio-5-sem-programa.png" $(($1 + 10)) $(($2 + 10)) 640 50 150 90 &&
+		    [ "${minimo:-255}" -lt 100 ]; then
+			ok "sem o programa: o papel com o aviso no meio (a tinta mais escura: $minimo)"
+		else
+			falhou "a foto sem o programa (aviso: $minimo)"
+		fi
+	else
+		falhou "o camadas-cliente não disse onde estava a janela"
+	fi
+	m --sair
+	espera 10 sh -c "! kill -0 $PID 2>/dev/null" || true
+	trap - EXIT
+
+	# Duas telas: 1280x800 e 1920x1200 em 1,5 (lógicos 1280x800).
+	export WAYLAND_DISPLAY=lume-teste-camadas2
+	"$MOLDURA" --sem-tela 1280x800,1920x1200@1.5 --sem-x --socket lume-teste-camadas2 \
+	    > "$PASTA/moldura-camadas2.log" 2>&1 &
+	PID=$!
+	trap 'kill $PID 2>/dev/null || true' EXIT
+	espera 20 test -S "$XDG_RUNTIME_DIR/lume-teste-camadas2.lume" || { cat "$PASTA/moldura-camadas2.log"; exit 1; }
+	if timeout 120 "$CAMADAS" --telas "$PASTA" > "$PASTA/camadas-telas.log" 2>&1; then
+		grep -v '^janela ' "$PASTA/camadas-telas.log"
+	else
+		grep -v '^janela ' "$PASTA/camadas-telas.log"
+		falhou "o camadas-cliente --telas"
+	fi
+	set -- $(sed -n 's/^janela //p' "$PASTA/camadas-telas.log")
+	if [ $# -eq 4 ]; then
+		# A janela está na segunda tela: no quadro, a partir do pixel
+		# 1280, em 1,5.
+		px=$((1280 + ($1 + 10 - 1280) * 3 / 2)); py=$((($2 + 10) * 3 / 2))
+		if CINZA=128 cinza "$PASTA/telas-1-bloqueada.png" 100 100 &&
+		    CINZA=96 cinza "$PASTA/telas-1-bloqueada.png" $px $py &&
+		    claro "$PASTA/telas-2-sem-a-segunda.png" $px $py 2800 1100; then
+			ok "duas telas: cada tela com a sua superfície; sem a da segunda, só o papel nela"
+		else
+			falhou "as fotos das duas telas ($(pixel "$PASTA/telas-1-bloqueada.png" 100 100 $px $py | tr '\n' ';'))"
+		fi
+	else
+		falhou "o camadas-cliente --telas não disse onde estava a janela"
 	fi
 	m --sair
 	espera 10 sh -c "! kill -0 $PID 2>/dev/null" || true

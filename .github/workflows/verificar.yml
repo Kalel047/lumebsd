@@ -290,8 +290,8 @@ jobs:
       # O compositor (lume-moldura) sem tela, com o Páginas e o Som de
       # verdade pelo Wayland: a moldura, as abas, o teclado, os menus, o
       # painel, a tinta, Alt+F4, dois monitores, a escala fracionária, o
-      # horário dos quadros e a ociosidade (tests/moldura.sh). As fotos vão como
-      # artefato.
+      # horário dos quadros, a ociosidade, a tela de bloqueio e as camadas
+      # (tests/moldura.sh). As fotos vão como artefato.
       - name: Compositor (lume-moldura)
         if: matrix.base == 'fixado'
         run: |
@@ -316,10 +316,12 @@ jobs:
                 -o $a $(pkg-config --libs Qt6Widgets) $l
           done
           # Os clientes de teste: o do dmabuf (o llvmpipe importa um memfd), o
-          # das telas (dois monitores, a escala fracionária e o viewporter) e o
-          # da ociosidade (wp_presentation, ext-idle-notify e idle-inhibit)
+          # das telas (dois monitores, a escala fracionária e o viewporter), o
+          # da ociosidade (wp_presentation, ext-idle-notify e idle-inhibit) e o
+          # da tela de bloqueio e das camadas (ext-session-lock e layer-shell)
           for x in xdg-shell linux-dmabuf-v1 viewporter fractional-scale-v1 xdg-output-unstable-v1 \
-              presentation-time ext-idle-notify-v1 idle-inhibit-unstable-v1; do
+              presentation-time ext-idle-notify-v1 idle-inhibit-unstable-v1 ext-session-lock-v1 \
+              wlr-layer-shell-unstable-v1; do
             wayland-scanner client-header app/lume-moldura/protocolos/$x.xml $G/$x-client-protocol.h
             wayland-scanner private-code app/lume-moldura/protocolos/$x.xml $G/$x-client.c
           done
@@ -331,8 +333,11 @@ jobs:
           cc -O2 -Wall -Wextra -Werror -I$G -o ocioso-cliente tests/ocioso-cliente.c \
               $G/xdg-shell-client.c $G/presentation-time-client.c $G/ext-idle-notify-v1-client.c \
               $G/idle-inhibit-unstable-v1-client.c -lwayland-client
+          cc -O2 -Wall -Wextra -Werror -I$G -o camadas-cliente tests/camadas-cliente.c \
+              $G/xdg-shell-client.c $G/ext-session-lock-v1-client.c \
+              $G/wlr-layer-shell-unstable-v1-client.c -lwayland-client
           sh tests/moldura.sh ./lume-moldura moldura-teste ./lume-paginas ./lume-som ./dmabuf-cliente \
-              ./telas-cliente ./ocioso-cliente
+              ./telas-cliente ./ocioso-cliente ./camadas-cliente
 
       - uses: actions/upload-artifact@v4
         if: matrix.base == 'fixado'

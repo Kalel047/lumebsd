@@ -146,15 +146,17 @@ telas_area(const struct moldura *m, int t, bool util, int *x, int *y, int *w, in
 {
 	if (t < 0 || t >= m->ntelas)
 		t = 0;
+	/* A útil: sem o painel (na principal) e sem as zonas exclusivas das
+	 * camadas. */
+	if (util) {
+		camadas_area(m, t, x, y, w, h);
+		return;
+	}
 	const struct tela *a = &m->telas[t];
 	*x = a->lx;
 	*y = a->ly;
 	*w = a->lw;
 	*h = a->lh;
-	if (util && t == 0) {
-		*y += PAINEL;
-		*h -= PAINEL;
-	}
 }
 
 void

@@ -18,7 +18,7 @@
  *                --clicar [esq|dir|meio] | --apertar | --soltar |
  *                --tecla ctrl+super+e | --texto TEXTO | --rolar N |
  *                --abrir COMANDO | --ativar ID | --tinta sim|nao |
- *                --menu sim|nao | --ocioso SEGUNDOS | --sair
+ *                --menu sim|nao | --ocioso SEGUNDOS | --destravar | --sair
  */
 #include <dirent.h>
 #include <sys/ioctl.h>
@@ -80,6 +80,8 @@ vt_soltar(struct moldura *m)
 	/* Os quadros que esperavam a troca não vão chegar; e se a tela estava
 	 * apagada, liga para o outro terminal. */
 	apresentacao_descartar_voo(m);
+	/* Bloqueando: o outro terminal na tela já não mostra a sessão. */
+	bloqueio_vt(m);
 	ocioso_vt(m, false);
 	assento_drm(m, false);
 	ioctl(m->tty, VT_RELDISP, 1);
@@ -219,8 +221,10 @@ drm_pronto(int fd, uint32_t mascara, void *dados)
 	(void)mascara;
 	if (motor_saida_eventos(&m->tela) > 0) {
 		m->esperando_flip = false;
-		/* O quadro chegou à tela: o horário para o wp_presentation. */
+		/* O quadro chegou à tela: o horário para o wp_presentation, e o
+		 * locked, se era o primeiro quadro bloqueado. */
 		apresentacao_virou(m);
+		bloqueio_virou(m);
 		if (m->agendado)
 			desenho_quadro(m);
 	}
@@ -255,6 +259,17 @@ abrir_tela(struct moldura *m, const char *dispositivo)
 	return false;
 }
 
+/* Uma pasta do dono (os sockets do Wayland e do controle ficam nela): só
+ * ele entra (0700). */
+static bool
+pasta_do_dono(const char *d)
+{
+	struct stat st;
+	if (lstat(d, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != getuid())
+		return false;
+	return (st.st_mode & 077) == 0 || chmod(d, 0700) == 0;
+}
+
 static void
 pasta_runtime(void)
 {
@@ -263,6 +278,13 @@ pasta_runtime(void)
 	char d[64];
 	snprintf(d, sizeof(d), "/tmp/lume-runtime-%u", (unsigned)getuid());
 	mkdir(d, 0700);
+	/* Em /tmp, outro usuário pode ter criado a pasta antes: então uma
+	 * pasta nova, com o nome sorteado. */
+	if (!pasta_do_dono(d)) {
+		snprintf(d, sizeof(d), "/tmp/lume-runtime-%u-XXXXXX", (unsigned)getuid());
+		if (mkdtemp(d) == NULL)
+			return;
+	}
 	setenv("XDG_RUNTIME_DIR", d, 1);
 }
 

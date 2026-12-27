@@ -52,7 +52,7 @@ eles criam, gerada por `ferramentas/montar fonte` e conferida no CI.
 | `app/comum/` | o que os apps dividem: `grafico.h` (os dados de um gráfico, o formato da área de transferência e o desenho), `grafico-arquivos.h` (o gráfico de verdade do Office, com a planilha embutida, e o do ODF, para gravar e ler), `replicante.h` (a mesa e a janela dos replicantes), `vinculo.h` (o gráfico vinculado à planilha) e `midia.h` (o anel, o protocolo e a biblioteca do servidor de mídia, sem Qt) |
 | `app/lume-midia/` | o servidor de mídia (o MediaKit): a thread de tempo real e o grafo de nós sobre o OSS |
 | `app/lume-som/` | a mesa de som: as faixas, o grafo (como o Cortex) e gravar |
-| `app/lume-moldura/` | o compositor Wayland (C): o protocolo, a libinput, o desenho com a tinta e a viscosidade, as molduras e as abas pelo lume-motor, o horário dos quadros e a ociosidade |
+| `app/lume-moldura/` | o compositor Wayland (C): o protocolo, a libinput, o desenho com a tinta e a viscosidade, as molduras e as abas pelo lume-motor, o horário dos quadros, a ociosidade, a tela de bloqueio e os painéis de outros programas |
 | `app/lume-mesa/` | a mesa dos replicantes: um processo por replicante, que volta se cair |
 | `app/lume-financas/` | as Finanças do LumeBSD (C++/Qt): juros, financiamento, projetos, inflação (SGS do Banco Central), regressão e o orçamento do mês; também na linha de comando |
 | `app/lume-mercados/` | os Mercados do LumeBSD (C++/Qt, com o QtNetwork): o terminal de mercados; `main.cpp` e as partes ao lado (`base.h` a rede, o gráfico e a configuração, `ws.h` um cliente de WebSocket, `dados.h` as cotações e as contas, `relcvm.h` o Formulário de Referência, `sec.h` a SEC, `telas1.h` a `telas6.h` as funções), o mapa (Natural Earth) e as relações entre empresas (`lume-mercados-relacoes.tsv`) |
@@ -992,6 +992,92 @@ soltar entre o X11 e o Wayland.
   entrada fica; sem ele, ou com a janela minimizada, a comum fica; a janela
   minimizada segura o pedido, e o commit seguinte e a superfície destruída
   o descartam. O DPMS de verdade só dá para conferir num monitor.
+
+**A 4.0, parte 2: a tela de bloqueio e os painéis de outros programas.**
+
+- *A tela de bloqueio* (`bloqueio.c`, `ext_session_lock_manager_v1` v1):
+  a moldura não traz programa de bloqueio; qualquer um que fale o
+  protocolo serve. O `lock` deixa a moldura `bloqueada` na hora, e esse
+  estado é conferido em cada caminho, não só no desenho:
+  - *o desenho* (`cena_tela`): com a tela bloqueada, cada tela tem o papel
+    e a superfície de bloqueio dela (sem a tinta), ou, sem o programa, o
+    aviso desenhado pelo motor; nada de janelas (Wayland e X11), menus,
+    janelas soltas do X11, painel, menu de programas, camadas e ícone de
+    arrastar. O quadro do lock não assenta sobre o anterior (a
+    viscosidade recomeça), e uma tela apagada que acende com o bloqueio
+    só liga o DPMS depois do primeiro quadro novo (o que ficou no buffer
+    da tela pode ser de antes);
+  - *a entrada* (`assento.c`): `bloqueio_aceita` diz se uma superfície
+    (pela raiz das subsuperfícies) é de bloqueio do programa que segura;
+    o foco do ponteiro, o do teclado (pedido ou o padrão), o `motion`, os
+    botões, a rolagem, as teclas, os modificadores e o cursor passam por
+    ela. O `janelas_sup_em` só devolve a superfície de bloqueio da tela
+    do ponto; o clique não chega à moldura (barras, painel, menus) e passa
+    o teclado para a superfície da tela clicada; mover e redimensionar
+    (também os pedidos dos clientes e o `_NET_WM_MOVERESIZE` do X11) e o
+    menu de programas são recusados; os atalhos param, menos Ctrl+Alt+Fn
+    (nem Ctrl+Alt+Backspace, que voltaria ao console de quem entrou);
+  - *os dados*: no lock, o arrasto é cancelado; `start_drag` e
+    `set_selection` são recusados, nenhuma oferta é mandada, um `receive`
+    de uma oferta antiga fecha o fd, e o X11 não lê a seleção
+    (`SelectionRequest` respondido vazio);
+  - *o `locked`*: só depois que um quadro bloqueado chegou à tela (o flip
+    do DRM, com todos os monitores; sem tela, o quadro feito; com a tela
+    apagada ou noutro terminal, na hora, porque nada está à mostra e a
+    volta desenha um quadro bloqueado antes de tudo);
+  - *o fim*: só `unlock_and_destroy` destrava (o teclado volta à janela
+    ativa de antes, se ainda existe, e a tela inteira é redesenhada). Se o
+    programa morre ou destrói o objeto sem ele, fica `sem-programa`: o
+    aviso de como destravar no meio de cada tela; um `lock` novo assume, e
+    o comando `destravar` do controle solta (só para o mesmo usuário:
+    `SO_PEERCRED` no Linux, `getpeereid` no FreeBSD). Um segundo `lock`
+    com o primeiro segurando recebe `finished`; o `destravar` manda
+    `finished` ao que ainda segura.
+  - *as superfícies*: uma por `wl_output` e pedido (`duplicate_output`),
+    `configure` com o tamanho lógico da tela, os erros `role`,
+    `already_constructed`, `commit_before_first_ack`, `null_buffer`,
+    `dimensions_mismatch` e `invalid_serial`, `invalid_destroy` e
+    `invalid_unlock` como o XML diz.
+  - *o controle*: a pasta do socket tem de ser do dono e fechada (0700; a
+    moldura fecha uma aberta e recusa uma de outro usuário), o socket nasce
+    0600 (o `umask` no `bind`), e sem `XDG_RUNTIME_DIR` uma pasta de outro
+    usuário em `/tmp` não serve (uma nova, sorteada). O `--estado` diz
+    `bloqueada=sim|nao` e `bloqueio=cliente|sem-programa|nenhum`.
+- *As camadas* (`camadas.c`, `zwlr_layer_shell_v1` v4): a ordem do
+  desenho e do ponteiro é background, bottom, as janelas, o painel da
+  moldura e top, os menus (das janelas e das camadas), as janelas soltas
+  do X11, o menu de programas, overlay e os menus dela, o ícone de
+  arrastar e o cursor; o ponteiro procura de cima para baixo. Cada camada
+  fica na sua tela (a do `wl_output`, ou a do ponteiro). O estado é
+  aplicado no commit; o primeiro commit (sem buffer) recebe o `configure`,
+  e o buffer só depois do `ack`. `set_size` com 0 pede a área inteira
+  naquela direção e só vale com as duas âncoras dela (`invalid_size`).
+  As zonas positivas (uma borda, ou uma borda e as duas vizinhas)
+  reservam a faixa da zona mais a margem, pela ordem de criação, depois do
+  painel da moldura; zona 0 fica no que sobra, -1 na tela inteira. A área
+  útil (`telas_area`) é o que sobra, para abrir, maximizar e arrastar; as
+  maximizadas acompanham quando ela muda. O teclado: `exclusive` em top e
+  overlay segura (a de cima; empatadas, a mais nova; só os menus dela
+  recebem o teclado), `on_demand` com um clique (e perde com um clique
+  noutra coisa ou com uma janela ativada), `none` nunca, e os menus
+  herdam. Os menus (`get_popup`) usam o `xdg_positioner` em relação ao
+  canto da camada e cabem na tela. Uma janela em tela cheia esconde as top
+  da tela dela (e o painel). A tinta vale como para as janelas.
+- *O teste* (`tests/camadas-cliente.c`, na seção 15 do `tests/moldura.sh`):
+  o painel com a zona de 40 (a maximizada em 0,70 com 1280x730, e de volta
+  a 770 quando ele sai), o `invalid_size`, a overlay `exclusive` com o
+  teclado, o menu de uma camada (no lugar, com o ponteiro, e escorregando
+  para dentro da tela); o `lock` (o `locked`, o teclado e o ponteiro, as
+  teclas, os atalhos, a seleção recusada, o segundo `lock`, o unlock), o
+  programa que morre (`sem-programa`), o `lock` que assume, o
+  `destravar` e o `dimensions_mismatch`; as fotos conferem que nada da
+  sessão aparece bloqueada, que a superfície sai sem a tinta (128) e o
+  aviso. Com duas telas: uma superfície por tela com o tamanho lógico de
+  cada, o teclado que fica onde estava e passa com um clique, e o papel na
+  tela sem superfície.
+- *O que falta:* um monitor que liga ou some com a sessão aberta (as
+  superfícies de bloqueio e as camadas ficam nas telas do começo); o toque
+  e a mesa digitalizadora (a moldura ainda não os entrega a ninguém).
 
 ## O registro de serviços e a recuperação (2.8)
 
