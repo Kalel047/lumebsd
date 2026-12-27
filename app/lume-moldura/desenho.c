@@ -27,6 +27,7 @@
  * uma na sua parte do quadro e na sua escala (o espaço é lógico; o
  * viewport de cada passo leva a parte lógica da tela aos pixels dela).
  */
+#include <errno.h>
 #include <limits.h>
 #include <math.h>
 #include <stdio.h>
@@ -275,6 +276,29 @@ criar_motor(struct moldura *m, int w, int h)
 	return desenho_criar_motor(m, w, h, false);
 }
 
+void
+desenho_tela_nova(struct moldura *m, struct tela *t)
+{
+	(void)m;
+	alvo(&t->fb_quadro, &t->tex_quadro, t->pw, t->ph);
+	alvo(&t->fb_hist[0], &t->tex_hist[0], t->pw, t->ph);
+	alvo(&t->fb_hist[1], &t->tex_hist[1], t->pw, t->ph);
+	t->lido = 0;
+	t->hist_limpo = true;
+}
+
+void
+desenho_tela_saiu(struct moldura *m, struct tela *t)
+{
+	(void)m;
+	GLuint fbs[3] = { t->fb_quadro, t->fb_hist[0], t->fb_hist[1] };
+	GLuint texs[3] = { t->tex_quadro, t->tex_hist[0], t->tex_hist[1] };
+	glDeleteFramebuffers(3, fbs);
+	glDeleteTextures(3, texs);
+	t->fb_quadro = t->fb_hist[0] = t->fb_hist[1] = 0;
+	t->tex_quadro = t->tex_hist[0] = t->tex_hist[1] = 0;
+}
+
 bool
 desenho_iniciar(struct moldura *m)
 {
@@ -292,14 +316,12 @@ desenho_iniciar(struct moldura *m)
 	glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void *)(2 * sizeof(float)));
 	glBindVertexArray(0);
 
-	/* As texturas da tela são em pixels de verdade (m->pw x m->ph); o
-	 * resto do desenho é em pixels lógicos (m->w x m->h), que a escala de
-	 * cada tela multiplica. As peças do motor (as barras, o painel, o
+	/* As texturas de cada tela são em pixels de verdade (o tamanho dela);
+	 * o resto do desenho é em pixels lógicos (m->w x m->h), que a escala
+	 * de cada tela multiplica. As peças do motor (as barras, o painel, o
 	 * menu) vão na maior das escalas. */
-	alvo(&m->fb_quadro, &m->tex_quadro, m->pw, m->ph);
-	alvo(&m->fb_hist[0], &m->tex_hist[0], m->pw, m->ph);
-	alvo(&m->fb_hist[1], &m->tex_hist[1], m->pw, m->ph);
-	m->hist_limpo = true;
+	for (int i = 0; i < m->ntelas; i++)
+		desenho_tela_nova(m, &m->telas[i]);
 	fazer_seta(m);
 
 	m->fonte = abrir_fonte();
@@ -316,7 +338,6 @@ desenho_iniciar(struct moldura *m)
 	if (m->mot_barra == NULL)
 		return false;
 	if (r) {
-		m->ultimo_quadro = motor_saida_agora_ms();
 		return true;
 	}
 	m->mot_painel = criar_motor(m, lm, px_motor(m, PAINEL));
@@ -329,7 +350,6 @@ desenho_iniciar(struct moldura *m)
 	alvo(&fb, &m->menu_tex, mw, mh);
 	glDeleteFramebuffers(1, &fb);
 	m->painel_sujo = m->menu_sujo = true;
-	m->ultimo_quadro = motor_saida_agora_ms();
 	return true;
 }
 
@@ -630,12 +650,13 @@ usar(struct moldura *m, GLuint p)
 	glBindVertexArray(m->vao);
 }
 
-/* O passo de uma tela: o viewport na parte dela do quadro (alinhada no
- * alto; o GL conta de baixo) e a parte lógica dela. */
+/* O passo de uma tela: o viewport no quadro dela (cada tela tem o seu, do
+ * tamanho dela) e a parte lógica dela. */
 static void
 vista_tela(struct moldura *m, const struct tela *t)
 {
-	glViewport(t->fx, m->ph - t->ph, t->pw, t->ph);
+	(void)m;
+	glViewport(0, 0, t->pw, t->ph);
 	vista[0] = (float)t->lx;
 	vista[1] = (float)t->ly;
 	vista[2] = (float)t->lw;
@@ -643,10 +664,11 @@ vista_tela(struct moldura *m, const struct tela *t)
 	vista_escala = (float)t->pw / (float)t->lw;
 }
 
+/* O quadro inteiro de uma tela: o quad de 0 a 1 cobre tudo. */
 static void
-vista_inteira(struct moldura *m)
+vista_inteira(const struct tela *t)
 {
-	glViewport(0, 0, m->pw, m->ph);
+	glViewport(0, 0, t->pw, t->ph);
 	vista[0] = vista[1] = 0;
 	vista[2] = vista[3] = 1;
 	vista_escala = 1;
@@ -951,33 +973,118 @@ cena_tela(struct moldura *m, const struct tela *t)
 		    (float)(m->py - m->arrasto->icone->cursor_hy), 0);
 }
 
-void
-desenho_quadro(struct moldura *m)
+/* A foto (o controle, Print): cada tela põe o seu quadro no lugar dela no
+ * arranjo (lado a lado, alinhadas no alto; o que fica fora das telas,
+ * preto); quando todas puseram, o PNG sai. */
+static void
+foto_tela(struct moldura *m, struct tela *t)
 {
-	double agora = motor_saida_agora_ms();
-	double dt = agora - m->ultimo_quadro;
-	struct janela *j;
-
-	m->agendado = false;
-	/* Outro terminal, ou a tela apagada por ociosidade: nada a desenhar. */
-	if (!m->vt_ativa || m->apagada)
+	if (!m->foto[0])
 		return;
-	m->ultimo_quadro = agora;
+	if (m->foto_px == NULL) {
+		/* Uma foto nova: todas as telas faltam. */
+		m->foto_px = calloc(1, (size_t)m->pw * (size_t)m->ph * 4);
+		if (m->foto_px == NULL)
+			return;
+		for (int i = 0; i < m->ntelas; i++)
+			m->telas[i].foto_feita = false;
+	}
+	if (t->foto_feita)
+		return;
+	uint8_t *px = malloc((size_t)t->pw * (size_t)t->ph * 4);
+	if (px != NULL && motor_saida_ler(&m->tela, t->indice, px)) {
+		/* De baixo para cima, como o GL: a tela fica no alto. */
+		int y0 = m->ph - t->ph;
+		for (int y = 0; y < t->ph && y0 + y >= 0; y++)
+			if (t->fx + t->pw <= m->pw)
+				memcpy(m->foto_px + ((size_t)(y0 + y) * (size_t)m->pw + (size_t)t->fx) * 4,
+				    px + (size_t)y * (size_t)t->pw * 4, (size_t)t->pw * 4);
+	}
+	free(px);
+	t->foto_feita = true;
+	for (int i = 0; i < m->ntelas; i++)
+		if (!m->telas[i].foto_feita)
+			return;
+	if (!motor_png_gravar(m->foto, m->pw, m->ph, m->foto_px))
+		fprintf(stderr, "lume-moldura: não gravou %s\n", m->foto);
+	free(m->foto_px);
+	m->foto_px = NULL;
+	m->foto[0] = '\0';
+	controle_foto_pronta(m);
+}
+
+/* O quadro de uma tela: a cena no quadro dela, a viscosidade (a mistura
+ * "f" com o histórico dela), a saída dela com o cursor por cima, a foto e
+ * as capturas. A troca de página fica para quem chama. */
+static void
+quadro_tela(struct moldura *m, struct tela *t, float f)
+{
+	m->tela_desenho = t->indice;
+	glBindFramebuffer(GL_FRAMEBUFFER, t->fb_quadro);
+	vista_tela(m, t);
+	/* A tela bloqueada é a mesma nas duas interfaces (só o bloqueio). */
+	if (m->r != NULL && !m->bloqueada)
+		ruptura_cena(m, t);
+	else
+		cena_tela(m, t);
+
+	/* A viscosidade: o quadro novo assenta sobre o anterior desta tela. */
+	if (t->hist_limpo)
+		f = 1.0f;
+	int escrito = 1 - t->lido;
+	glDisable(GL_BLEND);
+	glBindFramebuffer(GL_FRAMEBUFFER, t->fb_hist[escrito]);
+	vista_inteira(t);
+	usar(m, m->p_mistura);
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, t->tex_quadro);
+	glActiveTexture(GL_TEXTURE1);
+	glBindTexture(GL_TEXTURE_2D, t->tex_hist[t->lido]);
+	glUniform1i(glGetUniformLocation(m->p_mistura, "novo"), 0);
+	glUniform1i(glGetUniformLocation(m->p_mistura, "antes"), 1);
+	glUniform1f(glGetUniformLocation(m->p_mistura, "f"), f);
+	quad(m, 0, 0, 1, 1, 0, 0, 0, 0);
+	glActiveTexture(GL_TEXTURE0);
+	t->lido = escrito;
+	t->hist_limpo = false;
+
+	/* Para a saída da tela, e o cursor por cima. */
+	GLuint saida = motor_saida_alvo(&m->tela, t->indice);
+	glBindFramebuffer(GL_READ_FRAMEBUFFER, t->fb_hist[t->lido]);
+	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, saida);
+	glBlitFramebuffer(0, 0, t->pw, t->ph, 0, 0, t->pw, t->ph, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+	glBindFramebuffer(GL_FRAMEBUFFER, saida);
+	glEnable(GL_BLEND);
+	glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+	vista_tela(m, t);
+	cursor(m);
+	glDisable(GL_BLEND);
+	foto_tela(m, t);
+	/* As capturas que esperavam um quadro desta tela (só se alguém
+	 * captura). */
+	captura_quadro(m, t->indice);
+	m->tela_desenho = -1;
+}
+
+/* O que é do quadro de qualquer tela: em que tela está cada janela e as
+ * peças do motor que mudaram (uma vez, no primeiro quadro depois da
+ * mudança, seja de que tela for). */
+static void
+preparar(struct moldura *m)
+{
+	struct janela *j;
 	/* Um inibidor de ociosidade numa janela que apareceu ou sumiu. */
 	ocioso_revisar(m);
 	if (++m->quadro_n == 0)
 		m->quadro_n = 1;
-	bool mudou = m->sujo;
-	m->sujo = false;
 	/* Em que tela está cada janela (o enter, o leave e a escala). */
-	if (mudou) {
+	if (m->sujo) {
+		m->sujo = false;
 		wl_list_for_each(j, &m->janelas, link)
 			if (janelas_visivel(j))
 				telas_janela(m, j);
 		camadas_telas(m);
 	}
-
-	/* As peças do motor que mudaram. */
 	if (m->r != NULL)
 		ruptura_pecas(m);
 	else if (m->painel_sujo)
@@ -990,95 +1097,120 @@ desenho_quadro(struct moldura *m)
 			desenhar_barra(m, j);
 	if (m->bloqueada && m->bloqueio == NULL && (m->aviso_sujo || !m->aviso_tex))
 		desenhar_aviso(m);
+}
 
-	glBindFramebuffer(GL_FRAMEBUFFER, m->fb_quadro);
-	for (int i = 0; i < m->ntelas; i++) {
-		m->tela_desenho = i;
-		vista_tela(m, &m->telas[i]);
-		/* A tela bloqueada é a mesma nas duas interfaces (só o bloqueio). */
-		if (m->r != NULL && !m->bloqueada)
-			ruptura_cena(m, &m->telas[i]);
-		else
-			cena_tela(m, &m->telas[i]);
+static void agendar_tela(struct moldura *m, struct tela *t);
+static void ritmo(struct moldura *m);
+
+/* Um quadro da tela "i", no ritmo dela: desenha, troca, e o que espera a
+ * troca dela (o horário, o locked, o plano do cursor, os retornos de
+ * quadro). */
+static void
+desenho_tela(struct moldura *m, int i)
+{
+	struct tela *t = &m->telas[i];
+	double agora = motor_saida_agora_ms();
+	/* O tempo desta tela: o dt entre os quadros dela. */
+	double dt = t->ultimo > 0 ? agora - t->ultimo : 1000.0 / (t->hz > 0 ? t->hz : 60);
+
+	t->agendada = false;
+	/* Outro terminal, ou a tela apagada por ociosidade: nada a desenhar. */
+	if (!m->vt_ativa || m->apagada || t->morta)
+		return;
+	t->ultimo = agora;
+	preparar(m);
+
+	/* A viscosidade desta tela. */
+	if (t->mudou) {
+		t->mudou = false;
+		t->desde_mudanca = 0;
+	} else {
+		t->desde_mudanca += dt;
 	}
-
-	/* A viscosidade. */
-	if (mudou)
-		m->desde_mudanca = 0;
-	else
-		m->desde_mudanca += dt;
 	float f = 1.0f;
-	if (!m->hist_limpo && m->viscosidade > 0 && m->desde_mudanca < 6 * m->viscosidade)
+	if (m->viscosidade > 0 && t->desde_mudanca < 6 * m->viscosidade)
 		f = 1.0f - expf((float)(-fmax(dt, 0.5) / m->viscosidade));
-	int escrito = 1 - m->lido;
-	glDisable(GL_BLEND);
-	glBindFramebuffer(GL_FRAMEBUFFER, m->fb_hist[escrito]);
-	vista_inteira(m);
-	usar(m, m->p_mistura);
-	glActiveTexture(GL_TEXTURE0);
-	glBindTexture(GL_TEXTURE_2D, m->tex_quadro);
-	glActiveTexture(GL_TEXTURE1);
-	glBindTexture(GL_TEXTURE_2D, m->tex_hist[m->lido]);
-	glUniform1i(glGetUniformLocation(m->p_mistura, "novo"), 0);
-	glUniform1i(glGetUniformLocation(m->p_mistura, "antes"), 1);
-	glUniform1f(glGetUniformLocation(m->p_mistura, "f"), f);
-	quad(m, 0, 0, 1, 1, 0, 0, 0, 0);
-	glActiveTexture(GL_TEXTURE0);
-	m->lido = escrito;
-	m->hist_limpo = false;
-
-	/* Para a tela, e o cursor por cima. */
-	GLuint tela = m->drm ? 0 : m->tela.fb;
-	glBindFramebuffer(GL_READ_FRAMEBUFFER, m->fb_hist[m->lido]);
-	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, tela);
-	glBlitFramebuffer(0, 0, m->pw, m->ph, 0, 0, m->pw, m->ph, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-	glBindFramebuffer(GL_FRAMEBUFFER, tela);
-	glEnable(GL_BLEND);
-	glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-	for (int i = 0; i < m->ntelas; i++) {
-		m->tela_desenho = i;
-		vista_tela(m, &m->telas[i]);
-		cursor(m);
-	}
-	m->tela_desenho = -1;
-	glDisable(GL_BLEND);
+	quadro_tela(m, t, f);
 	/* O horário dos quadros: o que foi desenhado espera a troca. */
-	apresentacao_juntar(m);
+	apresentacao_juntar(m, i);
 
-	if (m->foto[0]) {
-		if (!motor_saida_png(&m->tela, m->foto))
-			fprintf(stderr, "lume-moldura: não gravou %s\n", m->foto);
-		m->foto[0] = '\0';
-		controle_foto_pronta(m);
-	}
-	/* As capturas que esperavam um quadro (só se alguém captura). */
-	captura_quadro(m);
+	int r = 0;
 	if (m->drm) {
-		int r = motor_saida_trocar(&m->tela);
-		if (r > 0)
-			m->esperando_flip = true;
-		else if (r < 0)
+		r = motor_saida_trocar_tela(&m->tela, i);
+		if (r > 0) {
+			t->esperando = true;
+		} else if (r < 0) {
+			int e = m->tela.telas[i].erro;
 			fprintf(stderr, "lume-moldura: %s\n", motor_saida_erro());
-		apresentacao_quadro(m, r);
-		bloqueio_quadro(m, r);
-		/* O plano do cursor aparece depois de um quadro sem o cursor
-		 * pintado: já, se o do modeset está na tela; senão, quando a
-		 * troca terminar (main.c). */
-		if (r >= 0)
-			cursor_quadro_enviado(m, r == 0);
+			/* Sem o "master" (a troca de terminal no meio) não é falha
+			 * da placa; o resto é: a tela sai (telas.c). */
+			if (e != EACCES && e != EPERM && e != EBUSY && e != EINTR && e != EAGAIN &&
+			    m->ntelas > 1)
+				telas_falhou(m, i);
+		}
 	} else {
 		glFinish();
-		apresentacao_quadro(m, 0);
-		bloqueio_quadro(m, 0);
 	}
+	apresentacao_quadro(m, i, r);
+	bloqueio_quadro(m, i, r);
+	/* O plano do cursor aparece depois de um quadro sem o cursor pintado:
+	 * já, se o do modeset está na tela; senão, quando a troca terminar
+	 * (desenho_virou). */
+	if (m->drm && r >= 0)
+		cursor_quadro_enviado(m, i, r == 0);
 	/* Os monitores que esperavam este quadro para ligar. */
 	ocioso_quadro_feito(m);
-	sup_quadros_feitos(m, moldura_agora_ms());
+	sup_quadros_feitos(m, i, moldura_agora_ms());
+	t->quadros++;
 
 	/* Ainda assentando (ou a Ruptura animando): outro quadro logo. */
-	if ((m->viscosidade > 0 && m->desde_mudanca < 6 * m->viscosidade) ||
+	if ((m->viscosidade > 0 && t->desde_mudanca < 6 * m->viscosidade) ||
 	    (m->r != NULL && ruptura_animando(m)))
-		desenho_agendar(m);
+		agendar_tela(m, t);
+}
+
+void
+desenho_virou(struct moldura *m, int i)
+{
+	if (i < 0 || i >= m->ntelas)
+		return;
+	m->telas[i].esperando = false;
+	/* O quadro chegou à tela: o horário para o wp_presentation, e o
+	 * locked, se era o último quadro bloqueado que faltava. */
+	apresentacao_virou(m, i);
+	bloqueio_virou(m, i);
+	/* O quadro sem o cursor pintado chegou à tela: o plano dela pode
+	 * mostrar o cursor (só quando ele ainda espera por isso). */
+	cursor_quadro_saiu(m, i);
+	if (m->telas[i].agendada)
+		desenho_tela(m, i);
+}
+
+/* As telas que querem quadro e já podem: sem tela, as que o relógio
+ * deixa (o ritmo de cada uma); com a tela, as sem troca no ar. */
+void
+desenho_quadro(struct moldura *m)
+{
+	double agora = motor_saida_agora_ms();
+	for (int i = 0; i < m->ntelas; i++) {
+		struct tela *t = &m->telas[i];
+		if (!t->agendada || t->esperando)
+			continue;
+		if (!m->drm && saida_ritmo_falta(t->hz, agora, t->ultimo) > 0.5)
+			continue;
+		desenho_tela(m, i);
+	}
+	/* As que ainda esperam o relógio delas. */
+	ritmo(m);
+}
+
+bool
+desenho_esperando(const struct moldura *m)
+{
+	for (int i = 0; i < m->ntelas; i++)
+		if (m->telas[i].esperando)
+			return true;
+	return false;
 }
 
 /* --- as capturas (captura.c) ---------------------------------------------- */
@@ -1105,10 +1237,9 @@ vista_fora(GLuint fb, int w, int h, float lx, float ly, float lw, float lh)
 static void
 vista_volta(struct moldura *m)
 {
+	(void)m;
 	fora_da_tela = false;
 	glDisable(GL_BLEND);
-	glBindFramebuffer(GL_FRAMEBUFFER, m->drm ? 0 : m->tela.fb);
-	vista_inteira(m);
 }
 
 void
@@ -1135,12 +1266,10 @@ void
 desenho_captura_tela(struct moldura *m, int i, GLuint fb)
 {
 	const struct tela *t = &m->telas[i];
-	/* A parte da tela no quadro assentado (alinhada no alto: o GL conta
-	 * de baixo), no alvo inteiro... */
-	glBindFramebuffer(GL_READ_FRAMEBUFFER, m->fb_hist[m->lido]);
+	/* O quadro assentado da tela, no alvo inteiro... */
+	glBindFramebuffer(GL_READ_FRAMEBUFFER, t->fb_hist[t->lido]);
 	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fb);
-	glBlitFramebuffer(t->fx, m->ph - t->ph, t->fx + t->pw, m->ph, 0, 0, t->pw, t->ph,
-	    GL_COLOR_BUFFER_BIT, GL_NEAREST);
+	glBlitFramebuffer(0, 0, t->pw, t->ph, 0, 0, t->pw, t->ph, GL_COLOR_BUFFER_BIT, GL_NEAREST);
 	/* ... e o cursor por cima, como o passo 5 o pintaria nesta tela. */
 	glBindFramebuffer(GL_FRAMEBUFFER, fb);
 	glViewport(0, 0, t->pw, t->ph);
@@ -1278,42 +1407,78 @@ desenho_enviar(struct sup *s, struct wl_resource *buf)
 	s->opaca = formato == WL_SHM_FORMAT_XRGB8888;
 }
 
-/* --- quando desenhar ------------------------------------------------------ */
+/* --- quando desenhar ------------------------------------------------------
+ * Cada tela no seu ritmo: com a tela, o quadro seguinte vai quando a troca
+ * anterior dela terminar (main.c chama desenho_virou); sem tela, pelo
+ * relógio, a cada 1/hz dela. */
 
 static void
 quadro_ocioso(void *dados)
 {
-	desenho_quadro(dados);
+	struct moldura *m = dados;
+	m->ocioso_marcado = false;
+	desenho_quadro(m);
+}
+
+/* Arma o que vai chamar desenho_quadro: o ocioso do laço (com a tela) ou
+ * o relógio da tela mais apressada (sem tela). */
+static void
+ritmo(struct moldura *m)
+{
+	if (m->drm) {
+		for (int i = 0; i < m->ntelas && !m->ocioso_marcado; i++)
+			if (m->telas[i].agendada && !m->telas[i].esperando) {
+				wl_event_loop_add_idle(m->laco, quadro_ocioso, m);
+				m->ocioso_marcado = true;
+			}
+		return;
+	}
+	double agora = motor_saida_agora_ms(), menor = -1;
+	for (int i = 0; i < m->ntelas; i++) {
+		const struct tela *t = &m->telas[i];
+		if (!t->agendada)
+			continue;
+		double f = saida_ritmo_falta(t->hz, agora, t->ultimo);
+		if (menor < 0 || f < menor)
+			menor = f;
+	}
+	if (menor >= 0)
+		wl_event_source_timer_update(m->t_quadro, menor < 1 ? 1 : (int)ceil(menor));
+}
+
+static void
+agendar_tela(struct moldura *m, struct tela *t)
+{
+	if (!m->vt_ativa || m->apagada || t->morta)
+		return;
+	t->agendada = true;
+	ritmo(m);
 }
 
 void
 desenho_agendar(struct moldura *m)
 {
-	if (m->agendado || !m->vt_ativa || m->apagada)
+	if (!m->vt_ativa || m->apagada)
 		return;
-	m->agendado = true;
-	if (m->drm) {
-		/* Com a tela, o ritmo é o do vblank: o quadro vai quando a troca
-		 * anterior terminar (main.c chama desenho_quadro). */
-		if (!m->esperando_flip)
-			wl_event_loop_add_idle(m->laco, quadro_ocioso, m);
-		return;
-	}
-	double falta = 1000.0 / (m->hz > 0 ? m->hz : 60) - (motor_saida_agora_ms() - m->ultimo_quadro);
-	wl_event_source_timer_update(m->t_quadro, falta < 1 ? 1 : (int)falta);
+	for (int i = 0; i < m->ntelas; i++)
+		if (!m->telas[i].morta)
+			m->telas[i].agendada = true;
+	ritmo(m);
 }
 
 void
 desenho_mudou(struct moldura *m)
 {
 	m->sujo = true;
-	m->desde_mudanca = 0;
+	for (int i = 0; i < m->ntelas; i++)
+		m->telas[i].mudou = true;
 	desenho_agendar(m);
 }
 
 void
 desenho_tela_mudou(struct moldura *m)
 {
-	m->hist_limpo = true;
+	for (int i = 0; i < m->ntelas; i++)
+		m->telas[i].hist_limpo = true;
 	desenho_mudou(m);
 }

@@ -91,8 +91,12 @@ dpms(struct moldura *m, uint64_t modo)
 {
 	bool algum = false;
 	for (int i = 0; i < m->tela.ntelas; i++) {
-		uint32_t c = m->tela.telas[i].conector, id = prop_dpms(m->tela.fd, c);
-		if (id != 0 && drmModeConnectorSetProperty(m->tela.fd, c, id, modo) == 0)
+		const saida_tela *t = &m->tela.telas[i];
+		if (t->placa < 0)
+			continue;
+		int fd = m->tela.placas[t->placa].fd;
+		uint32_t c = t->conector, id = prop_dpms(fd, c);
+		if (id != 0 && drmModeConnectorSetProperty(fd, c, id, modo) == 0)
 			algum = true;
 	}
 	return algum;
@@ -235,7 +239,7 @@ avaliar(struct moldura *m)
 		if (agora < vence) {
 			if (vence < proximo)
 				proximo = vence;
-		} else if (m->esperando_flip) {
+		} else if (desenho_esperando(m)) {
 			/* Uma troca pendente: apaga logo depois dela. */
 			if (agora + 20 < proximo)
 				proximo = agora + 20;

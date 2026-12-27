@@ -81,6 +81,7 @@ telas_montar(struct moldura *m, int n, const saida_tela *s, float escala_opcao)
 		memset(t, 0, sizeof(*t));
 		t->m = m;
 		t->indice = i;
+		t->id = s[i].id;
 		snprintf(t->nome, sizeof(t->nome), "%s", s[i].nome);
 		snprintf(t->modelo, sizeof(t->modelo), "%s", s[i].modelo);
 		t->fx = s[i].x;
@@ -101,6 +102,28 @@ telas_montar(struct moldura *m, int n, const saida_tela *s, float escala_opcao)
 		if (t->escala > m->escala)
 			m->escala = t->escala;
 	}
+}
+
+bool
+telas_virtual(const char *x, int *w, int *h, float *e, float *hz)
+{
+	char *fim;
+	*e = 0;
+	*hz = 60;
+	long a = strtol(x, &fim, 10);
+	if (*fim != 'x')
+		return false;
+	long b = strtol(fim + 1, &fim, 10);
+	if (*fim == '@')
+		*e = strtof(fim + 1, &fim);
+	if (*fim == ':')
+		*hz = strtof(fim + 1, &fim);
+	if (*fim != '\0' || a < 320 || b < 240 || a > 16384 || b > 16384 ||
+	    (*e != 0 && (*e < 1 || *e > 3)) || !(*hz >= 1 && *hz <= 1000))
+		return false;
+	*w = (int)a;
+	*h = (int)b;
+	return true;
 }
 
 int
@@ -185,15 +208,47 @@ telas_listar(const struct moldura *m, char *buf, size_t n)
 	size_t k = 0;
 	for (int i = 0; i < m->ntelas && k < n; i++) {
 		const struct tela *t = &m->telas[i];
+		const saida_tela *st = &m->tela.telas[i];
 		int r = snprintf(buf + k, n - k, "tela %d nome=%s x=%d y=%d w=%d h=%d pixels=%dx%d "
-		    "escala=%g hz=%.0f%s%s%s\n", i, t->nome, t->lx, t->ly, t->lw, t->lh, t->pw, t->ph,
-		    (double)t->escala, (double)t->hz, i == 0 ? " principal" : "",
-		    t->modelo[0] ? " modelo=" : "", t->modelo);
+		    "escala=%g hz=%.0f%s%s%s placa=%s caminho=%s quadros=%u\n", i, t->nome, t->lx, t->ly,
+		    t->lw, t->lh, t->pw, t->ph, (double)t->escala, (double)t->hz,
+		    i == 0 ? " principal" : "", t->modelo[0] ? " modelo=" : "", t->modelo,
+		    st->placa >= 0 ? m->tela.placas[st->placa].nome : "nenhuma",
+		    saida_caminho_nome(st->caminho), t->quadros);
 		if (r < 0)
 			break;
 		k += (size_t)r;
 	}
 	return (int)k;
+}
+
+int
+telas_estado(const struct moldura *m, char *buf, size_t n)
+{
+	size_t k = 0;
+	buf[0] = '\0';
+	for (int i = 0; i < m->ntelas && k < n; i++) {
+		const struct tela *t = &m->telas[i];
+		const saida_tela *st = &m->tela.telas[i];
+		int r = snprintf(buf + k, n - k, "%s%s%s%s:%s:%.0f:%u", i ? "," : "", t->nome,
+		    st->placa >= 0 ? "@" : "", st->placa >= 0 ? m->tela.placas[st->placa].nome : "",
+		    saida_caminho_nome(st->caminho), (double)t->hz, t->quadros);
+		if (r < 0)
+			break;
+		k += (size_t)r;
+	}
+	return (int)k;
+}
+
+void
+telas_falhou(struct moldura *m, int i)
+{
+	if (i < 0 || i >= m->ntelas || m->telas[i].morta)
+		return;
+	fprintf(stderr, "lume-moldura: a placa da tela %s falhou: ela sai da moldura\n",
+	    m->telas[i].nome);
+	m->telas[i].morta = true;
+	m->telas[i].agendada = false;
 }
 
 /* --- wl_output ------------------------------------------------------------ */

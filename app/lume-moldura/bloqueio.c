@@ -40,8 +40,8 @@
 
 enum {
 	ESPERA_NADA,
-	ESPERA_QUADRO,		/* o locked espera um quadro bloqueado */
-	ESPERA_TROCA,		/* o quadro foi feito; espera a troca de página */
+	ESPERA_QUADRO,		/* o locked espera um quadro bloqueado em cada
+				   tela (tela.bloq_falta), já trocado */
 };
 
 /* Um pedido de bloqueio (ext_session_lock_v1). */
@@ -196,22 +196,52 @@ bloqueio_estado(const struct moldura *m)
 	return m->bloqueio != NULL ? "cliente" : "sem-programa";
 }
 
-void
-bloqueio_quadro(struct moldura *m, int r)
+/* O locked sai quando todas as telas já mostram um quadro bloqueado. */
+static void
+talvez_locked(struct moldura *m)
 {
 	if (!m->bloqueada || m->bloqueio_espera != ESPERA_QUADRO)
 		return;
-	if (r == 0)
-		mandar_locked(m);	/* sem troca pendente: já está na tela */
-	else if (r > 0)
-		m->bloqueio_espera = ESPERA_TROCA;
+	for (int i = 0; i < m->ntelas; i++)
+		if (m->telas[i].bloq_falta)
+			return;
+	mandar_locked(m);
 }
 
 void
-bloqueio_virou(struct moldura *m)
+bloqueio_quadro(struct moldura *m, int tela, int r)
 {
-	if (m->bloqueada && m->bloqueio_espera == ESPERA_TROCA)
-		mandar_locked(m);
+	if (!m->bloqueada || m->bloqueio_espera != ESPERA_QUADRO || tela < 0 || tela >= m->ntelas)
+		return;
+	struct tela *t = &m->telas[tela];
+	if (r > 0) {
+		t->bloq_troca = true;	/* na tela quando a troca terminar */
+		return;
+	}
+	/* Sem troca pendente: já está na tela (ou a troca falhou: a tela
+	 * não mostra nada da sessão). */
+	t->bloq_falta = t->bloq_troca = false;
+	talvez_locked(m);
+}
+
+void
+bloqueio_virou(struct moldura *m, int tela)
+{
+	if (!m->bloqueada || m->bloqueio_espera != ESPERA_QUADRO || tela < 0 || tela >= m->ntelas)
+		return;
+	struct tela *t = &m->telas[tela];
+	if (!t->bloq_troca)
+		return;	/* a troca de um quadro de antes do bloqueio */
+	t->bloq_falta = t->bloq_troca = false;
+	talvez_locked(m);
+}
+
+void
+bloqueio_telas_mudaram(struct moldura *m)
+{
+	/* Uma tela que saiu não segura mais o locked; uma nova (ainda sem
+	 * quadro) também não: ela já nasce bloqueada. */
+	talvez_locked(m);
 }
 
 void
@@ -494,6 +524,10 @@ gerente_bloquear(struct wl_client *c, struct wl_resource *r, uint32_t id)
 	if (!m->bloqueada)
 		travar(m);
 	m->bloqueio_espera = ESPERA_QUADRO;
+	for (int i = 0; i < m->ntelas; i++) {
+		m->telas[i].bloq_falta = true;
+		m->telas[i].bloq_troca = false;
+	}
 	if (!m->vt_ativa || m->apagada)
 		mandar_locked(m);
 	desenho_tela_mudou(m);

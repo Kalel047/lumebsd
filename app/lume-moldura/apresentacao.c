@@ -10,20 +10,19 @@
  *   1. feedback: fica no estado pendente da superfície (sup.p_apres);
  *   2. commit: passa ao conteúdo atual (sup.apres); os do conteúdo
  *      anterior, que não chegou a nenhum quadro, recebem discarded;
- *   3. um quadro desenha a superfície numa tela: o pedido vai para a
- *      lista dos que esperam a troca de página (moldura.apres_voo);
- *   4. com o DRM, quando a troca termina (o evento de flip do lume-motor):
- *      sync_output e presented com o horário do vblank, o refresh e a
- *      sequência; sem tela (--sem-tela, os testes), na hora em que o
- *      quadro foi feito, pelo relógio monotônico.
+ *   3. um quadro da tela principal da superfície (a do enter: a com a
+ *      maior parte dela) a desenha: o pedido vai para a lista dos que
+ *      esperam a troca de página daquela tela (moldura.apres_voo);
+ *   4. com o DRM, quando a troca daquela tela termina (o evento de flip do
+ *      lume-motor): sync_output e presented com o horário do vblank dela,
+ *      o refresh e a sequência; sem tela (--sem-tela, os testes), na hora
+ *      em que o quadro foi feito, pelo relógio monotônico.
  *
  * Uma superfície que não aparece (minimizada, outra aba da pilha, fora das
  * telas) segura o pedido até aparecer, receber outro commit ou morrer.
  */
 #include <stdlib.h>
 #include <time.h>
-
-#include <xf86drm.h>
 
 #include "moldura.h"
 #include "presentation-time-protocol.h"
@@ -77,12 +76,25 @@ mandar(struct moldura *m, struct apres *a, const struct timespec *t, uint32_t se
 	wl_resource_destroy(a->res);
 }
 
+/* Os pedidos que esperavam a troca de uma tela. */
 static void
-mandar_voo(struct moldura *m, const struct timespec *t, uint32_t seq, uint32_t flags)
+mandar_voo(struct moldura *m, int tela, const struct timespec *t, uint32_t seq, uint32_t flags)
 {
 	struct apres *a, *tmp;
 	wl_list_for_each_safe(a, tmp, &m->apres_voo, link)
-		mandar(m, a, t, seq, flags);
+		if (a->tela == tela)
+			mandar(m, a, t, seq, flags);
+}
+
+static void
+descartar_voo(struct moldura *m, int tela)
+{
+	struct apres *a, *tmp;
+	wl_list_for_each_safe(a, tmp, &m->apres_voo, link)
+		if (a->tela == tela) {
+			wp_presentation_feedback_send_discarded(a->res);
+			wl_resource_destroy(a->res);
+		}
 }
 
 void
@@ -122,21 +134,14 @@ apresentacao_visto(struct moldura *m, struct sup *s, float x, float y)
 	float y1 = y + s->h < t->ly + t->lh ? y + s->h : (float)(t->ly + t->lh);
 	if (x1 <= x0 || y1 <= y0)
 		return;	/* fora desta tela */
-	long area = (long)((x1 - x0) * (y1 - y0));
-	if (s->visto_quadro != m->quadro_n) {
-		s->visto_quadro = m->quadro_n;
-		s->visto_telas = 0;
-		s->visto_area = -1;
-	}
-	s->visto_telas |= 1u << i;
-	if (area > s->visto_area) {
-		s->visto_area = area;
-		s->visto_tela = i;
-	}
+	/* Visto no quadro de agora (cada quadro de cada tela tem o seu
+	 * número). */
+	s->visto_quadro = m->quadro_n;
+	s->visto_tela = i;
 }
 
 void
-apresentacao_juntar(struct moldura *m)
+apresentacao_juntar(struct moldura *m, int tela)
 {
 	struct sup *s;
 	struct apres *a, *t;
@@ -144,10 +149,12 @@ apresentacao_juntar(struct moldura *m)
 	wl_list_for_each(s, &m->sups, link) {
 		if (s->visto_quadro != m->quadro_n || wl_list_empty(&s->apres))
 			continue;
-		/* A tela principal da superfície: a de sempre (a do enter), se
-		 * ela aparece lá; senão a que tem a maior parte. */
-		int tela = s->tela >= 0 && s->tela < 32 && (s->visto_telas & (1u << s->tela)) ?
-		    s->tela : s->visto_tela;
+		/* A tela principal da superfície (a do enter: a com a maior parte
+		 * dela) é que diz quando o conteúdo chegou; sem uma, esta. Numa
+		 * outra tela, o pedido espera o quadro da principal. */
+		int principal = s->tela >= 0 && s->tela < m->ntelas ? s->tela : tela;
+		if (principal != tela)
+			continue;
 		wl_list_for_each_safe(a, t, &s->apres, link) {
 			a->tela = tela;
 			wl_list_remove(&a->link);
@@ -157,45 +164,56 @@ apresentacao_juntar(struct moldura *m)
 }
 
 void
-apresentacao_quadro(struct moldura *m, int r)
+apresentacao_quadro(struct moldura *m, int tela, int r)
 {
 	if (r > 0)
 		return;	/* a troca está pendente: apresentacao_virou */
 	if (r < 0) {
-		descartar_lista(&m->apres_voo);
+		descartar_voo(m, tela);
 		return;
 	}
 	/* Sem tela (ou o primeiro quadro, que liga o modo): o quadro está
 	 * pronto agora, pelo relógio, sem o vblank. */
 	struct timespec t;
 	clock_gettime(CLOCK_MONOTONIC, &t);
-	mandar_voo(m, &t, 0, 0);
+	mandar_voo(m, tela, &t, 0, 0);
 }
 
 void
-apresentacao_virou(struct moldura *m)
+apresentacao_virou(struct moldura *m, int tela)
 {
 	struct timespec t;
 	uint32_t flags = WP_PRESENTATION_FEEDBACK_KIND_VSYNC |
 	    WP_PRESENTATION_FEEDBACK_KIND_HW_COMPLETION;
 
-	if (wl_list_empty(&m->apres_voo))
+	if (wl_list_empty(&m->apres_voo) || tela < 0 || tela >= m->tela.ntelas)
 		return;
-	if (m->relogio_hw) {
-		t.tv_sec = (time_t)m->tela.virou_seg;
-		t.tv_nsec = (long)m->tela.virou_us * 1000;
+	const saida_tela *st = &m->tela.telas[tela];
+	if (st->placa >= 0 && m->tela.placas[st->placa].relogio_mono) {
+		t.tv_sec = (time_t)st->virou_seg;
+		t.tv_nsec = (long)st->virou_us * 1000;
 		flags |= WP_PRESENTATION_FEEDBACK_KIND_HW_CLOCK;
 	} else {
 		/* O horário do DRM não é o monotônico: o relógio agora. */
 		clock_gettime(CLOCK_MONOTONIC, &t);
 	}
-	mandar_voo(m, &t, m->tela.virou_seq, flags);
+	mandar_voo(m, tela, &t, st->virou_seq, flags);
 }
 
 void
 apresentacao_descartar_voo(struct moldura *m)
 {
 	descartar_lista(&m->apres_voo);
+}
+
+void
+apresentacao_tela_saiu(struct moldura *m, int tela)
+{
+	struct apres *a;
+	descartar_voo(m, tela);
+	wl_list_for_each(a, &m->apres_voo, link)
+		if (a->tela > tela)
+			a->tela--;
 }
 
 /* --- wp_presentation --------------------------------------------------------- */
@@ -250,9 +268,5 @@ apresentacao_iniciar(struct moldura *m)
 {
 	wl_list_init(&m->apres_voo);
 	m->tela_desenho = -1;
-	if (m->drm) {
-		uint64_t v = 0;
-		m->relogio_hw = drmGetCap(m->tela.fd, DRM_CAP_TIMESTAMP_MONOTONIC, &v) == 0 && v == 1;
-	}
 	return wl_global_create(m->d, &wp_presentation_interface, 2, m, apres_ligar) != NULL;
 }

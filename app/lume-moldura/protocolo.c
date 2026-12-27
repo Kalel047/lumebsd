@@ -375,12 +375,18 @@ compositor_ligar(struct wl_client *c, void *dados, uint32_t versao, uint32_t id)
 }
 
 void
-sup_quadros_feitos(struct moldura *m, uint32_t ms)
+sup_quadros_feitos(struct moldura *m, int tela, uint32_t ms)
 {
 	struct sup *s;
 	struct wl_resource *cb, *tmp;
+	/* Sem tela ainda (um cursor, o ícone do arrasto, uma janela que vai
+	 * abrir): a do ponteiro. */
+	int do_ponteiro = telas_em(m, m->px, m->py);
 
 	wl_list_for_each(s, &m->sups, link) {
+		int principal = s->tela >= 0 && s->tela < m->ntelas ? s->tela : do_ponteiro;
+		if (principal != tela)
+			continue;	/* no ritmo da tela dela */
 		wl_resource_for_each_safe(cb, tmp, &s->quadros) {
 			wl_callback_send_done(cb, ms);
 			wl_resource_destroy(cb);
