@@ -44,6 +44,9 @@ export LIBGL_ALWAYS_SOFTWARE=1
 # Sem tema de cursores (a seção 9 escolhe o dela).
 export XCURSOR_THEME=nenhum
 export HOME="$PASTA/casa"
+# A configuração fica na casa do teste, mesmo onde o sistema já define
+# XDG_CONFIG_HOME (os runners do GitHub definem).
+unset XDG_CONFIG_HOME
 mkdir -p "$HOME/.config/lume"
 rm -f "$HOME/.config/lume/ruptura-widgets"
 # Uma bateria de mentira (o sysctl do FreeBSD, num arquivo), para a coluna
