@@ -1,7 +1,7 @@
 .\"
 .\" SPDX-License-Identifier: BSD-2-Clause
 .\"
-.Dd December 21, 2026
+.Dd December 23, 2026
 .Dt LUME-MOLDURA 1
 .Os
 .Sh NAME
@@ -172,6 +172,31 @@ entram sem cópia, se a placa importa dmabuf
 .Pq Ev LUME_MOLDURA_SEM_DMABUF No desliga ;
 os outros desenham na memória
 .Pq wl_shm .
+.Ss O cursor
+Com a tela, o cursor vai no plano do cursor da placa de vídeo: mover
+o mouse só muda a posição dele, sem redesenhar o quadro
+(o quadro só sai quando o desenho depende do ponteiro: arrastando uma
+janela, com o menu de programas aberto, sobre o painel ou sobre a
+moldura de uma janela).
+Cada monitor tem o seu plano, na sua escala; perto da divisa, o cursor
+aparece nos dois.
+.Pp
+O cursor volta a ser pintado no quadro, como sem tela, com
+.Li cursor = software
+na configuração ou
+.Ev LUME_MOLDURA_CURSOR Ns = Ns Cm software ,
+para as placas em que o plano do cursor pisca ou trava
+.Pq algumas NVIDIA ;
+e sozinho, com uma linha na saída de erros: até o fim da sessão, se
+a placa recusar o cursor; e enquanto durar uma imagem que não vai no
+plano: um dmabuf, um formato que não é ARGB8888 nem XRGB8888, ou uma
+imagem maior que o plano na escala de uma tela.
+.Fl -estado
+mostra o modo
+.Pq Li cursor=hardware , Li software No ou Li queda .
+Com o cursor no plano, as fotos
+.Pq Fl -foto , No Print
+saem sem o cursor.
 .Ss Controle
 Com a sessão aberta, a mesma linha de comando conversa com ela (pelo
 socket
@@ -182,7 +207,7 @@ uma foto da tela
 .It Fl -janelas
 as janelas: id, app, título, lugar, tamanho e estado
 .It Fl -estado
-a tela, a saída, as janelas e o teclado
+a tela, a saída, as janelas, o teclado e o modo do cursor
 .It Fl -telas
 os monitores
 .It Fl -mover Ar X Y , Fl -clicar Op esq|dir|meio , Fl -apertar , Fl -soltar , Fl -rolar Ar N
@@ -196,6 +221,16 @@ abre um programa, traz uma janela
 .It Fl -segurar Ar TECLA , Fl -largar Ar TECLA
 segura e larga uma tecla (ex.: um Ctrl+clique)
 .It Fl -tinta Cm sim|nao , Fl -menu Cm sim|nao , Fl -sair
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width "LUME_MOLDURA_CURSOR"
+.It Ev LUME_MOLDURA_CURSOR
+.Cm software
+pinta o cursor no quadro,
+.Cm hardware
+o põe no plano da placa; vence a chave
+.Cm cursor
+da configuração.
 .El
 .Sh FILES
 .Bl -tag -width "~/.config/lume/moldura" -compact
@@ -224,7 +259,9 @@ os nomes saem em
 (os monitores da esquerda para a direita: ex.:
 .Li ordem = HDMI-A-1 eDP-1 ) ,
 .Cm tema
-.Pq dia ou noite
+.Pq dia ou noite ,
+.Cm cursor
+.Pq Cm hardware , No o padrão, ou Cm software : No pintado no quadro
 e
 .Cm cores
 (um app que fica com cor, pelo app_id; pode repetir)
@@ -241,6 +278,7 @@ próprio sobre o motor.
 No 2.9: o Xwayland, arrastar e soltar, a escala e os buffers da GPU.
 No 3.0, a fase 3: vários monitores, a escala de cada um e a escala
 fracionária.
+Depois, o cursor no plano da placa.
 .Sh BUGS
 Os monitores precisam estar na mesma placa de vídeo: num notebook com duas
 placas, um monitor ligado só na outra

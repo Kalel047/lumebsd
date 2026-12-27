@@ -209,7 +209,11 @@ ponteiro_cursor(struct wl_client *c, struct wl_resource *r, uint32_t ser,
 	m->cursor = s;
 	m->cursor_escondido = s == NULL;
 	m->cursor_nosso = false;
-	desenho_mudou(m);
+	/* Com o cursor por hardware, a imagem nova vai no plano; o quadro só
+	 * se ela for pintada. */
+	cursor_atualizar(m);
+	if (!cursor_em_hardware(m))
+		desenho_mudou(m);
 }
 
 static const struct wl_pointer_interface ponteiro_impl = {
@@ -300,20 +304,13 @@ ponteiro_foco(struct moldura *m, struct sup *s, double ox, double oy, uint32_t m
 	m->fy = oy;
 }
 
-void
-assento_ponteiro_mover(struct moldura *m, double x, double y, uint32_t ms)
+/* O ponteiro andou: arrastar, o foco, o enter, o leave e o motion. */
+static void
+ponteiro_andou(struct moldura *m, double x, double y, uint32_t ms)
 {
 	struct wl_resource *p;
 	double ox = 0, oy = 0;
 	struct sup *s;
-
-	/* Dentro de alguma tela (entre dois monitores de alturas diferentes,
-	 * o ponteiro passa pela parte que existe). */
-	telas_prender(m, &x, &y);
-	m->px = x;
-	m->py = y;
-	desenho_agendar(m);	/* o cursor */
-	m->sujo = true;
 
 	if (m->inter == I_MOVER || m->inter == I_REDIM) {
 		janelas_arrastar(m);
@@ -340,6 +337,35 @@ assento_ponteiro_mover(struct moldura *m, double x, double y, uint32_t ms)
 			    wl_fixed_from_double(y - oy));
 			ponteiro_quadro(p);
 		}
+}
+
+void
+assento_ponteiro_mover(struct moldura *m, double x, double y, uint32_t ms)
+{
+	/* Dentro de alguma tela (entre dois monitores de alturas diferentes,
+	 * o ponteiro passa pela parte que existe). */
+	telas_prender(m, &x, &y);
+	m->px = x;
+	m->py = y;
+	ponteiro_andou(m, x, y, ms);
+
+	/* O cursor: no plano da placa, só a posição (e a imagem, se o foco
+	 * trocou); o quadro só se o desenho depende do ponteiro (e um a mais
+	 * quando deixa de depender, para apagar o que dependia). Pintado, o
+	 * quadro sempre, como antes. */
+	cursor_atualizar(m);
+	if (cursor_em_hardware(m)) {
+		bool depende = janelas_ponteiro_redesenha(m);
+		if (depende || m->cur_dependia) {
+			desenho_agendar(m);
+			m->sujo = true;
+		}
+		m->cur_dependia = depende;
+	} else {
+		desenho_agendar(m);	/* o cursor */
+		m->sujo = true;
+		m->cur_dependia = true;
+	}
 }
 
 void
@@ -528,6 +554,8 @@ assento_sup_morreu(struct moldura *m, struct sup *s)
 			m->arrasto->disp = NULL;
 		}
 	}
+	/* A seta volta, se era o cursor dela. */
+	cursor_atualizar(m);
 }
 
 /* --- a área de transferência (wl_data_device) ------------------------------

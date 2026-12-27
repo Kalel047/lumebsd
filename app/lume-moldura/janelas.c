@@ -674,6 +674,27 @@ janela_em(struct moldura *m, double x, double y, bool *moldura)
 	return NULL;
 }
 
+/* O desenho depende de onde está o ponteiro? Com o cursor por hardware
+ * (cursor.c), mover o mouse só pede um quadro nestes casos; na dúvida,
+ * sim (desenhar à toa só gasta).
+ *   - mover ou redimensionar uma janela, arrastar e soltar (o ícone segue
+ *     o ponteiro);
+ *   - o menu de programas aberto;
+ *   - o ponteiro sobre o painel ou sobre a moldura de uma janela (a barra
+ *     com as abas e os botões, as bordas).
+ * Hoje nenhuma dessas peças muda de cor sob o ponteiro (o realce é o do
+ * foco e o do teclado), mas são as que mudariam. */
+bool
+janelas_ponteiro_redesenha(struct moldura *m)
+{
+	bool moldura = false;
+	if (m->inter == I_MOVER || m->inter == I_REDIM || m->arrasto != NULL)
+		return true;
+	if (m->menu_aberto || no_painel(m, m->px, m->py))
+		return true;
+	return janela_em(m, m->px, m->py, &moldura) != NULL && moldura;
+}
+
 static bool
 mod_ativo(struct moldura *m, const char *nome)
 {

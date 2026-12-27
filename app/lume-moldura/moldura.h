@@ -25,6 +25,8 @@
  *   telas.c       os monitores: o arranjo lado a lado, a escala de cada um
  *                 (fracionária também), wl_output, xdg_output, o viewporter
  *                 e a escala fracionária dos clientes
+ *   cursor.c      o cursor por hardware: o plano do cursor de cada tela
+ *                 (as contas puras em cursor-contas.h)
  */
 #ifndef LUME_MOLDURA_H
 #define LUME_MOLDURA_H
@@ -86,12 +88,20 @@ struct tela {
 	int mm_w, mm_h;
 	bool interna;
 	struct wl_global *global;	/* o wl_output */
+	/* o plano do cursor desta tela (cursor.c) */
+	struct gbm_bo *cur_bo[2];	/* alternados a cada imagem nova */
+	int cur_bo_atual;
+	unsigned cur_serie;		/* a imagem que está no plano (0: nenhuma) */
+	float cur_escala;		/* e em que escala */
+	bool cur_visivel;
+	int cur_x, cur_y;		/* o canto da imagem, em pixels da tela */
 };
 
 struct moldura;
 struct janela;
 struct xsup;
 struct xjan;
+struct gbm_bo;
 
 enum papel {
 	P_NENHUM,
@@ -139,6 +149,12 @@ struct sup {
 	double vsx, vsy, vsw, vsh;
 	int vdw, vdh;
 	int tela;			/* em que monitor está (-1: nenhum ainda) */
+	/* os pixels de um cursor, copiados no commit (cursor.c): B, G, R, A,
+	 * pré-multiplicado; NULL se não servem para o plano */
+	uint8_t *cur_px;
+	int cur_w, cur_h;
+	unsigned cur_serie;		/* muda a cada commit */
+	const char *cur_falta;		/* por que não servem (dmabuf, formato...) */
 };
 
 struct sub {
@@ -268,6 +284,13 @@ struct arrasto {
 	bool soltou;			/* esperando o alvo terminar (finish) */
 };
 
+/* Como o cursor aparece (cursor.c). */
+enum cursor_modo {
+	CURSOR_SOFTWARE,	/* pintado no quadro (sem tela, ou "cursor = software") */
+	CURSOR_HARDWARE,	/* no plano do cursor da placa */
+	CURSOR_QUEDA,		/* a placa recusou: pintado até o fim da sessão */
+};
+
 enum interacao {
 	I_NADA,
 	I_MOVER,
@@ -323,6 +346,23 @@ struct moldura {
 	struct sup *cursor;		/* o cursor do cliente; NULL: o nosso */
 	bool cursor_escondido;
 	bool cursor_nosso;
+
+	/* o cursor por hardware (cursor.c) */
+	enum cursor_modo cur_modo;
+	bool cur_software;		/* a configuração: "cursor = software" */
+	int cur_lim_w, cur_lim_h;	/* o plano (DRM_CAP_CURSOR_WIDTH e HEIGHT) */
+	int cur_tipo;			/* a imagem de agora: nenhuma, a seta, a do cliente */
+	const struct sup *cur_sup;	/* (só para comparar: não lê) */
+	unsigned cur_sup_serie;
+	int cur_hx, cur_hy;
+	unsigned cur_serie;		/* muda a cada imagem nova */
+	unsigned cur_contador;		/* a série dos commits dos cursores */
+	bool cur_imagem_queda;		/* esta imagem não vai no plano: pintada */
+	bool cur_pronto;		/* um quadro sem o pintado já está na tela */
+	bool cur_limpo;			/* o quadro no ar saiu sem o pintado */
+	bool cur_funcionou;		/* a placa já aceitou uma chamada */
+	bool cur_avisou_imagem;
+	bool cur_dependia;		/* o último movimento redesenhou */
 
 	/* o desenho */
 	GLuint p_janela, p_cor, p_fundo, p_mistura, p_textura;
@@ -460,6 +500,10 @@ void janelas_menu_filtrar(struct moldura *m);
 int janelas_menu_altura(const struct moldura *m);
 void janelas_foto(struct moldura *m);
 void moldura_vt(struct moldura *m, int n);
+/* O desenho depende de onde está o ponteiro (arrastar, o menu, o painel,
+ * a moldura de uma janela)? Com o cursor por hardware, mover o mouse só
+ * redesenha nesses casos. */
+bool janelas_ponteiro_redesenha(struct moldura *m);
 
 /* xwm.c: o Xwayland e o gerente de janelas X */
 bool xwm_iniciar(struct moldura *m);
@@ -501,6 +545,25 @@ void desenho_enviar(struct sup *s, struct wl_resource *buf);
 void desenho_agendar(struct moldura *m);
 void desenho_mudou(struct moldura *m);
 void desenho_tela_mudou(struct moldura *m);
+
+/* cursor.c: o cursor por hardware */
+void cursor_iniciar(struct moldura *m);
+/* O plano mostra o cursor (o desenho não pinta)? */
+bool cursor_em_hardware(const struct moldura *m);
+/* A imagem, o ponteiro ou a posição podem ter mudado. */
+void cursor_atualizar(struct moldura *m);
+/* O commit de uma superfície: guarda os pixels (buf NULL: um dmabuf). */
+void cursor_guardar(struct sup *s, struct wl_resource *buf);
+void cursor_sup_morreu(struct sup *s);
+/* Um quadro foi para a tela (na_tela: o do modeset, já mostrado) e uma
+ * troca terminou: depois de um quadro sem o cursor pintado, o plano pode
+ * mostrar o cursor. */
+void cursor_quadro_enviado(struct moldura *m, bool na_tela);
+void cursor_quadro_saiu(struct moldura *m);
+/* A volta do terminal: o modeset pode ter apagado o plano. */
+void cursor_religar(struct moldura *m);
+void cursor_fechar(struct moldura *m);
+const char *cursor_modo_nome(const struct moldura *m);
 
 /* controle.c */
 bool controle_iniciar(struct moldura *m);
