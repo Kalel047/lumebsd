@@ -1226,6 +1226,78 @@ vira uma chamada de posição ao driver, sem desenhar o quadro:
   desenha nada que dependa do ponteiro (só a captura conta). As camadas
   são dos programas: o ponteiro sobre elas não muda o desenho da moldura.
 
+**A 4.0, parte 4: o tema de cursores e as formas do cursor.**
+
+- *O leitor de XCursor* (`xcursor-contas.h`, escrito a partir do formato
+  da página de manual Xcursor(3), sem a libXcursor): o arquivo inteiro na
+  memória; o cabeçalho (`Xcur`, o tamanho do cabeçalho, a versão, `ntoc`),
+  a tabela (tipo, subtipo, posição) e os pedaços de imagem (cabeçalho de
+  36 bytes, largura, altura, ponto quente, atraso, pixels ARGB em
+  little-endian). Escolhe o tamanho nominal mais perto do pedido (no
+  empate, o maior) e junta as imagens dele na ordem da tabela (a
+  animação). Tudo é conferido antes de alocar: o arquivo até 32 MiB, a
+  tabela até 4096 entradas e dentro do arquivo, o pedaço batendo com a
+  tabela, o lado de 1 a 1024, o ponto quente no máximo igual ao lado
+  (igual vira o último pixel), os pixels dentro do arquivo, as contas em
+  64 bits; no máximo 256 quadros. Os pixels saem em B, G, R, A
+  pré-multiplicado (a cor maior que o alfa, que só um arquivo estragado
+  tem, é cortada).
+- *Os temas* (`xcursor.c`): o tema é `tema_cursor` da configuração,
+  `XCURSOR_THEME` ou `default` (`nenhum`: sem tema); o tamanho,
+  `tamanho_cursor`, `XCURSOR_SIZE` ou 24 (de 8 a 256). As pastas:
+  `~/.local/share/icons`, `~/.icons`, `/usr/local/share/icons` e
+  `/usr/share/icons`. A cadeia: o tema e, em largura, os do `Inherits=` da
+  seção `[Icon Theme]` do primeiro `index.theme` achado (vírgula ou ponto
+  e vírgula), sem repetir e no máximo 8; um nome com `/`, `.` ou `..` é
+  recusado. Cada nome de cursor é procurado em cada tema da cadeia, em
+  cada pasta, em `cursors/` (um arquivo comum; o link é seguido); um
+  arquivo que não serve é pulado com um aviso (uma vez) e a procura segue.
+  O que foi lido, e o que faltou, fica guardado por nome e tamanho
+  pedido (o tamanho vezes a maior escala das telas).
+- *As formas* (`formas.c`, `wp_cursor_shape_manager_v1` v2): um
+  `wp_cursor_shape_device_v1` por `wl_pointer`, inerte quando ele some;
+  `get_tablet_tool_v2` dá um inerte (a moldura não tem mesa; o XML cita o
+  `zwp_tablet_tool_v2`, e só o nome da interface é definido, para ligar).
+  `set_shape`: fora do enum, ou 35 e 36 num objeto da versão 1,
+  `invalid_shape`; vale só com o serial do último `enter` (agora um serial
+  só para todos os `wl_pointer` do cliente, guardado em
+  `formas_enter`), com o ponteiro numa superfície do cliente e aceita pelo
+  bloqueio. A forma toma o lugar do cursor de superfície, e um
+  `set_cursor` depois toma o dela; quando a moldura volta à seta dela, a
+  forma sai. Cada forma tem os nomes do tema: o do CSS (o do XML com
+  hífen) e os nomes antigos dos temas do X (`left_ptr`, `xterm`, `hand2`,
+  `watch`, `right_side`, `bd_double_arrow`...); sem nenhum, a seta.
+- *Qual imagem* (`formas_revisar`, a única regra, que o desenho, o plano e
+  a captura usam): a forma do cliente, a superfície do cliente (ou nada,
+  com o cursor nulo ou sem buffer), ou a da moldura: `janelas_forma` dá a
+  seta comum, a mão no botão do menu e nos itens do painel, e a seta de
+  redimensionar das bordas (também durante o redimensionar); com o tema,
+  a imagem dele, senão a seta. A imagem do tema tem `nominal /
+  tamanho_cursor` pixels por lógico: pintada, uma textura (`ct_tex`,
+  enviada só quando muda); no plano, redimensionada para a escala de cada
+  tela como a de um programa.
+- *A animação:* um temporizador do laço com o atraso de cada quadro (de
+  20 ms a 10 s; 0 vira 50), só com a tela acesa e neste terminal; cada
+  quadro novo muda a série (o plano manda a imagem, o pintado pede um
+  quadro, a sessão do cursor da captura copia de novo). Parada, volta na
+  revisão seguinte (o movimento, o acender, a volta do terminal).
+- *O controle:* `--estado` mostra `cursor_forma=<nome no tema>`,
+  `superficie`, `seta` ou `nenhum` (o cursor nulo; um quarto valor que a
+  especificação não listava).
+- *O teste:* `tests/xcursor-contas.c` (no CI, antes do
+  `tests/moldura.sh`): o arquivo válido, a escolha do tamanho, a animação,
+  cada corte do arquivo, a tabela fora, os tamanhos absurdos, o ponto
+  quente, a cor acima do alfa e 20000 arquivos estragados ao acaso. O
+  mesmo programa escreve o tema de mentira (dois temas que se herdam em
+  laço, um que falta, dois tamanhos, um animado, um arquivo cortado, um
+  nome antigo); a seção 17 do `tests/moldura.sh` e o
+  `tests/cursor-cliente.c` conferem o tema na moldura, o serial, a forma,
+  o nome antigo, o estragado e o que falta caindo na seta, a animação nas
+  fotos, o `set_cursor` depois, o aparelho inerte, os dois
+  `invalid_shape`, a borda da janela, a escala 2 e `XCURSOR_SIZE`
+  pegando a imagem de 48 e o tema que não existe. As seções 1 a 16 rodam
+  com `XCURSOR_THEME=nenhum` (a seta, que as fotos conferem).
+
 ## O registro de serviços e a recuperação (2.8)
 
 Duas ideias do sistema do Nintendo 3DS, tiradas só da documentação pública

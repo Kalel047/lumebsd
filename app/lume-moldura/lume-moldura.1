@@ -211,6 +211,53 @@ desenha o cursor na cópia
 já que ele não está no quadro; sem a opção, a cópia sai sem ele.
 Quem segue o cursor pela captura, e as capturas que o mostram, fazem o
 movimento pedir quadro, como sem o plano.
+.Ss O tema de cursores e as formas
+Com um tema de cursores
+.Pq XCursor, como os do X11 ,
+a moldura usa as imagens dele para os cursores dela: a seta comum, as
+setas de redimensionar nas bordas das janelas e a mão nos itens do
+painel.
+O tema é a chave
+.Cm tema_cursor
+da configuração, ou
+.Ev XCURSOR_THEME ,
+ou
+.Dq default ;
+o tamanho, em pixels lógicos,
+.Cm tamanho_cursor ,
+ou
+.Ev XCURSOR_SIZE ,
+ou 24.
+Ele é procurado em
+.Pa ~/.local/share/icons ,
+.Pa ~/.icons ,
+.Pa /usr/local/share/icons
+e
+.Pa /usr/share/icons ,
+na pasta
+.Pa cursors
+do tema e nos temas que ele herda
+.Pq Inherits= do index.theme ; até 8 temas ;
+de cada cursor vale a imagem do tamanho mais perto do pedido vezes a
+maior escala das telas.
+Um cursor de várias imagens anima enquanto aparece.
+Sem tema
+.Pq ou com Li tema_cursor = nenhum ,
+a seta da moldura.
+.Pp
+Os programas podem pedir um cursor pelo nome da forma em vez de mandar
+uma imagem
+.Pq wp_cursor_shape_manager_v1 , versão 2 :
+texto, mão, espera, as setas de redimensionar...
+A forma vale com o ponteiro numa janela do programa, toma o lugar do
+cursor de imagem dele e é trocada por um cursor de imagem pedido depois.
+Sem a forma no tema
+.Pq nem pelos nomes antigos dos temas do X11, como xterm e left_ptr ,
+a seta da moldura.
+No plano da placa ou pintado, o cursor do tema vai como os outros.
+.Fl -estado
+mostra qual é
+.Pq Li cursor_forma= Ns o nome no tema, Li superficie , Li seta No ou Li nenhum .
 .Ss A ociosidade e o horário dos quadros
 A moldura conta o tempo desde a última atividade: uma tecla, o mouse, a
 rolagem ou um toque.
@@ -382,13 +429,20 @@ o programa parou;
 .Cm camadas
 (quantas aparecem),
 .Cm capturas
-(as sessões de captura abertas) e
+(as sessões de captura abertas),
 .Cm cursor
 (o modo:
 .Cm hardware ,
 .Cm software
 ou
 .Cm queda )
+e
+.Cm cursor_forma
+(o cursor de agora: o nome no tema,
+.Cm superficie ,
+.Cm seta
+ou
+.Cm nenhum )
 .It Fl -destravar
 solta a tela bloqueada sem o programa de bloqueio (a recuperação); só
 atende o mesmo usuário da sessão
@@ -434,6 +488,12 @@ que contam como programas da caixa.
 No
 .Fx
 não vale: quem diz é a jail.
+.It Ev XCURSOR_THEME , Ev XCURSOR_SIZE
+o tema de cursores e o tamanho, sem as chaves
+.Cm tema_cursor
+e
+.Cm tamanho_cursor
+da configuração.
 .El
 .Sh FILES
 .Bl -tag -width "~/.config/lume/moldura" -compact
@@ -465,6 +525,12 @@ os nomes saem em
 .Pq dia ou noite ,
 .Cm cursor
 .Pq Cm hardware , No o padrão, ou Cm software : No pintado no quadro
+.Cm tema_cursor
+(o tema de cursores;
+.Cm nenhum :
+a seta da moldura),
+.Cm tamanho_cursor
+(em pixels lógicos),
 e
 .Cm cores
 (um app que fica com cor, pelo app_id; pode repetir),
@@ -487,7 +553,8 @@ fracionária.
 Depois, o cursor no plano da placa.
 No 4.0: o horário dos quadros, a ociosidade, apagar a tela e os
 inibidores; a tela de bloqueio e os painéis de outros programas; a
-captura de tela, a lista das janelas e os protocolos que a caixa não vê.
+captura de tela, a lista das janelas e os protocolos que a caixa não vê;
+o tema de cursores e as formas do cursor.
 .Sh BUGS
 Os monitores precisam estar na mesma placa de vídeo: num notebook com duas
 placas, um monitor ligado só na outra
