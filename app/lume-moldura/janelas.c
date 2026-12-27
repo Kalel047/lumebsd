@@ -1268,6 +1268,79 @@ janelas_para_tela(struct moldura *m, struct janela *j, int passo)
 	desenho_mudou(m);
 }
 
+/* --- as telas que saem ---------------------------------------------------- */
+
+int
+janelas_soltar_da_tela(struct moldura *m, int t, struct janela_lugar *l, int max)
+{
+	struct janela *j;
+	int n = 0;
+	wl_list_for_each(j, &m->janelas, link) {
+		if (n >= max)
+			break;
+		if (!j->mapeada || telas_da_janela(m, j) != t)
+			continue;
+		if (j->pilha != NULL && j->pilha->j[j->pilha->atual] != j)
+			continue;	/* a da pilha que aparece leva as outras */
+		struct janela_lugar *x = &l[n++];
+		x->j = j;
+		x->max = j->max;
+		x->cheia = j->cheia;
+		if (j->cheia)
+			janelas_tela_cheia(m, j, false);
+		if (j->max)
+			janelas_maximizar(m, j, false);
+		int ax, ay, aw, ah;
+		telas_area(m, t, true, &ax, &ay, &aw, &ah);
+		x->fx = aw > 0 ? (double)(j->x - ax) / aw : 0;
+		x->fy = ah > 0 ? (double)(j->y - ay) / ah : 0;
+	}
+	return n;
+}
+
+void
+janelas_deslocar(struct moldura *m, int sai, const int *dx)
+{
+	struct janela *j;
+	wl_list_for_each(j, &m->janelas, link) {
+		if (!j->mapeada || (j->pilha != NULL && j->pilha->j[j->pilha->atual] != j))
+			continue;
+		int t = telas_da_janela(m, j);
+		if (t == sai || t < 0 || dx[t] == 0)
+			continue;
+		j->x += dx[t];
+		j->antes_x += dx[t];
+		mesma_geometria(j);
+	}
+}
+
+void
+janelas_por_na_tela(struct moldura *m, int t, const struct janela_lugar *l, int n)
+{
+	for (int i = 0; i < n; i++) {
+		struct janela *j = l[i].j;
+		int bx, by, bw, bh, w = janelas_largura(j), h = janelas_altura(j);
+		telas_area(m, t, true, &bx, &by, &bw, &bh);
+		int topo = by + (tem_barra(j) ? BARRA : 0);
+		j->x = bx + (int)(l[i].fx * bw);
+		j->y = by + (int)(l[i].fy * bh);
+		if (j->x + w > bx + bw)
+			j->x = bx + bw - w;
+		if (j->x < bx)
+			j->x = bx;
+		if (j->y + h > by + bh)
+			j->y = by + bh - h;
+		if (j->y < topo)
+			j->y = topo;
+		mesma_geometria(j);
+		if (l[i].max)
+			janelas_maximizar(m, j, true);
+		if (l[i].cheia)
+			janelas_tela_cheia(m, j, true);
+	}
+	desenho_mudou(m);
+}
+
 bool
 janelas_atalho(struct moldura *m, xkb_keysym_t sym, uint32_t tecla)
 {

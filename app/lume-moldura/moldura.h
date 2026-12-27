@@ -88,6 +88,13 @@ extern int moldura_barra, moldura_painel;
 #define BTN_DIR		0x111
 #define BTN_MEIO	0x112
 
+/* Uma janela da tela que sai, e onde estava nela (telas.c, janelas.c). */
+struct janela_lugar {
+	struct janela *j;
+	double fx, fy;			/* o canto, em fração da área útil */
+	bool max, cheia;
+};
+
 struct item_painel {
 	struct janela *j;
 	int x, w;
@@ -435,6 +442,11 @@ struct moldura {
 	int tty;
 	struct tela telas[MAX_TELAS];
 	int ntelas;
+	float escala_opcao;		/* --escala (0: a da configuração) */
+	struct wl_list xsaidas;		/* os zxdg_output_v1 (telas.c) */
+	bool mortas_marcado;		/* a limpeza das telas que falharam já vem */
+	struct wl_event_source *t_reler;	/* reler os conectores, logo depois do aviso */
+	struct wl_event_source *f_escuta;	/* o devd ou o uevent do kernel */
 
 	/* os recursos dos clientes (wl_resource_get_link) */
 	struct wl_list ponteiros, teclados, saidas, disp_dados;
@@ -505,6 +517,8 @@ struct moldura {
 	GLuint vao, vbo;
 	GLuint tex_seta;
 	motor *mot_barra, *mot_painel, *mot_menu;
+	int pecas_w;			/* o m->w e a escala em que as peças foram feitas */
+	float pecas_escala;
 	motor_fonte *fonte;
 	GLuint painel_tex, menu_tex;
 	bool painel_sujo, menu_sujo;
@@ -678,6 +692,12 @@ bool janelas_visivel(const struct janela *j);
 bool janelas_cheia_na_tela(struct moldura *m, int t);
 /* A área útil da tela "t" mudou: as maximizadas acompanham. */
 void janelas_area_mudou(struct moldura *m, int t);
+/* Uma tela sai (telas.c): as janelas dela, soltas e com o lugar guardado;
+ * as das outras andam dx[tela] (o arranjo novo); e as soltas, na tela "t"
+ * (do arranjo novo), no mesmo lugar proporcional. */
+int janelas_soltar_da_tela(struct moldura *m, int t, struct janela_lugar *l, int max);
+void janelas_deslocar(struct moldura *m, int sai, const int *dx);
+void janelas_por_na_tela(struct moldura *m, int t, const struct janela_lugar *l, int n);
 /* O bloqueio: cancela mover, redimensionar e o menu; e a volta. */
 void janelas_bloquear(struct moldura *m);
 /* O que está debaixo do ponteiro: a superfície de um cliente (e a origem
@@ -756,6 +776,17 @@ int telas_estado(const struct moldura *m, char *buf, size_t n);
 /* A troca de página da tela "i" falhou (a placa): ela sai da moldura como
  * se o monitor fosse desligado, no próximo passo do laço. */
 void telas_falhou(struct moldura *m, int i);
+/* O monitor da tela "i" saiu (false: a última tela fica). */
+bool telas_tirar(struct moldura *m, int i);
+/* Relê os conectores de todas as placas: as telas novas entram, as que
+ * saíram saem; quantas mudaram. */
+int telas_reler(struct moldura *m);
+/* Sem tela (os testes): uma tela de mentira a mais (LxA[@E][:HZ]) ou a
+ * menos (pelo nome). */
+bool telas_mais(struct moldura *m, const char *spec);
+bool telas_menos(struct moldura *m, const char *nome);
+/* Ouve o aviso de conector mudado (o devd, o uevent do kernel). */
+void telas_escutar(struct moldura *m);
 
 /* desenho.c */
 /* Os pedaços do desenho que a Ruptura também usa. */
@@ -784,6 +815,9 @@ bool desenho_iniciar(struct moldura *m);
  * uma que sai. */
 void desenho_tela_nova(struct moldura *m, struct tela *t);
 void desenho_tela_saiu(struct moldura *m, struct tela *t);
+/* O arranjo mudou (o espaço lógico ou a maior escala): as peças do motor
+ * (as barras, o painel, o menu) de novo, no tamanho novo. */
+void desenho_pecas_refazer(struct moldura *m);
 /* As telas que querem quadro e já podem (o relógio sem tela, o ocioso com
  * a tela). */
 void desenho_quadro(struct moldura *m);
@@ -859,7 +893,9 @@ void bloqueio_sup_morreu(struct sup *s);
  * quando todas as telas já trocaram um. */
 void bloqueio_quadro(struct moldura *m, int tela, int r);
 void bloqueio_virou(struct moldura *m, int tela);
-/* Uma tela entrou ou saiu. */
+/* Uma tela saiu (a superfície de bloqueio dela é descartada); uma entrou
+ * ou saiu (o locked pode sair). */
+void bloqueio_tela_saiu(struct moldura *m, int tela);
 void bloqueio_telas_mudaram(struct moldura *m);
 /* A troca de terminal: nada da sessão fica na tela. */
 void bloqueio_vt(struct moldura *m);
@@ -892,6 +928,10 @@ void camadas_arranjar(struct moldura *m, int t);
 int camadas_popup(struct popup *p);
 /* O wl_surface.enter das camadas e dos menus delas (a cada quadro). */
 void camadas_telas(struct moldura *m);
+/* Uma tela entrou (a área útil dela) ou saiu (as camadas dela recebem
+ * closed; as das outras descem um índice). */
+void camadas_tela_nova(struct moldura *m, int t);
+void camadas_tela_saiu(struct moldura *m, int t);
 /* Quantas superfícies de camada estão mapeadas (o --estado). */
 int camadas_contar(const struct moldura *m);
 
@@ -906,6 +946,8 @@ void captura_commit(struct sup *s);
 void captura_janela_mapeou(struct moldura *m, struct janela *j);
 void captura_janela_mudou(struct janela *j);
 void captura_janela_saiu(struct moldura *m, struct janela *j);
+/* Uma tela saiu: as capturas dela param (stopped). */
+void captura_tela_saiu(struct moldura *m, int tela);
 /* Quantas sessões de captura estão abertas (o --estado). */
 int captura_contar(const struct moldura *m);
 /* Alguém da captura depende do ponteiro (a sessão do cursor, uma cópia com
@@ -938,6 +980,8 @@ void cursor_religar(struct moldura *m);
 /* A tela apaga por ociosidade: o plano some de todas as telas. */
 void cursor_apagar(struct moldura *m);
 void cursor_fechar(struct moldura *m);
+/* Uma tela sai: os buffers do plano dela. */
+void cursor_tela_saiu(struct moldura *m, int i);
 const char *cursor_modo_nome(const struct moldura *m);
 
 /* xcursor.c: os temas de cursores (o leitor de XCursor em xcursor-contas.h) */
@@ -1001,6 +1045,8 @@ bool ruptura_tecla(struct moldura *m, xkb_keysym_t sym, const char *utf8);
 /* Onde as abas começam na barra de título e quanto sobra para elas. */
 int ruptura_abas_x0(const struct moldura *m);
 bool ruptura_tela_cheia(struct moldura *m, int t);
+/* As telas mudaram: a barra e o papel no tamanho da principal. */
+void ruptura_telas_mudaram(struct moldura *m);
 int ruptura_estado(struct moldura *m, char *buf, size_t n);
 /* As formas do cursor: sobre as peças dela (a mão no que se clica) e nos
  * botões da barra de título. */

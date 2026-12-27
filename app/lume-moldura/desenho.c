@@ -299,6 +299,62 @@ desenho_tela_saiu(struct moldura *m, struct tela *t)
 	t->tex_quadro = t->tex_hist[0] = t->tex_hist[1] = 0;
 }
 
+/* As peças do motor do tamanho do arranjo: as barras de título (em todas
+ * as interfaces), o painel e o menu (na Lume). */
+static bool
+pecas_criar(struct moldura *m)
+{
+	int lm = px_motor(m, m->w), mw = px_motor(m, MENU_W);
+	int mh = px_motor(m, MENU_ITEM + 8 + (MENU_ITENS + 1) * MENU_ITEM + 8);
+	/* Na Ruptura, as barras de título são máscaras (o vidro vem por
+	 * baixo), e o painel e o menu são dela (ruptura.c). */
+	bool r = m->interface == IF_RUPTURA;
+	m->mot_barra = desenho_criar_motor(m, lm, px_motor(m, BARRA), r);
+	if (m->mot_barra == NULL)
+		return false;
+	m->pecas_w = m->w;
+	m->pecas_escala = m->escala;
+	if (r)
+		return true;
+	m->mot_painel = criar_motor(m, lm, px_motor(m, PAINEL));
+	m->mot_menu = criar_motor(m, mw, mh);
+	if (!m->mot_painel || !m->mot_menu)
+		return false;
+	GLuint fb;
+	alvo(&fb, &m->painel_tex, lm, px_motor(m, PAINEL));
+	glDeleteFramebuffers(1, &fb);
+	alvo(&fb, &m->menu_tex, mw, mh);
+	glDeleteFramebuffers(1, &fb);
+	m->painel_sujo = m->menu_sujo = true;
+	return true;
+}
+
+void
+desenho_pecas_refazer(struct moldura *m)
+{
+	if (m->w == m->pecas_w && m->escala == m->pecas_escala)
+		return;
+	/* As texturas das barras são do tamanho do arranjo (o uv conta com
+	 * m->w): todas de novo, no próximo quadro. */
+	struct janela *j;
+	wl_list_for_each(j, &m->janelas, link) {
+		if (j->barra_tex)
+			glDeleteTextures(1, &j->barra_tex);
+		j->barra_tex = 0;
+		j->barra_w = 0;
+		j->barra_suja = true;
+	}
+	motor_destruir(m->mot_barra);
+	motor_destruir(m->mot_painel);
+	motor_destruir(m->mot_menu);
+	m->mot_barra = m->mot_painel = m->mot_menu = NULL;
+	GLuint texs[2] = { m->painel_tex, m->menu_tex };
+	glDeleteTextures(2, texs);
+	m->painel_tex = m->menu_tex = 0;
+	if (!pecas_criar(m))
+		fprintf(stderr, "lume-moldura: as peças do motor não refizeram\n");
+}
+
 bool
 desenho_iniciar(struct moldura *m)
 {
@@ -329,28 +385,7 @@ desenho_iniciar(struct moldura *m)
 		fprintf(stderr, "lume-moldura: nenhuma fonte (LUME_MOLDURA_FONTE)\n");
 		return false;
 	}
-	int lm = px_motor(m, m->w), mw = px_motor(m, MENU_W);
-	int mh = px_motor(m, MENU_ITEM + 8 + (MENU_ITENS + 1) * MENU_ITEM + 8);
-	/* Na Ruptura, as barras de título são máscaras (o vidro vem por
-	 * baixo), e o painel e o menu são dela (ruptura.c). */
-	bool r = m->interface == IF_RUPTURA;
-	m->mot_barra = desenho_criar_motor(m, lm, px_motor(m, BARRA), r);
-	if (m->mot_barra == NULL)
-		return false;
-	if (r) {
-		return true;
-	}
-	m->mot_painel = criar_motor(m, lm, px_motor(m, PAINEL));
-	m->mot_menu = criar_motor(m, mw, mh);
-	if (!m->mot_painel || !m->mot_menu)
-		return false;
-	GLuint fb;
-	alvo(&fb, &m->painel_tex, lm, px_motor(m, PAINEL));
-	glDeleteFramebuffers(1, &fb);
-	alvo(&fb, &m->menu_tex, mw, mh);
-	glDeleteFramebuffers(1, &fb);
-	m->painel_sujo = m->menu_sujo = true;
-	return true;
+	return pecas_criar(m);
 }
 
 /* --- as peças desenhadas pelo motor ---------------------------------------- */

@@ -1039,6 +1039,42 @@ captura_quadro(struct moldura *m, int tela)
 		glBindFramebuffer(GL_FRAMEBUFFER, motor_saida_alvo(&m->tela, tela));
 }
 
+void
+captura_tela_saiu(struct moldura *m, int tela)
+{
+	/* As capturas da tela que saiu param (stopped); as fontes dela não
+	 * servem mais; as das outras descem um índice. */
+	struct fonte *f;
+	wl_list_for_each(f, &m->cap_fontes, link)
+		if (f->tipo == F_TELA && f->tela == tela) {
+			f->morta = true;
+			f->tela = 0;
+		} else if (f->tipo == F_TELA && f->tela > tela) {
+			f->tela--;
+		}
+	struct cursor_cap *cc;
+	wl_list_for_each(cc, &m->cap_cursores, link)
+		if (cc->tipo == F_TELA && cc->tela == tela) {
+			if (cc->dentro)
+				ext_image_copy_capture_cursor_session_v1_send_leave(cc->res);
+			cc->dentro = false;
+			cc->morta = true;
+			cc->tela = 0;
+			if (cc->s != NULL)
+				sessao_parar(cc->s);
+		} else if (cc->tipo == F_TELA && cc->tela > tela) {
+			cc->tela--;
+		}
+	struct sessao *s;
+	wl_list_for_each(s, &m->cap_sessoes, link)
+		if (s->tipo == F_TELA && s->tela == tela) {
+			sessao_parar(s);
+			s->tela = 0;
+		} else if (s->tipo == F_TELA && s->tela > tela) {
+			s->tela--;
+		}
+}
+
 bool
 captura_segue_ponteiro(struct moldura *m)
 {

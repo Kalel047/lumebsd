@@ -237,6 +237,19 @@ bloqueio_virou(struct moldura *m, int tela)
 }
 
 void
+bloqueio_tela_saiu(struct moldura *m, int tela)
+{
+	struct sup_bloqueio *sb;
+	/* A superfície de bloqueio da tela que saiu é descartada (não aparece
+	 * mais); o bloqueio continua nas outras. */
+	wl_list_for_each(sb, &m->sups_bloqueio, link)
+		if (sb->tela == tela)
+			sb->tela = -1;
+		else if (sb->tela > tela)
+			sb->tela--;
+}
+
+void
 bloqueio_telas_mudaram(struct moldura *m)
 {
 	/* Uma tela que saiu não segura mais o locked; uma nova (ainda sem
@@ -408,9 +421,11 @@ b_superficie(struct wl_client *c, struct wl_resource *r, uint32_t id,
 		    "a superfície já tem buffer");
 		return;
 	}
-	int tela = t != NULL ? t->indice : 0;
+	/* Uma tela que já saiu (o wl_output ficou inerte): a superfície
+	 * existe, mas não aparece em lugar nenhum. */
+	int tela = t != NULL ? t->indice : -1;
 	wl_list_for_each(o, &m->sups_bloqueio, link)
-		if (o->b == b && o->tela == tela) {
+		if (tela >= 0 && o->b == b && o->tela == tela) {
 			wl_resource_post_error(r, EXT_SESSION_LOCK_V1_ERROR_DUPLICATE_OUTPUT,
 			    "a tela %s já tem uma superfície de bloqueio", m->telas[tela].nome);
 			return;

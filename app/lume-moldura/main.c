@@ -18,7 +18,8 @@
  *                --clicar [esq|dir|meio] | --apertar | --soltar |
  *                --tecla ctrl+super+e | --texto TEXTO | --rolar N |
  *                --abrir COMANDO | --ativar ID | --tinta sim|nao |
- *                --menu sim|nao | --ocioso SEGUNDOS | --destravar | --sair
+ *                --menu sim|nao | --ocioso SEGUNDOS | --destravar | --sair |
+ *                --telas [reler | mais LxA[@E][:HZ] | menos NOME]
  */
 #include <dirent.h>
 #include <sys/ioctl.h>
@@ -691,6 +692,8 @@ main(int argc, char **argv)
 		/* Os eventos de troca de cada placa. */
 		for (int p = 0; p < m->tela.nplacas; p++)
 			wl_event_loop_add_fd(m->laco, m->tela.placas[p].fd, WL_EVENT_READABLE, drm_pronto, m);
+		/* Um monitor ligado ou tirado com a moldura aberta. */
+		telas_escutar(m);
 #ifdef LUME_VT
 		if (vt_configurar(m)) {
 			wl_event_loop_add_signal(m->laco, SIGUSR1, sinal_vt, m);

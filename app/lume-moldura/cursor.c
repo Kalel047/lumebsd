@@ -500,6 +500,19 @@ cursor_fechar(struct moldura *m)
 	m->cur_modo = CURSOR_SOFTWARE;
 }
 
+void
+cursor_tela_saiu(struct moldura *m, int i)
+{
+	/* Os buffers do plano dela (o CRTC é desligado pelo lume-motor). */
+	struct tela *t = &m->telas[i];
+	for (int k = 0; k < 2; k++)
+		if (t->cur_bo[k] != NULL) {
+			gbm_bo_destroy(t->cur_bo[k]);
+			t->cur_bo[k] = NULL;
+		}
+	t->cur_visivel = false;
+}
+
 /* --- os pixels do programa -------------------------------------------------- */
 
 void
