@@ -255,6 +255,13 @@ mandar_imagem(struct moldura *m, struct tela *t)
 		return false;
 	}
 	int prox = 1 - t->cur_bo_atual;
+	if (gbm_da_tela(m, t->indice) == NULL) {
+		/* Uma placa sem GBM (só mostra, pelos buffers burros): sem o
+		 * buffer do plano, o cursor é pintado. */
+		free(plano);
+		cair(m, "gbm da placa", ENODEV);
+		return false;
+	}
 	if (t->cur_bo[prox] == NULL)
 		t->cur_bo[prox] = gbm_bo_create(gbm_da_tela(m, t->indice), (uint32_t)m->cur_lim_w,
 		    (uint32_t)m->cur_lim_h, GBM_FORMAT_ARGB8888, GBM_BO_USE_CURSOR | GBM_BO_USE_WRITE);
@@ -503,8 +510,11 @@ cursor_fechar(struct moldura *m)
 void
 cursor_tela_saiu(struct moldura *m, int i)
 {
-	/* Os buffers do plano dela (o CRTC é desligado pelo lume-motor). */
+	/* O plano dela vazio e os buffers dele soltos (o CRTC é desligado
+	 * pelo lume-motor logo depois). */
 	struct tela *t = &m->telas[i];
+	if (m->drm && m->vt_ativa && t->cur_visivel)
+		drmModeSetCursor(fd_da_tela(m, i), m->tela.telas[i].crtc, 0, 0, 0);
 	for (int k = 0; k < 2; k++)
 		if (t->cur_bo[k] != NULL) {
 			gbm_bo_destroy(t->cur_bo[k]);

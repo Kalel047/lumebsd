@@ -90,6 +90,9 @@ typedef struct saida_tela {
 	/* a troca de página */
 	bool modo_ligado;
 	bool pendente;			/* trocou e o evento ainda não veio */
+	uint16_t geracao;		/* muda quando uma troca no ar é esquecida
+					 * (motor_saida_religar): o evento dela,
+					 * se ainda vier, não conta */
 	int viradas;
 	/* O último quadro mostrado: o vblank da troca (a sequência, os
 	 * segundos e os microssegundos que o DRM manda). */
@@ -173,7 +176,8 @@ uint32_t motor_saida_eventos_placa(saida *s, int placa);
  * desenha no alvo da tela 0 e chama esta). */
 bool motor_saida_mostrar(saida *s);
 /* Liga o modo de novo no próximo quadro de cada tela (a volta de outro
- * terminal). */
+ * terminal, a tela que acende). Uma troca que ainda estava no ar é
+ * esquecida: o evento dela, se vier depois, não conta. */
 void motor_saida_religar(saida *s);
 
 /* Os monitores ligados agora em todas as placas (para o hotplug): até max,
@@ -182,8 +186,11 @@ int motor_saida_conectores(saida *s, saida_tela *lidos, int max);
 /* Uma tela nova (de motor_saida_conectores, ou um modelo sem tela: o
  * nome, w, h e hz) no fim do arranjo; devolve o índice ou -1. */
 int motor_saida_por(saida *s, const saida_tela *modelo);
-/* Tira a tela "i" (o monitor saiu, ou a placa falhou): desliga o CRTC,
- * solta os buffers; as telas seguintes descem um índice. */
+/* Tira a tela "i" (o monitor saiu, ou a placa falhou): desliga o CRTC
+ * (o que espera uma troca dela no ar terminar), solta os buffers; as
+ * telas seguintes descem um índice. Não lê os eventos da placa: os das
+ * outras telas continuam para quem os espera (o evento da que saiu, se
+ * vier, não conta). */
 void motor_saida_tirar(saida *s, int i);
 /* O índice da tela de um id (-1). */
 int motor_saida_indice(const saida *s, uint32_t id);

@@ -571,7 +571,7 @@ testar_importacao(saida *s, int placa)
 	if (p->importa >= 0)
 		return p->importa == 1;
 	p->importa = 0;
-	if (!s->importa)
+	if (!s->importa || p->gbm == NULL)
 		return false;
 	saida_buf b;
 	bool ok = false;
@@ -647,6 +647,23 @@ tela_soltar(saida *s, saida_tela *t)
 	t->copia = NULL;
 }
 
+/* Os buffers burros e a cópia de uma tela de outra placa (o caminho
+ * copiar). */
+static bool
+preparar_copiar(saida *s, saida_tela *t)
+{
+	int fd = s->placas[t->placa].fd;
+	t->caminho = SAIDA_COPIAR;
+	t->buf_tela = -1;
+	t->buf_prox = 0;
+	t->copia = malloc((size_t)t->w * (size_t)t->h * 4);
+	if (t->copia != NULL && buf_burro(fd, t->w, t->h, &t->buf[0]) &&
+	    buf_burro(fd, t->w, t->h, &t->buf[1]))
+		return true;
+	snprintf(erro, sizeof(erro), "DRM: os buffers burros de %s: %s", t->nome, strerror(errno));
+	return false;
+}
+
 /* Prepara a saída de uma tela de uma placa (o caminho dela). */
 static bool
 tela_preparar(saida *s, saida_tela *t)
@@ -681,14 +698,8 @@ tela_preparar(saida *s, saida_tela *t)
 		for (int k = 0; k < 2; k++)
 			buf_soltar(s, fd, &t->buf[k]);
 		fprintf(stderr, "lume-motor: %s: importar não deu, copiando\n", t->nome);
-		t->caminho = SAIDA_COPIAR;
 	}
-	t->copia = malloc((size_t)t->w * (size_t)t->h * 4);
-	if (t->copia != NULL && buf_burro(fd, t->w, t->h, &t->buf[0]) &&
-	    buf_burro(fd, t->w, t->h, &t->buf[1]))
-		return true;
-	snprintf(erro, sizeof(erro), "DRM: os buffers burros de %s: %s", t->nome, strerror(errno));
-	return false;
+	return preparar_copiar(s, t);
 }
 
 static void
@@ -778,14 +789,13 @@ motor_saida_tirar(saida *s, int i)
 	if (i < 0 || i >= s->ntelas)
 		return;
 	saida_tela *t = &s->telas[i];
-	/* Uma troca no ar: espera ela terminar (um pouco), para os buffers
-	 * saírem da tela antes de soltar. */
-	for (int k = 0; k < 10 && t->pendente && t->placa >= 0; k++) {
-		struct pollfd p = { .fd = s->placas[t->placa].fd, .events = POLLIN };
-		if (poll(&p, 1, 20) > 0)
-			motor_saida_eventos_placa(s, t->placa);
-	}
-	if (t->placa >= 0 && t->modo_ligado)
+	/* Desliga o CRTC: o modeset espera uma troca dela no ar terminar, e
+	 * depois dele os buffers já não estão na tela. Os eventos da placa
+	 * não são lidos aqui (os das outras telas se perderiam); o desta, se
+	 * vier, acha a tela fora e não conta. Sem o "master" (outro
+	 * terminal), o modeset falha, e soltar os buffers ainda é seguro: o
+	 * kernel segura os que estão na tela. */
+	if (t->placa >= 0 && (t->modo_ligado || t->pendente))
 		drmModeSetCrtc(s->placas[t->placa].fd, t->crtc, 0, 0, 0, NULL, 0, NULL);
 	if (s->atual == i) {
 		/* A EGLSurface corrente vai embora: outra fica. */
@@ -884,9 +894,9 @@ motor_saida_drm_placas(saida *s, const int *fds, const char *const *nomes, int n
 	/* As extensões de importar precisam do contexto corrente. */
 	if (corrente_sem_tela(s))
 		s->importa = extensoes_importar(s);
+	/* Uma placa sem GBM (só mostra) ainda recebe o quadro copiando, pelos
+	 * buffers burros. */
 	for (int i = 0; i < nachadas && s->ntelas < max; i++) {
-		if (s->placas[achadas[i].placa].gbm == NULL)
-			continue;
 		if (motor_saida_por(s, &achadas[i]) < 0)
 			fprintf(stderr, "lume-motor: %s fica de fora: %s\n", achadas[i].nome, erro);
 	}
@@ -984,6 +994,15 @@ motor_saida_ler(saida *s, int i, void *px)
 	return glGetError() == GL_NO_ERROR;
 }
 
+/* Os dados de cada troca de página: o id da tela (o índice pode mudar com
+ * uma tela a menos) e a geração dela (uma troca esquecida por
+ * motor_saida_religar não conta quando o evento chega). */
+static void *
+dados_da_troca(const saida_tela *t)
+{
+	return (void *)(uintptr_t)(((uint32_t)t->geracao << 16) | (t->id & 0xffffu));
+}
+
 /* Liga o modo (o primeiro quadro, ou a volta de outro terminal). */
 static bool
 ligar_modo(saida *s, saida_tela *t, uint32_t fb)
@@ -1011,7 +1030,7 @@ trocar_buf(saida *s, saida_tela *t)
 		return 0;
 	}
 	if (drmModePageFlip(s->placas[t->placa].fd, t->crtc, b->fb_drm, DRM_MODE_PAGE_FLIP_EVENT,
-	    (void *)(uintptr_t)t->id) != 0) {
+	    dados_da_troca(t)) != 0) {
 		t->erro = errno;
 		snprintf(erro, sizeof(erro), "DRM: page flip de %s: %s", t->nome, strerror(errno));
 		return -1;
@@ -1037,8 +1056,30 @@ motor_saida_trocar_tela(saida *s, int i)
 		glBindFramebuffer(GL_READ_FRAMEBUFFER, t->fb);
 		glBindFramebuffer(GL_DRAW_FRAMEBUFFER, b->fb);
 		glBlitFramebuffer(0, 0, t->w, t->h, 0, t->h, t->w, 0, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+		/* Entre duas placas, a cerca implícita do dmabuf nem sempre
+		 * existe: o quadro termina antes de a outra placa ler. */
 		glFinish();
-		return trocar_buf(s, t);
+		int r = trocar_buf(s, t);
+		/* O teste de importar não liga o modo: a placa da tela pode
+		 * recusar mostrar o buffer importado (o modeset ou a troca).
+		 * Então copiar, que sempre funciona (sem o "master", não é
+		 * recusa). */
+		int e = t->erro;
+		if (r < 0 && e != EACCES && e != EPERM && e != EINTR && e != EAGAIN && e != EBUSY) {
+			char antes[sizeof(erro)];
+			snprintf(antes, sizeof(antes), "%s", erro);
+			if (t->modo_ligado)
+				drmModeSetCrtc(s->placas[t->placa].fd, t->crtc, 0, 0, 0, NULL, 0, NULL);
+			t->modo_ligado = false;
+			for (int k = 0; k < 2; k++)
+				buf_soltar(s, s->placas[t->placa].fd, &t->buf[k]);
+			if (!preparar_copiar(s, t))
+				return -1;
+			s->placas[t->placa].importa = 0;
+			fprintf(stderr, "lume-motor: %s (%s): copiando\n", t->nome, antes);
+			return motor_saida_trocar_tela(s, i);
+		}
+		return r;
 	}
 	case SAIDA_COPIAR: {
 		saida_buf *b = &t->buf[t->buf_prox];
@@ -1077,14 +1118,19 @@ motor_saida_trocar_tela(saida *s, int i)
 			gbm_surface_release_buffer(t->superficie, bo);
 			return -1;
 		}
-		/* Sem troca pendente: o quadro já está na tela. */
+		/* Sem troca pendente: o quadro já está na tela. O modeset
+		 * esperou a troca esquecida (motor_saida_religar), se havia:
+		 * o buffer dela também sai. */
 		if (t->bo_anterior)
 			gbm_surface_release_buffer(t->superficie, t->bo_anterior);
+		if (t->bo_proximo)
+			gbm_surface_release_buffer(t->superficie, t->bo_proximo);
 		t->bo_anterior = bo;
+		t->bo_proximo = NULL;
 		return 0;
 	}
 	if (drmModePageFlip(s->placas[t->placa].fd, t->crtc, fb, DRM_MODE_PAGE_FLIP_EVENT,
-	    (void *)(uintptr_t)t->id) != 0) {
+	    dados_da_troca(t)) != 0) {
 		t->erro = errno;
 		gbm_surface_release_buffer(t->superficie, bo);
 		snprintf(erro, sizeof(erro), "DRM: page flip de %s: %s", t->nome, strerror(errno));
@@ -1095,8 +1141,7 @@ motor_saida_trocar_tela(saida *s, int i)
 	return 1;
 }
 
-/* Os eventos de troca: os dados de cada um são o id da tela (o índice
- * pode mudar com uma tela a menos). */
+/* Os eventos de troca (os dados de cada um: dados_da_troca). */
 static saida *eventos_de;
 static uint32_t eventos_telas;
 
@@ -1104,10 +1149,16 @@ static void
 virou(int fd, unsigned int seq, unsigned int seg, unsigned int us, void *dados)
 {
 	(void)fd;
-	int i = motor_saida_indice(eventos_de, (uint32_t)(uintptr_t)dados);
+	uint32_t v = (uint32_t)(uintptr_t)dados;
+	int i = -1;
+	for (int k = 0; k < eventos_de->ntelas; k++)
+		if ((eventos_de->telas[k].id & 0xffffu) == (v & 0xffffu))
+			i = k;
 	if (i < 0)
 		return;	/* a tela saiu */
 	saida_tela *t = &eventos_de->telas[i];
+	if (!t->pendente || t->geracao != (uint16_t)(v >> 16))
+		return;	/* uma troca esquecida (motor_saida_religar) */
 	t->virou_seq = seq;
 	t->virou_seg = seg;
 	t->virou_us = us;
@@ -1167,8 +1218,18 @@ motor_saida_mostrar(saida *s)
 void
 motor_saida_religar(saida *s)
 {
-	for (int i = 0; i < s->ntelas; i++)
-		s->telas[i].modo_ligado = false;
+	for (int i = 0; i < s->ntelas; i++) {
+		saida_tela *t = &s->telas[i];
+		t->modo_ligado = false;
+		/* Uma troca no ar (a saída para outro terminal no meio dela): o
+		 * evento pode não vir, ou vir depois do modo novo; nos dois
+		 * casos não conta. O buffer dela é solto quando o modo liga
+		 * (o modeset espera a troca terminar). */
+		if (t->pendente) {
+			t->pendente = false;
+			t->geracao++;
+		}
+	}
 }
 
 void
