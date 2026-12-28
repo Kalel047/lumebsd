@@ -25,21 +25,64 @@ tirar_da_lista(struct wl_resource *r)
 	wl_list_remove(wl_resource_get_link(r));
 }
 
-/* --- wl_region (as regiões são aceitas e ignoradas: a superfície toda
- *     recebe a entrada) --------------------------------------------------- */
+/* --- wl_region: a entrada ignora (a superfície toda recebe); a região
+ *     opaca guarda os retângulos somados (a tela cheia direto: um buffer
+ *     com alfa vai se ela cobre a superfície) ------------------------------ */
 
 static void
 regiao_somar(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y,
     int32_t w, int32_t h)
 {
-	(void)c; (void)r; (void)x; (void)y; (void)w; (void)h;
+	struct regiao *g = wl_resource_get_user_data(r);
+	(void)c;
+	if (w <= 0 || h <= 0)
+		return;
+	if (g->n >= MAX_REGIAO) {
+		g->complexa = true;
+		return;
+	}
+	g->r[g->n++] = (struct dano_ret){ x, y, w, h };
+}
+
+/* Tirar um pedaço: a região deixa de ser só retângulos (não cobre nada,
+ * para a conta da região opaca, que fica do lado seguro). */
+static void
+regiao_tirar(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y,
+    int32_t w, int32_t h)
+{
+	struct regiao *g = wl_resource_get_user_data(r);
+	(void)c;
+	if (w > 0 && h > 0)
+		g->complexa = true;
+	(void)x; (void)y;
+}
+
+static void
+regiao_morreu(struct wl_resource *r)
+{
+	free(wl_resource_get_user_data(r));
 }
 
 static const struct wl_region_interface regiao_impl = {
 	.destroy = recurso_destruir,
 	.add = regiao_somar,
-	.subtract = regiao_somar,
+	.subtract = regiao_tirar,
 };
+
+bool
+sup_opaca_inteira(const struct sup *s)
+{
+	if (s->opaca)
+		return true;
+	if (s->opaca_reg.complexa)
+		return false;
+	for (int i = 0; i < s->opaca_reg.n; i++) {
+		const struct dano_ret *r = &s->opaca_reg.r[i];
+		if (r->x <= 0 && r->y <= 0 && r->x + r->w >= s->w && r->y + r->h >= s->h)
+			return true;
+	}
+	return false;
+}
 
 /* --- wl_surface ----------------------------------------------------------- */
 
@@ -119,10 +162,24 @@ sup_quadro(struct wl_client *c, struct wl_resource *r, uint32_t id)
 	wl_list_insert(s->p_quadros.prev, wl_resource_get_link(cb));
 }
 
+/* A região de entrada: aceita e ignorada. */
 static void
 sup_regiao(struct wl_client *c, struct wl_resource *r, struct wl_resource *reg)
 {
 	(void)c; (void)r; (void)reg;
+}
+
+/* A região opaca: copiada agora (o programa pode destruir a wl_region),
+ * vale no commit. Nenhuma: nada opaco além do formato. */
+static void
+sup_regiao_opaca(struct wl_client *c, struct wl_resource *r, struct wl_resource *reg)
+{
+	struct sup *s = sup_de(r);
+	(void)c;
+	if (reg != NULL)
+		s->p_opaca = *(struct regiao *)wl_resource_get_user_data(reg);
+	else
+		memset(&s->p_opaca, 0, sizeof(s->p_opaca));
 }
 
 static void
@@ -212,6 +269,7 @@ sup_confirmar(struct wl_client *c, struct wl_resource *r)
 			if (dmabuf_textura(s, s->p_buf)) {
 				/* Um dmabuf: a textura lê dele até o próximo. */
 				gpu_segurar(s, s->p_buf);
+				dmabuf_em_uso(s->p_buf);
 				cursor_guardar(s, NULL);
 			} else {
 				/* Os pixels de um cursor, antes de devolver o buffer
@@ -227,8 +285,10 @@ sup_confirmar(struct wl_client *c, struct wl_resource *r)
 			s->tem_buffer = false;
 			s->w = s->h = 0;
 		}
+		/* O anterior volta ao programa, ou, se está na tela (a tela
+		 * cheia direto), quando sair dela. */
 		if (antes != NULL && antes != s->buf_gpu)
-			wl_buffer_send_release(antes);
+			dmabuf_devolver(antes);
 		s->p_buf = NULL;
 		s->p_anexou = false;
 		if (s->papel == P_CURSOR) {
@@ -237,6 +297,7 @@ sup_confirmar(struct wl_client *c, struct wl_resource *r)
 		}
 	}
 	s->p_dx = s->p_dy = 0;
+	s->opaca_reg = s->p_opaca;
 	/* O viewporter: a parte do buffer e o tamanho na tela. */
 	s->vsx = s->p_vsx;
 	s->vsy = s->p_vsy;
@@ -294,7 +355,7 @@ static const struct wl_surface_interface sup_impl = {
 	.attach = sup_anexar,
 	.damage = sup_dano,
 	.frame = sup_quadro,
-	.set_opaque_region = sup_regiao,
+	.set_opaque_region = sup_regiao_opaca,
 	.set_input_region = sup_regiao,
 	.commit = sup_confirmar,
 	.set_buffer_transform = sup_transformar,
@@ -392,13 +453,15 @@ compositor_sup(struct wl_client *c, struct wl_resource *r, uint32_t id)
 static void
 compositor_regiao(struct wl_client *c, struct wl_resource *r, uint32_t id)
 {
-	struct wl_resource *reg = wl_resource_create(c, &wl_region_interface, 1, id);
+	struct regiao *g = calloc(1, sizeof(*g));
+	struct wl_resource *reg = g ? wl_resource_create(c, &wl_region_interface, 1, id) : NULL;
 	(void)r;
 	if (reg == NULL) {
+		free(g);
 		wl_client_post_no_memory(c);
 		return;
 	}
-	wl_resource_set_implementation(reg, &regiao_impl, NULL, NULL);
+	wl_resource_set_implementation(reg, &regiao_impl, g, regiao_morreu);
 }
 
 static const struct wl_compositor_interface compositor_impl = {

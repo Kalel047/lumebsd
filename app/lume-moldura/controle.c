@@ -309,7 +309,7 @@ responder(struct moldura *m, int c, char *linha)
 		dprintf(c, "ok escala=%g tela=%dx%d hz=%.0f saida=%s janelas=%d menus=%d menu=%s tinta=%s "
 		    "ponteiro=%.0f,%.0f teclado=%s%s%s socket=%s x11=%s soltos=%d telas=%d saidas=%s "
 		    "ocioso=%lld apagada=%s apagar=%d bloqueada=%s bloqueio=%s camadas=%d capturas=%d cursor=%s "
-		    "cursor_forma=%s dano=%s interface=%s%s\n",
+		    "cursor_forma=%s dano=%s direto=%d interface=%s%s\n",
 		    (double)m->telas[0].escala, m->w, m->h, m->hz,
 		    m->drm ? "drm" : "sem-tela", n, np, m->menu_aberto ? "aberto" : "fechado",
 		    m->tinta_ligada ? "sim" : "nao", m->px, m->py,
@@ -318,7 +318,7 @@ responder(struct moldura *m, int c, char *linha)
 		    (long long)((ocioso_agora() - m->atividade) / 1000), m->apagada ? "sim" : "nao",
 		    m->apagar, m->bloqueada ? "sim" : "nao", bloqueio_estado(m), camadas_contar(m),
 		    captura_contar(m), cursor_modo_nome(m), formas_estado(m), m->sem_dano ? "nao" : "sim",
-		    m->r != NULL ? "ruptura" : "lume", rup);
+		    direto_contar(m), m->r != NULL ? "ruptura" : "lume", rup);
 	} else if (strcmp(verbo, "telas") == 0) {
 		/* Sem nada: a lista. "reler": os conectores de novo (o que o
 		 * aviso do devd faz); sem tela, "mais LxA[@E][:HZ]" e "menos
