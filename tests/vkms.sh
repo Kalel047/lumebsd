@@ -26,18 +26,25 @@ falhou() { echo "  FALHOU $*"; falhas=$((falhas + 1)); }
 
 command -v sudo > /dev/null 2>&1 || pular "sem sudo"
 sudo -n true 2> /dev/null || pular "o sudo pede senha"
+# enable_cursor: o plano do cursor (o padrão nos kernels novos; um
+# parâmetro que o módulo não conhece só gera um aviso).
 if [ ! -d /sys/module/vkms ]; then
-	if ! sudo modprobe vkms 2> /dev/null; then
+	if ! sudo modprobe vkms enable_cursor=1 2> /dev/null; then
 		# No runner do GitHub, o vkms vem no linux-modules-extra.
 		sudo apt-get install -y -q "linux-modules-extra-$(uname -r)" > /dev/null 2>&1 &&
-		    sudo modprobe vkms 2> /dev/null || pular "sem o módulo vkms"
+		    sudo modprobe vkms enable_cursor=1 2> /dev/null || pular "sem o módulo vkms"
 	fi
 fi
+# A placa do vkms: o dispositivo dele (platform/vkms nos kernels antigos,
+# faux/vkms nos novos, às vezes sem o link do driver) ou o driver.
 card=
 for c in /sys/class/drm/card[0-9]*; do
-	[ -e "$c/device/driver" ] || continue
-	case "$(basename "$(readlink -f "$c/device/driver")")" in
-	vkms) card=$(basename "$c"); break ;;
+	case "$(basename "$c")" in *-*) continue ;; esac	# os conectores (card0-HDMI-A-1)
+	d=$(basename "$(readlink -f "$c/device" 2> /dev/null)")
+	drv=
+	[ -e "$c/device/driver" ] && drv=$(basename "$(readlink -f "$c/device/driver")")
+	case "$d $drv" in
+	*vkms*) card=$(basename "$c"); break ;;
 	esac
 done
 [ -n "$card" ] || pular "o vkms não criou a placa"
