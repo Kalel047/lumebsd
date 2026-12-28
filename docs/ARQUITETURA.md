@@ -845,6 +845,23 @@ anterior (a viscosidade, τ = 35 ms; depois de 6τ sem mudança, para de
 redesenhar). O cursor vai por cima, já na tela, sem assentar (sem tela;
 com tela, no plano do cursor da placa: abaixo).
 
+**O dano** (`dano.c`, as contas em `dano-contas.h`). Cada tela redesenha
+só o que mudou: até 16 retângulos (passou disso, a caixa que cobre todos).
+O dano vem dos commits (`damage` e `damage_buffer`, levados à posição da
+superfície) e da diferença entre a lista do que vai na tela no quadro
+anterior e no de agora (janelas que andam, mudam de ordem, de foco ou de
+tinta, barras, painel, menus, camadas, popups). A cena só roda com o
+recorte (`glScissor`) no dano, sobre o quadro anterior, que o buffer dela
+guarda. A viscosidade usa dois buffers alternados; a mistura de cada quadro
+roda no dano deste quadro unido ao do anterior, e assim os dois ficam
+iguais fora dela. Na saída, a idade do buffer de trás
+(`EGL_EXT_buffer_age`) diz quantos quadros de dano somar; idade 0, ou sem a
+extensão, a tela inteira. A troca passa o dano à placa
+(`eglSwapBuffersWithDamage`), e as telas de outra placa copiam só a parte
+que mudou. As capturas recebem no `damage` o que mudou desde o último
+quadro de cada uma. A Ruptura ainda redesenha a tela inteira.
+`LUME_MOLDURA_SEM_DANO` volta ao quadro inteiro.
+
 **As peças do motor.** A barra de cada janela (as abas, os botões), o
 painel (o menu de programas, uma tarefa por janela, o relógio) e o menu de
 programas são cenas do `lume-motor`: letras em curvas e o papel, desenhadas
@@ -919,7 +936,7 @@ soltar entre o X11 e o Wayland.
   1/120. O quadro é desenhado uma vez por tela, cada passo com o viewport
   na parte dela e o shader levando a parte lógica aos pixels (os cantos no
   pixel de verdade mais perto, para um buffer na escala da tela cair
-  pixel a pixel). A viscosidade e a foto são do quadro inteiro. O painel e
+  pixel a pixel). A foto é do quadro inteiro. O painel e
   o menu ficam na primeira; as peças do motor vão na maior escala.
 - *Os protocolos:* um `wl_output` (v4, com o nome e a escala inteira de
   cima) por tela; `zxdg_output_manager_v1` (v3) com a posição e o tamanho

@@ -612,6 +612,28 @@ teclas (ex.:
 abre um programa, traz uma janela
 .It Fl -segurar Ar TECLA , Fl -largar Ar TECLA
 segura e larga uma tecla (ex.: um Ctrl+clique)
+.It Fl -dano Op Cm tudo
+o que o último quadro de cada tela redesenhou: a cena, a mistura da
+viscosidade, a saída e o redesenho
+.Pq o dano da saída somado ao que o buffer de trás ainda não viu ,
+em retângulos de pixels, com a idade do buffer;
+.Cm tudo
+faz o próximo quadro inteiro
+.Pq para os testes .
+O
+.Fl -estado
+diz
+.Cm dano=sim
+ou
+.Cm nao ,
+e o
+.Fl -telas
+diz por tela a área redesenhada no último quadro
+.Pq Cm dano= , em por cento
+e a idade do buffer
+.Pq Cm idade= , ou Cm -
+sem a extensão
+.Pq EGL_EXT_buffer_age .
 .It Fl -tinta Cm sim|nao , Fl -menu Cm sim|nao , Fl -sair
 .El
 .Pp
@@ -630,6 +652,11 @@ pinta o cursor no quadro,
 o põe no plano da placa; vence a chave
 .Cm cursor
 da configuração.
+.It Ev LUME_MOLDURA_SEM_DANO
+com qualquer valor que não seja vazio ou
+.Li 0 ,
+todo quadro redesenha a tela inteira, como antes do dano: para comparar,
+ou para contornar uma placa que se perde com o recorte.
 .It Ev LUME_MOLDURA_DEVD
 o socket do
 .Xr devd 8
@@ -755,8 +782,9 @@ nunca desenhado pela própria placa dele.
 Os buffers dos programas
 .Pq dmabuf
 são importados só na placa que desenha.
-Qualquer mudança redesenha todas as telas, cada uma no seu ritmo
-.Pq ainda sem o dano de cada uma .
+Cada tela redesenha só o que mudou nela
+.Pq o dano ;
+a Ruptura ainda redesenha a tela inteira a cada quadro.
 As molduras e o painel são desenhados na maior das escalas e reduzidos nas
 outras telas.
 Arrastar e soltar entre um programa do X11 e um do Wayland não funciona;
