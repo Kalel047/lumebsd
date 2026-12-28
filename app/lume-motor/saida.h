@@ -81,6 +81,9 @@ typedef struct saida_tela {
 	struct gbm_surface *superficie;
 	EGLSurface surf;
 	struct gbm_bo *bo_anterior, *bo_proximo;
+	/* própria: um framebuffer de fora (motor_saida_trocar_fb, o buffer de
+	 * um programa) na troca no ar, ou na tela */
+	bool fora_no_ar, fora_na_tela;
 	/* sem tela, importar e copiar: o alvo do desenho, na principal */
 	GLuint fb, rb;
 	saida_buf buf[2];
@@ -188,6 +191,18 @@ int motor_saida_idade(saida *s, int i);
  * Sem retângulos (NULL ou n <= 0): a tela inteira, como
  * motor_saida_trocar_tela. */
 int motor_saida_trocar_tela_dano(saida *s, int i, const int *ret, int n);
+/* A tela cheia direto (o buffer de um programa na tela, sem desenhar):
+ * troca a tela "i" para o framebuffer "fb" do KMS, criado na placa dela.
+ * Só no caminho da placa que desenha (SAIDA_PROPRIA), com o modo ligado e
+ * sem troca no ar (motor_saida_pode_trocar_fb). A superfície GBM da tela
+ * não é usada neste quadro (nada de eglSwapBuffers): o buffer dela que
+ * estava na tela fica guardado até esta troca terminar e sai no evento,
+ * como o de um quadro desenhado. Devolve 1 (a troca ficou pendente: o
+ * evento chega por motor_saida_eventos_placa) ou -1 num erro (o errno em
+ * telas[i].erro: EBUSY, EACCES... passam; EINVAL é a placa recusando o
+ * buffer). */
+int motor_saida_trocar_fb(saida *s, int i, uint32_t fb);
+bool motor_saida_pode_trocar_fb(const saida *s, int i);
 /* Lê os eventos de uma placa: devolve as telas (bits pelo índice) cuja
  * troca terminou; virou_seq, virou_seg e virou_us de cada uma dizem quando
  * o quadro chegou à tela. */

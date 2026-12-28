@@ -1207,6 +1207,7 @@ motor_saida_trocar_tela_dano(saida *s, int i, const int *ret, int n)
 			gbm_surface_release_buffer(t->superficie, t->bo_proximo);
 		t->bo_anterior = bo;
 		t->bo_proximo = NULL;
+		t->fora_no_ar = t->fora_na_tela = false;
 		return 0;
 	}
 	if (drmModePageFlip(s->placas[t->placa].fd, t->crtc, fb, DRM_MODE_PAGE_FLIP_EVENT,
@@ -1218,6 +1219,44 @@ motor_saida_trocar_tela_dano(saida *s, int i, const int *ret, int n)
 	}
 	t->bo_proximo = bo;
 	t->pendente = true;
+	t->fora_no_ar = false;
+	return 1;
+}
+
+bool
+motor_saida_pode_trocar_fb(const saida *s, int i)
+{
+	if (i < 0 || i >= s->ntelas)
+		return false;
+	const saida_tela *t = &s->telas[i];
+	return t->caminho == SAIDA_PROPRIA && t->placa >= 0 && t->modo_ligado && !t->pendente;
+}
+
+int
+motor_saida_trocar_fb(saida *s, int i, uint32_t fb)
+{
+	if (i < 0 || i >= s->ntelas)
+		return -1;
+	saida_tela *t = &s->telas[i];
+	t->erro = 0;
+	if (!motor_saida_pode_trocar_fb(s, i) || fb == 0) {
+		t->erro = t->pendente ? EBUSY : EINVAL;
+		snprintf(erro, sizeof(erro), "DRM: %s não troca para um framebuffer de fora agora",
+		    t->nome);
+		return -1;
+	}
+	if (drmModePageFlip(s->placas[t->placa].fd, t->crtc, fb, DRM_MODE_PAGE_FLIP_EVENT,
+	    dados_da_troca(t)) != 0) {
+		t->erro = errno;
+		snprintf(erro, sizeof(erro), "DRM: page flip direto de %s: %s", t->nome,
+		    strerror(errno));
+		return -1;
+	}
+	/* O buffer GBM na tela (bo_anterior) sai quando esta troca terminar
+	 * (virou): bo_proximo fica vazio. */
+	t->bo_proximo = NULL;
+	t->pendente = true;
+	t->fora_no_ar = true;
 	return 1;
 }
 
@@ -1245,10 +1284,14 @@ virou(int fd, unsigned int seq, unsigned int seg, unsigned int us, void *dados)
 	t->pendente = false;
 	t->viradas++;
 	if (t->caminho == SAIDA_PROPRIA) {
+		/* O que estava na tela sai: o buffer GBM anterior (depois de uma
+		 * troca direta, bo_proximo é vazio e nenhum fica). */
 		if (t->bo_anterior)
 			gbm_surface_release_buffer(t->superficie, t->bo_anterior);
 		t->bo_anterior = t->bo_proximo;
 		t->bo_proximo = NULL;
+		t->fora_na_tela = t->fora_no_ar;
+		t->fora_no_ar = false;
 	} else {
 		t->buf_tela = t->buf_prox;
 		t->buf_prox = 1 - t->buf_prox;
@@ -1313,6 +1356,7 @@ motor_saida_religar(saida *s)
 			t->pendente = false;
 			t->geracao++;
 		}
+		t->fora_no_ar = false;
 	}
 }
 
