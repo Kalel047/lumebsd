@@ -351,7 +351,7 @@ jobs:
           for x in xdg-shell linux-dmabuf-v1 viewporter fractional-scale-v1 xdg-output-unstable-v1 \
               presentation-time ext-idle-notify-v1 idle-inhibit-unstable-v1 ext-session-lock-v1 \
               wlr-layer-shell-unstable-v1 ext-foreign-toplevel-list-v1 ext-image-capture-source-v1 \
-              ext-image-copy-capture-v1 cursor-shape-v1; do
+              ext-image-copy-capture-v1 cursor-shape-v1 xdg-decoration-unstable-v1; do
             wayland-scanner client-header app/lume-moldura/protocolos/$x.xml $G/$x-client-protocol.h
             wayland-scanner private-code app/lume-moldura/protocolos/$x.xml $G/$x-client.c
           done
@@ -372,6 +372,10 @@ jobs:
               $G/ext-image-copy-capture-v1-client.c -lwayland-client
           cc -O2 -Wall -Wextra -Werror -I$G -o cursor-cliente tests/cursor-cliente.c \
               $G/xdg-shell-client.c $G/cursor-shape-v1-client.c -lwayland-client
+          # O cliente do dano: janelas com a barra da moldura (xdg-decoration),
+          # pedaços que mudam com damage_buffer e um menu
+          cc -O2 -Wall -Wextra -Werror -I$G -o dano-cliente tests/dano-cliente.c \
+              $G/xdg-shell-client.c $G/xdg-decoration-unstable-v1-client.c -lwayland-client -lm
           sh tests/moldura.sh ./lume-moldura moldura-teste ./lume-paginas ./lume-som ./dmabuf-cliente \
               ./telas-cliente ./ocioso-cliente ./camadas-cliente ./captura-cliente ./xcursor-contas \
               ./cursor-cliente
@@ -379,6 +383,11 @@ jobs:
           # Início, as molduras de vidro e os botões à esquerda; e o cursor
           # nela (as formas com o tema de mentira do xcursor-contas).
           sh tests/ruptura.sh ./lume-moldura ruptura-teste ./lume-paginas ./lume-som ./xcursor-contas
+          # O dano (redesenhar só o que mudou): em cada passo, a foto com o
+          # dano igual à do quadro inteiro, na Lume (uma e duas telas, com e
+          # sem a viscosidade) e na Ruptura; um pedaço de 10x10 redesenha
+          # menos de 5 % da tela; LUME_MOLDURA_SEM_DANO desliga.
+          sh tests/dano.sh ./lume-moldura dano-teste ./dano-cliente
 
       # O compositor no DRM de verdade, se o runner tiver o vkms (o DRM
       # virtual do Linux): os quadros, a troca de página e o plano do
@@ -398,6 +407,7 @@ jobs:
             moldura-teste/*.png
             ruptura-teste/*.png
             vkms-teste/*.png
+            dano-teste/*.png
           retention-days: 14
 
       - uses: actions/upload-artifact@v4
