@@ -156,40 +156,50 @@ static void
 logico(void)
 {
 	struct dano_ret p;
-	conferir(dano_logico_px(10, 20, 30, 40, 0, 0, 1.0, 1280, 800, &p) && p.x == 10 &&
+	conferir(dano_logico_px(10, 20, 30, 40, 0, 0, 1.0, 1.0, 1280, 800, &p) && p.x == 10 &&
 	    p.y == 20 && p.w == 30 && p.h == 40, "escala 1: os mesmos números");
-	conferir(dano_logico_px(1290, 20, 30, 40, 1280, 0, 2.0, 2560, 1600, &p) && p.x == 20 &&
+	conferir(dano_logico_px(1290, 20, 30, 40, 1280, 0, 2.0, 2.0, 2560, 1600, &p) && p.x == 20 &&
 	    p.w == 60 && p.h == 80, "a segunda tela em escala 2: deslocada e dobrada");
-	conferir(dano_logico_px(1, 1, 1, 1, 0, 0, 1.5, 100, 100, &p) && p.x == 1 && p.y == 1 &&
+	conferir(dano_logico_px(1, 1, 1, 1, 0, 0, 1.5, 1.5, 100, 100, &p) && p.x == 1 && p.y == 1 &&
 	    p.w == 2 && p.h == 2, "escala 1,5: de 1,5 a 3 vira de 1 a 3 (para fora)");
-	conferir(!dano_logico_px(2000, 0, 10, 10, 0, 0, 1.0, 1280, 800, &p), "fora da tela: nada");
-	conferir(dano_logico_px(-5, -5, 10, 10, 0, 0, 1.25, 100, 100, &p) && p.x == 0 && p.y == 0 &&
+	conferir(!dano_logico_px(2000, 0, 10, 10, 0, 0, 1.0, 1.0, 1280, 800, &p), "fora da tela: nada");
+	conferir(dano_logico_px(-5, -5, 10, 10, 0, 0, 1.25, 1.25, 100, 100, &p) && p.x == 0 && p.y == 0 &&
 	    p.w == 7 && p.h == 7, "preso à tela");
 
-	/* Sorteios: o que o desenho cobre de um retângulo (os cantos no pixel
-	 * mais perto) fica dentro do dano, nas escalas fracionárias. */
+	/* Sorteios: o que o desenho cobre de um retângulo (os cantos no
+	 * múltiplo de 1 / ex mais perto, levados aos pixels por ex e ey; um
+	 * pixel é coberto se o centro dele fica dentro) fica dentro do dano,
+	 * nas escalas fracionárias; com lw x lh que não dão a mesma escala
+	 * nos dois eixos também (1366 x 768 em 1,25: 1093 x 614 lógicos). */
 	const double escalas[] = { 1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 3.0 };
 	bool dentro = true, justo = true;
-	for (size_t k = 0; k < sizeof(escalas) / sizeof(escalas[0]); k++) {
-		double e = escalas[k];
-		int lw = 1000, pw = (int)(lw * e + 0.5);
+	for (size_t k = 0; k < sizeof(escalas) / sizeof(escalas[0]) + 1; k++) {
+		double e = k < 7 ? escalas[k] : 1.25;
+		int lw = k < 7 ? 1000 : 1093, lh = k < 7 ? 700 : 614;
+		int pw = k < 7 ? (int)(lw * e + 0.5) : 1366, ph = k < 7 ? (int)(lh * e + 0.5) : 768;
+		double ex = (double)pw / lw, ey = (double)ph / lh;
 		for (int i = 0; i < 500; i++) {
-			int x = sorteio(lw), y = sorteio(lw), w = 1 + sorteio(200), h = 1 + sorteio(200);
-			if (!dano_logico_px(x + 1000, y, w, h, 1000, 0, e, pw, pw, &p))
+			int x = sorteio(lw), y = sorteio(lh), w = 1 + sorteio(200), h = 1 + sorteio(200);
+			if (!dano_logico_px(x + 1000, y, w, h, 1000, 0, ex, ey, pw, ph, &p))
 				continue;
-			int a = canto(x + 1000, 1000, e), b = canto(x + w + 1000, 1000, e);
-			int c = canto(y, 0, e), d = canto(y + h, 0, e);
+			/* os pixels de verdade do desenho (o shader e o rasterizador) */
+			int a = canto(x + 1000, 1000, ex), b = canto(x + w + 1000, 1000, ex);
+			double cy0 = canto(y, 0, ex) / ex * ey, cy1 = canto(y + h, 0, ex) / ex * ey;
+			int c = (int)ceil(cy0 - 0.5), d = (int)ceil(cy1 - 0.5);
 			if (b > pw)
 				b = pw;
-			if (d > pw)
-				d = pw;
+			if (d > ph)
+				d = ph;
+			if (a >= b || c >= d)
+				continue;
 			dentro &= a >= p.x && b <= p.x + p.w && c >= p.y && d <= p.y + p.h;
-			/* e no máximo um pixel a mais de cada lado */
-			justo &= p.x >= a - 1 && p.x + p.w <= b + 1 && p.y >= c - 1 && p.y + p.h <= d + 1;
+			/* e no máximo um pixel a mais de cada lado (dois na
+			 * vertical: o canto é arredondado antes de ir por ey) */
+			justo &= p.x >= a - 1 && p.x + p.w <= b + 1 && p.y >= c - 2 && p.y + p.h <= d + 2;
 		}
 	}
-	conferir(dentro, "sorteios em 7 escalas: os pixels do desenho ficam dentro do dano");
-	conferir(justo, "...e o dano passa no máximo um pixel de cada lado");
+	conferir(dentro, "sorteios em 8 escalas: os pixels do desenho ficam dentro do dano");
+	conferir(justo, "...e o dano passa no máximo um pixel de cada lado (dois na vertical)");
 
 	struct dano_ret g = dano_px_gl((struct dano_ret){ 10, 20, 30, 40 }, 800);
 	conferir(g.x == 10 && g.y == 740 && g.w == 30 && g.h == 40, "no GL: contado de baixo");

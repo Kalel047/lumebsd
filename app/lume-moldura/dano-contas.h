@@ -227,16 +227,22 @@ dano_area(const struct dano *d)
 
 /*
  * Um retângulo lógico (global) nos pixels de uma tela: a tela começa em
- * (tx, ty) no espaço lógico e tem pw x ph pixels, "escala" pixels por
- * lógico. Arredondado para fora (o desenho põe cada canto no pixel mais
- * perto, que fica sempre entre o de baixo e o de cima) e preso à tela. Devolve falso se não sobra nada.
+ * (tx, ty) no espaço lógico e tem pw x ph pixels; "ex" pixels por lógico na
+ * horizontal e "ey" na vertical (pw / lw e ph / lh: numa escala
+ * fracionária os dois podem diferir um pouco). O desenho põe cada canto no
+ * múltiplo de 1 / ex mais perto (nos dois eixos), que vai aos pixels por
+ * ex e ey: arredondado para fora, o dano cobre sempre esse pixel. Preso à
+ * tela. Devolve falso se não sobra nada.
  */
 static inline bool
-dano_logico_px(double x, double y, double w, double h, double tx, double ty, double escala,
-    int pw, int ph, struct dano_ret *px)
+dano_logico_px(double x, double y, double w, double h, double tx, double ty, double ex,
+    double ey, int pw, int ph, struct dano_ret *px)
 {
-	double x0 = floor((x - tx) * escala), y0 = floor((y - ty) * escala);
-	double x1 = ceil((x + w - tx) * escala), y1 = ceil((y + h - ty) * escala);
+	if (w <= 0 || h <= 0)
+		return false;
+	double x0 = floor((x - tx) * ex), x1 = ceil((x + w - tx) * ex);
+	double y0 = floor(floor((y - ty) * ex) / ex * ey);
+	double y1 = ceil(ceil((y + h - ty) * ex) / ex * ey);
 	if (x0 < 0)
 		x0 = 0;
 	if (y0 < 0)
@@ -245,7 +251,7 @@ dano_logico_px(double x, double y, double w, double h, double tx, double ty, dou
 		x1 = pw;
 	if (y1 > ph)
 		y1 = ph;
-	if (x1 <= x0 || y1 <= y0 || w <= 0 || h <= 0)
+	if (x1 <= x0 || y1 <= y0)
 		return false;
 	*px = (struct dano_ret){ (int)x0, (int)y0, (int)(x1 - x0), (int)(y1 - y0) };
 	return true;

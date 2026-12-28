@@ -26,6 +26,19 @@
  * Com vários monitores, os passos 1 a 3 e o 5 vão uma vez por tela, cada
  * uma na sua parte do quadro e na sua escala (o espaço é lógico; o
  * viewport de cada passo leva a parte lógica da tela aos pixels dela).
+ *
+ * Cada passo só trabalha onde a tela mudou (o dano, dano.c): os passos 1 a
+ * 3 desenham a cena inteira com o glScissor em cada retângulo do dano da
+ * cena (o quadro da tela guarda o anterior; o fundo opaco vem primeiro e
+ * cobre o resto do quadro anterior no recorte); a viscosidade mistura só
+ * na região que assenta (com a do quadro anterior: o histórico é
+ * pingue-pongue); a saída recebe a mistura e o cursor pintado, o antigo e
+ * o novo, unidos aos danos dos quadros que o buffer de trás ainda não viu
+ * (a idade dele). O que a moldura desenha (as janelas, as barras, o fio, o
+ * painel, os menus, as camadas) entra no dano pelo retrato: a lista do que
+ * cada quadro de uma tela desenha, comparada com a do quadro anterior; o
+ * conteúdo dos programas, pelo dano dos commits. A Ruptura redesenha a
+ * tela inteira a cada quadro.
  */
 #include <errno.h>
 #include <limits.h>
@@ -285,6 +298,8 @@ desenho_tela_nova(struct moldura *m, struct tela *t)
 	alvo(&t->fb_hist[1], &t->tex_hist[1], t->pw, t->ph);
 	t->lido = 0;
 	t->hist_limpo = true;
+	/* O primeiro quadro dela é inteiro. */
+	dano_tela_zerar(t);
 }
 
 void
@@ -297,6 +312,9 @@ desenho_tela_saiu(struct moldura *m, struct tela *t)
 	glDeleteTextures(3, texs);
 	t->fb_quadro = t->fb_hist[0] = t->fb_hist[1] = 0;
 	t->tex_quadro = t->tex_hist[0] = t->tex_hist[1] = 0;
+	free(t->retrato);
+	t->retrato = NULL;
+	t->nretrato = t->cap_retrato = 0;
 }
 
 /* As peças do motor do tamanho do arranjo: as barras de título (em todas
@@ -503,6 +521,7 @@ desenhar_barra(struct moldura *m, struct janela *j)
 	motor_cena_liberar(&c);
 	j->barra_w = w;
 	j->barra_suja = false;
+	j->barra_versao++;
 }
 
 static void
@@ -548,6 +567,7 @@ desenhar_painel(struct moldura *m)
 	renderizar(m, m->mot_painel, &c, m->painel_tex);
 	motor_cena_liberar(&c);
 	m->painel_sujo = false;
+	m->painel_versao++;
 }
 
 static void
@@ -586,6 +606,7 @@ desenhar_menu(struct moldura *m)
 	renderizar(m, m->mot_menu, &c, m->menu_tex);
 	motor_cena_liberar(&c);
 	m->menu_sujo = false;
+	m->menu_versao++;
 }
 
 /* O aviso da tela bloqueada sem o programa de bloqueio: as linhas no meio
@@ -655,6 +676,7 @@ desenhar_aviso(struct moldura *m)
 	renderizar(m, m->mot_aviso, &c, m->aviso_tex);
 	motor_cena_liberar(&c);
 	m->aviso_sujo = false;
+	m->aviso_versao++;
 }
 
 /* --- o quadro ------------------------------------------------------------- */
@@ -731,17 +753,9 @@ retangulo(struct moldura *m, float x, float y, float w, float h, float a)
 	quad(m, x, y, w, h, 0, 0, 0, 0);
 }
 
+/* Uma superfície só (sem as filhas), com o programa da janela já em uso. */
 static void
-fio(struct moldura *m, float x, float y, float w, float h, float a)
-{
-	retangulo(m, x - 1, y - 1, w + 2, 1, a);
-	retangulo(m, x - 1, y + h, w + 2, 1, a);
-	retangulo(m, x - 1, y, 1, h, a);
-	retangulo(m, x + w, y, 1, h, a);
-}
-
-static void
-arvore(struct moldura *m, struct sup *s, float x, float y, float intensidade)
+uma_sup(struct moldura *m, struct sup *s, float x, float y, float intensidade)
 {
 	if (s->tem_buffer && s->tex) {
 		if (!fora_da_tela)
@@ -765,15 +779,20 @@ arvore(struct moldura *m, struct sup *s, float x, float y, float intensidade)
 		else
 			quad(m, x, y, (float)s->w, (float)s->h, u0, v0, u1, v1);
 	}
+}
+
+static void
+arvore(struct moldura *m, struct sup *s, float x, float y, float intensidade)
+{
+	uma_sup(m, s, x, y, intensidade);
 	struct sub *f;
 	wl_list_for_each(f, &s->subs, link)
 		if (f->s != NULL)
 			arvore(m, f->s, x + f->x, y + f->y, intensidade);
 }
 
-void
-desenho_conteudo(struct moldura *m, struct sup *s, float x, float y, float intensidade,
-    float rx, float ry, float rw, float rh, float raio)
+static void
+usar_janela(struct moldura *m, float rx, float ry, float rw, float rh, float raio)
 {
 	usar(m, m->p_janela);
 	glUniform1i(glGetUniformLocation(m->p_janela, "tex"), 0);
@@ -783,6 +802,13 @@ desenho_conteudo(struct moldura *m, struct sup *s, float x, float y, float inten
 	glUniform1f(glGetUniformLocation(m->p_janela, "grao"), m->grao);
 	glUniform3fv(glGetUniformLocation(m->p_janela, "papel"), 1, m->papel);
 	glUniform3fv(glGetUniformLocation(m->p_janela, "tinta"), 1, m->cor_tinta);
+}
+
+void
+desenho_conteudo(struct moldura *m, struct sup *s, float x, float y, float intensidade,
+    float rx, float ry, float rw, float rh, float raio)
+{
+	usar_janela(m, rx, ry, rw, rh, raio);
 	arvore(m, s, x, y, intensidade);
 }
 
@@ -868,20 +894,24 @@ desenho_cursor_imagem(struct moldura *m, struct imagem_cursor *ic)
 	return true;
 }
 
-static void
-cursor(struct moldura *m)
+/* O cursor deste quadro: a imagem e se é pintado (falso: nenhum, ou no
+ * plano da placa). No plano ele também está na tela (o horário dos quadros
+ * conta), mas não é pintado (nunca os dois). */
+static bool
+cursor_deste_quadro(struct moldura *m, struct imagem_cursor *ic)
 {
-	struct imagem_cursor ic;
-	if (!desenho_cursor_imagem(m, &ic))
-		return;
-	float x = (float)m->px - ic.hx, y = (float)m->py - ic.hy;
-	/* No plano do cursor da placa ele também está na tela (o horário dos
-	 * quadros conta), mas não é pintado (nunca os dois). */
-	if (ic.sup != NULL)
-		apresentacao_visto(m, ic.sup, x, y);
-	if (cursor_em_hardware(m))
-		return;
-	textura(m, ic.tex, x, y, ic.w, ic.h, 0, 0, 1, 1, ic.bgra);
+	if (!desenho_cursor_imagem(m, ic))
+		return false;
+	if (ic->sup != NULL)
+		apresentacao_visto(m, ic->sup, (float)m->px - ic->hx, (float)m->py - ic->hy);
+	return !cursor_em_hardware(m);
+}
+
+static void
+cursor(struct moldura *m, const struct imagem_cursor *ic)
+{
+	textura(m, ic->tex, (float)m->px - ic->hx, (float)m->py - ic->hy, ic->w, ic->h, 0, 0, 1, 1,
+	    ic->bgra);
 }
 
 static struct janela *
@@ -894,23 +924,6 @@ janela_do_popup(struct popup *p)
 		x = x->p ? x->p->pai : NULL;
 	}
 	return NULL;
-}
-
-/* A tela bloqueada: a superfície de bloqueio dela (sem a tinta), ou o
- * aviso, se o programa parou. Nada mais. */
-static void
-cena_bloqueada(struct moldura *m, const struct tela *t)
-{
-	if (m->bloqueio == NULL) {
-		if (m->aviso_tex)
-			textura(m, m->aviso_tex, t->lx + (t->lw - m->aviso_w) / 2.0f,
-			    t->ly + (t->lh - m->aviso_h) / 2.0f, (float)m->aviso_w, (float)m->aviso_h,
-			    0, 1, 1, 0, false);
-		return;
-	}
-	struct sup *s = bloqueio_sup_da_tela(m, t->indice);
-	if (s != NULL)
-		conteudo(m, s, (float)t->lx, (float)t->ly, 0);
 }
 
 static float
@@ -948,64 +961,393 @@ desenho_menus(struct moldura *m, bool cima)
 	}
 }
 
-/* O que vai numa tela: o fundo, as camadas, as janelas, o painel, os
- * menus. */
-static void
-cena_tela(struct moldura *m, const struct tela *t)
+/* --- o retrato: o que um quadro de uma tela desenha ---------------------
+ * A cena de uma tela é uma lista de peças, de baixo para cima: o fundo,
+ * cada superfície (a de uma janela, de uma subsuperfície, de um menu, de
+ * uma camada, de bloqueio, o ícone do arrasto, uma janela solta do X11), a
+ * barra e os quatro lados do fio de cada janela, o painel, o menu de
+ * programas, o aviso da tela bloqueada. O desenho da Lume desenha a lista;
+ * o dano compara a lista de agora com a do quadro anterior da tela: a peça
+ * que aparece, some, anda, muda de tamanho, de aparência (a tinta, o tom
+ * do fio, a versão da textura) ou de ordem soma o retângulo antigo e o
+ * novo. */
+
+enum { PC_FUNDO, PC_TEXTURA, PC_RET, PC_SUP };
+/* De quem é cada peça (na chave, com o id da janela ou a série da
+ * superfície). */
+enum { K_FUNDO = 1, K_AVISO, K_BARRA, K_FIO, K_PAINEL = K_FIO + 4, K_MENU, K_SUP };
+
+struct peca {
+	int tipo;
+	uint64_t chave, assin;
+	float x, y, w, h;		/* o retângulo lógico */
+	struct sup *s;			/* PC_SUP */
+	float a;			/* PC_SUP: a intensidade da tinta; PC_RET: o alfa */
+	GLuint tex;			/* PC_TEXTURA */
+	float u0, v0, u1, v1;
+};
+
+struct pecas {
+	struct peca *p;
+	int n, cap;
+	bool faltou;			/* sem memória: a tela inteira */
+};
+
+static uint64_t
+juntar(uint64_t h, const void *d, size_t n)
 {
-	glDisable(GL_DEPTH_TEST);
-	glDisable(GL_BLEND);
-	usar(m, m->p_fundo);
-	glUniform3fv(glGetUniformLocation(m->p_fundo, "papel"), 1, m->papel);
-	glUniform1f(glGetUniformLocation(m->p_fundo, "grao"), m->grao);
-	quad(m, 0, 0, (float)m->w, (float)m->h, 0, 0, 0, 0);
-	glEnable(GL_BLEND);
-	glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+	const unsigned char *b = d;
+	for (size_t i = 0; i < n; i++) {
+		h ^= b[i];
+		h *= 1099511628211ull;
+	}
+	return h;
+}
+
+static uint64_t
+chave(int tipo, uint32_t id)
+{
+	return (uint64_t)tipo << 32 | id;
+}
+
+/* A peça entra na lista, com a assinatura da aparência dela ("extra": o
+ * que não está nos campos, como a versão de uma textura). */
+static void
+por(struct pecas *l, struct peca pc, uint64_t extra)
+{
+	if (l->n == l->cap) {
+		int cap = l->cap ? l->cap * 2 : 64;
+		struct peca *p = realloc(l->p, sizeof(*p) * (size_t)cap);
+		if (p == NULL) {
+			l->faltou = true;
+			return;
+		}
+		l->p = p;
+		l->cap = cap;
+	}
+	uint64_t h = 14695981039346656037ull;
+	h = juntar(h, &pc.tipo, sizeof(pc.tipo));
+	h = juntar(h, &pc.x, sizeof(float) * 4);
+	h = juntar(h, &pc.a, sizeof(pc.a));
+	h = juntar(h, &pc.tex, sizeof(pc.tex));
+	h = juntar(h, &pc.u0, sizeof(float) * 4);
+	pc.assin = juntar(h, &extra, sizeof(extra));
+	l->p[l->n++] = pc;
+}
+
+/* Uma superfície e as filhas, como arvore() as desenha. */
+static void
+por_arvore(struct moldura *m, struct pecas *l, struct sup *s, float x, float y, float intensidade)
+{
+	if (s->tem_buffer && s->tex) {
+		struct peca pc = { .tipo = PC_SUP, .chave = chave(K_SUP, s->serie), .x = x, .y = y,
+			.w = (float)s->w, .h = (float)s->h, .s = s, .a = intensidade };
+		/* O que muda a aparência sem mudar o lugar (o conteúdo vem pelo
+		 * dano dos commits). */
+		struct {
+			GLuint tex;
+			int tw, th, escala;
+			bool opaca, gpu, invertida;
+			double v[4];
+		} q = { s->tex, s->tw, s->th, s->escala, s->opaca, s->gpu, s->invertida,
+			{ s->vsx, s->vsy, s->vsw, s->vsh } };
+		por(l, pc, juntar(0, &q, sizeof(q)));
+		/* O horário dos quadros: ela está nesta tela (também quando o
+		 * dano não passa por ela). */
+		apresentacao_visto(m, s, x, y);
+	}
+	struct sub *f;
+	wl_list_for_each(f, &s->subs, link)
+		if (f->s != NULL)
+			por_arvore(m, l, f->s, x + f->x, y + f->y, intensidade);
+}
+
+static void
+por_textura(struct pecas *l, uint64_t k, GLuint tex, float x, float y, float w, float h,
+    float u0, float v0, float u1, float v1, unsigned versao)
+{
+	struct peca pc = { .tipo = PC_TEXTURA, .chave = k, .x = x, .y = y, .w = w, .h = h,
+		.tex = tex, .u0 = u0, .v0 = v0, .u1 = u1, .v1 = v1 };
+	por(l, pc, versao);
+}
+
+static void
+por_ret(struct pecas *l, uint64_t k, float x, float y, float w, float h, float a)
+{
+	struct peca pc = { .tipo = PC_RET, .chave = k, .x = x, .y = y, .w = w, .h = h, .a = a };
+	por(l, pc, 0);
+}
+
+/* As camadas de um nível nesta tela (como desenho_camadas). */
+static void
+por_camadas(struct moldura *m, struct pecas *l, const struct tela *t, enum nivel n)
+{
+	struct camada *c;
+	wl_list_for_each(c, &m->camadas, link)
+		if (c->e.nivel == n && c->tela == t->indice && camada_visivel(c))
+			por_arvore(m, l, c->s, (float)c->x, (float)c->y, intensidade_camada(m));
+}
+
+/* Os menus (como desenho_menus). */
+static void
+por_menus(struct moldura *m, struct pecas *l, bool cima)
+{
+	struct popup *p;
+	wl_list_for_each(p, &m->popups, link) {
+		if (!p->mapeado || p->xs == NULL || p->xs->s == NULL)
+			continue;
+		int qual = camadas_popup(p);
+		if (qual < 0 || (qual == 1) != cima)
+			continue;
+		int gx, gy;
+		xsup_origem(p->xs, &gx, &gy);
+		por_arvore(m, l, p->xs->s, (float)(gx - p->xs->gx), (float)(gy - p->xs->gy),
+		    popup_raiz(p)->camada != NULL ? intensidade_camada(m) :
+		    intensidade_de(m, janela_do_popup(p)));
+	}
+}
+
+/* O que vai numa tela: o fundo, as camadas, as janelas, o painel, os
+ * menus; com a tela bloqueada, a superfície de bloqueio dela (sem a
+ * tinta) ou, se o programa parou, o aviso. */
+static void
+retrato(struct moldura *m, const struct tela *t, struct pecas *l)
+{
+	l->n = 0;
+	l->faltou = false;
+	struct peca fundo = { .tipo = PC_FUNDO, .chave = chave(K_FUNDO, 0), .x = (float)t->lx,
+		.y = (float)t->ly, .w = (float)t->lw, .h = (float)t->lh };
+	por(l, fundo, 0);
 	if (m->bloqueada) {
-		cena_bloqueada(m, t);
+		if (m->bloqueio == NULL) {
+			if (m->aviso_tex)
+				por_textura(l, chave(K_AVISO, 0), m->aviso_tex,
+				    t->lx + (t->lw - m->aviso_w) / 2.0f, t->ly + (t->lh - m->aviso_h) / 2.0f,
+				    (float)m->aviso_w, (float)m->aviso_h, 0, 1, 1, 0, m->aviso_versao);
+			return;
+		}
+		struct sup *s = bloqueio_sup_da_tela(m, t->indice);
+		if (s != NULL)
+			por_arvore(m, l, s, (float)t->lx, (float)t->ly, 0);
 		return;
 	}
 
 	struct janela *j;
-	desenho_camadas(m, t, C_FUNDO);
-	desenho_camadas(m, t, C_BAIXO);
+	por_camadas(m, l, t, C_FUNDO);
+	por_camadas(m, l, t, C_BAIXO);
 	wl_list_for_each(j, &m->janelas, link) {
 		if (!janelas_visivel(j))
 			continue;
 		int w = janelas_largura(j), h = janelas_altura(j);
 		float sx = (float)(j->x - janela_gx(j)), sy = (float)(j->y - janela_gy(j));
 		if (j->ssd && !j->cheia) {
-			float bw = (float)j->barra_w;
-			textura(m, j->barra_tex, (float)j->x, (float)(j->y - BARRA), bw, BARRA,
-			    0, 1, bw / m->w, 0, false);
-			fio(m, (float)j->x, (float)(j->y - BARRA), (float)w, (float)(h + BARRA),
-			    m->ativa == j ? 0.55f : 0.3f);
+			float bw = (float)j->barra_w, x = (float)j->x, y = (float)(j->y - BARRA);
+			float fw = (float)w, fh = (float)(h + BARRA), a = m->ativa == j ? 0.55f : 0.3f;
+			por_textura(l, chave(K_BARRA, (uint32_t)j->id), j->barra_tex, x, y, bw, BARRA,
+			    0, 1, bw / m->w, 0, j->barra_versao);
+			/* O fio: os quatro lados, 1 pixel lógico para fora. */
+			por_ret(l, chave(K_FIO, (uint32_t)j->id), x - 1, y - 1, fw + 2, 1, a);
+			por_ret(l, chave(K_FIO + 1, (uint32_t)j->id), x - 1, y + fh, fw + 2, 1, a);
+			por_ret(l, chave(K_FIO + 2, (uint32_t)j->id), x - 1, y, 1, fh, a);
+			por_ret(l, chave(K_FIO + 3, (uint32_t)j->id), x + fw, y, 1, fh, a);
 		}
-		conteudo(m, janela_sup(j), sx, sy, intensidade_de(m, j));
+		struct sup *s = janela_sup(j);
+		if (s != NULL)
+			por_arvore(m, l, s, sx, sy, intensidade_de(m, j));
 	}
 	/* O painel, na tela principal (some com uma janela em tela cheia
 	 * nela), junto com as camadas top, antes delas. */
 	if (t->indice == 0 && !janelas_cheia_na_tela(m, 0))
-		textura(m, m->painel_tex, 0, 0, (float)t->lw, PAINEL, 0, 1, (float)t->lw / m->w, 0, false);
-	desenho_camadas(m, t, C_TOPO);
-	desenho_menus(m, false);
+		por_textura(l, chave(K_PAINEL, 0), m->painel_tex, 0, 0, (float)t->lw, PAINEL, 0, 1,
+		    (float)t->lw / m->w, 0, m->painel_versao);
+	por_camadas(m, l, t, C_TOPO);
+	por_menus(m, l, false);
 	/* As janelas soltas do X11 (menus e dicas), no lugar que o app disse. */
 	struct xjan *xj;
 	wl_list_for_each(xj, &m->xjans, link)
 		if (xj->solta && xj->mapeada_x && xj->s != NULL && xj->s->tem_buffer)
-			conteudo(m, xj->s, (float)xj->x, (float)xj->y, intensidade_de(m, m->ativa));
+			por_arvore(m, l, xj->s, (float)xj->x, (float)xj->y, intensidade_de(m, m->ativa));
 	if (m->menu_aberto && t->indice == 0) {
 		int alt = janelas_menu_altura(m);
 		int total = MENU_ITEM + 8 + (MENU_ITENS + 1) * MENU_ITEM + 8;
-		textura(m, m->menu_tex, MENU_X, PAINEL, MENU_W, (float)alt, 0, 1, 1,
-		    1.0f - (float)alt / total, false);
+		por_textura(l, chave(K_MENU, 0), m->menu_tex, MENU_X, PAINEL, MENU_W, (float)alt, 0, 1, 1,
+		    1.0f - (float)alt / total, m->menu_versao);
 	}
-	desenho_camadas(m, t, C_CIMA);
-	desenho_menus(m, true);
+	por_camadas(m, l, t, C_CIMA);
+	por_menus(m, l, true);
 	/* O ícone do arrasto, debaixo do ponteiro. */
 	if (m->arrasto != NULL && m->arrasto->icone != NULL && m->arrasto->icone->tem_buffer)
-		conteudo(m, m->arrasto->icone, (float)(m->px - m->arrasto->icone->cursor_hx),
+		por_arvore(m, l, m->arrasto->icone, (float)(m->px - m->arrasto->icone->cursor_hx),
 		    (float)(m->py - m->arrasto->icone->cursor_hy), 0);
+}
+
+/* Desenha as peças, de baixo para cima. */
+static void
+pintar(struct moldura *m, const struct pecas *l)
+{
+	bool janela = false;
+	glDisable(GL_DEPTH_TEST);
+	for (int i = 0; i < l->n; i++) {
+		const struct peca *pc = &l->p[i];
+		switch (pc->tipo) {
+		case PC_FUNDO:
+			/* O papel, opaco (sem mistura): cobre o que havia. */
+			glDisable(GL_BLEND);
+			usar(m, m->p_fundo);
+			glUniform3fv(glGetUniformLocation(m->p_fundo, "papel"), 1, m->papel);
+			glUniform1f(glGetUniformLocation(m->p_fundo, "grao"), m->grao);
+			quad(m, 0, 0, (float)m->w, (float)m->h, 0, 0, 0, 0);
+			glEnable(GL_BLEND);
+			glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+			janela = false;
+			break;
+		case PC_TEXTURA:
+			textura(m, pc->tex, pc->x, pc->y, pc->w, pc->h, pc->u0, pc->v0, pc->u1, pc->v1, false);
+			janela = false;
+			break;
+		case PC_RET:
+			retangulo(m, pc->x, pc->y, pc->w, pc->h, pc->a);
+			janela = false;
+			break;
+		case PC_SUP:
+			if (!janela)
+				usar_janela(m, 0, 0, 0, 0, 0);
+			janela = true;
+			uma_sup(m, pc->s, pc->x, pc->y, pc->a);
+			break;
+		}
+	}
+}
+
+/* Tudo o que muda a tela inteira: o papel, a tinta, o tema, a tela
+ * bloqueada, a interface, o tamanho e a escala dela e do arranjo. */
+static uint64_t
+assinatura(const struct moldura *m, const struct tela *t)
+{
+	struct {
+		float papel[3], cor_tinta[3], grao, tinta, escala, pecas;
+		bool ligada, bloqueada, programa, noite;
+		int interface, w, h, lx, ly, lw, lh, pw, ph;
+	} a;
+	memset(&a, 0, sizeof(a));
+	memcpy(a.papel, m->papel, sizeof(a.papel));
+	memcpy(a.cor_tinta, m->cor_tinta, sizeof(a.cor_tinta));
+	a.grao = m->grao;
+	a.tinta = m->tinta;
+	a.escala = t->escala;
+	a.pecas = m->pecas_escala;
+	a.ligada = m->tinta_ligada;
+	a.bloqueada = m->bloqueada;
+	a.programa = m->bloqueio != NULL;
+	a.noite = m->noite;
+	a.interface = (int)m->interface;
+	a.w = m->w;
+	a.h = m->h;
+	a.lx = t->lx;
+	a.ly = t->ly;
+	a.lw = t->lw;
+	a.lh = t->lh;
+	a.pw = t->pw;
+	a.ph = t->ph;
+	return juntar(14695981039346656037ull, &a, sizeof(a)) | 1;
+}
+
+/* Compara o retrato de agora com o do quadro anterior da tela: o que
+ * mudou vai para o dano dela. As peças ficam na ordem; uma que passou à
+ * frente de outra (subiu) soma o retângulo dela. */
+static void
+comparar(struct tela *t, const struct pecas *l)
+{
+	static bool *usada;
+	static int cap_usada;
+	if (cap_usada < t->nretrato) {
+		bool *u = realloc(usada, sizeof(*u) * (size_t)t->nretrato);
+		if (u == NULL) {
+			t->dano_tudo = true;
+			return;
+		}
+		usada = u;
+		cap_usada = t->nretrato;
+	}
+	if (t->nretrato > 0)
+		memset(usada, 0, sizeof(*usada) * (size_t)t->nretrato);
+	int maior = -1, dica = 0;
+	for (int i = 0; i < l->n; i++) {
+		const struct peca *p = &l->p[i];
+		int k = -1;
+		for (int n = 0; n < t->nretrato; n++) {
+			int c = (dica + n) % t->nretrato;
+			if (!usada[c] && t->retrato[c].chave == p->chave) {
+				k = c;
+				break;
+			}
+		}
+		if (k < 0) {
+			dano_tela_somar(t, p->x, p->y, p->w, p->h);
+			continue;
+		}
+		usada[k] = true;
+		dica = k + 1;
+		const struct peca *a = &t->retrato[k];
+		bool mudou = a->assin != p->assin || k < maior;
+		if (k > maior)
+			maior = k;
+		if (mudou) {
+			dano_tela_somar(t, a->x, a->y, a->w, a->h);
+			dano_tela_somar(t, p->x, p->y, p->w, p->h);
+		}
+	}
+	for (int k = 0; k < t->nretrato; k++)
+		if (!usada[k])
+			dano_tela_somar(t, t->retrato[k].x, t->retrato[k].y, t->retrato[k].w,
+			    t->retrato[k].h);
+}
+
+/* O retrato de agora fica para o próximo quadro da tela. */
+static void
+guardar_retrato(struct tela *t, const struct pecas *l)
+{
+	if (l->faltou)
+		goto sem;
+	if (t->cap_retrato < l->n) {
+		struct peca *p = realloc(t->retrato, sizeof(*p) * (size_t)l->n);
+		if (p == NULL)
+			goto sem;
+		t->retrato = p;
+		t->cap_retrato = l->n;
+	}
+	if (l->n > 0)
+		memcpy(t->retrato, l->p, sizeof(*l->p) * (size_t)l->n);
+	t->nretrato = l->n;
+	return;
+sem:
+	/* Sem o retrato, o próximo quadro é inteiro. */
+	t->nretrato = 0;
+	t->assinatura = 0;
+}
+
+/* O dano do conteúdo das superfícies (os commits) vai para as telas onde
+ * elas estão desenhadas agora. */
+static void
+conteudo_para_telas(struct moldura *m)
+{
+	static struct pecas l;
+	if (m->r == NULL) {
+		int antes = m->tela_desenho;
+		m->tela_desenho = -1;
+		for (int i = 0; i < m->ntelas; i++) {
+			retrato(m, &m->telas[i], &l);
+			for (int k = 0; k < l.n; k++) {
+				struct sup *s = l.p[k].s;
+				if (l.p[k].tipo == PC_SUP && (s->dano_inteiro || !dano_vazio(&s->dano)))
+					dano_sup_na_tela(m, s, l.p[k].x, l.p[k].y);
+			}
+		}
+		m->tela_desenho = antes;
+	}
+	/* O das que não aparecem em tela nenhuma (e o da Ruptura, que
+	 * redesenha tudo): esquecido. */
+	dano_sup_esquecer(m);
 }
 
 /* A foto (o controle, Print): cada tela põe o seu quadro no lugar dela no
@@ -1048,52 +1390,165 @@ foto_tela(struct moldura *m, struct tela *t)
 	controle_foto_pronta(m);
 }
 
+/* Os pixels lógicos por pixel de uma tela, nos dois eixos. */
+static void
+escalas(const struct tela *t, double *ex, double *ey)
+{
+	*ex = (double)t->pw / t->lw;
+	*ey = (double)t->ph / t->lh;
+}
+
+/* Desenha "f" (a cena, a mistura, o cursor) em cada retângulo de "d" (em
+ * pixels da tela, de cima para baixo), com o glScissor; uma vez só, sem
+ * recorte, se ele cobre a tela. */
+#define RECORTADO(m, t, d, corpo) do {						\
+	if (dano_e_tudo((d), (t)->pw, (t)->ph)) {				\
+		corpo;								\
+	} else {								\
+		glEnable(GL_SCISSOR_TEST);					\
+		for (int r_ = 0; r_ < (d)->n; r_++) {				\
+			struct dano_ret g_ = dano_px_gl((d)->r[r_], (t)->ph);	\
+			glScissor(g_.x, g_.y, g_.w, g_.h);			\
+			corpo;							\
+		}								\
+		glDisable(GL_SCISSOR_TEST);					\
+	}									\
+} while (0)
+
 /* O quadro de uma tela: a cena no quadro dela, a viscosidade (a mistura
  * "f" com o histórico dela), a saída dela com o cursor por cima, a foto e
- * as capturas. A troca de página fica para quem chama. */
+ * as capturas, cada passo só no dano. A troca de página fica para quem
+ * chama (com t->ult_saida, o dano da saída deste quadro). */
 static void
 quadro_tela(struct moldura *m, struct tela *t, float f)
 {
+	static struct pecas agora;
 	m->tela_desenho = t->indice;
+	double ex, ey;
+	escalas(t, &ex, &ey);
+
+	/* O dano da cena: o que somaram desde o último quadro, e o que o
+	 * retrato de agora tem de diferente do anterior. A Ruptura (e
+	 * LUME_MOLDURA_SEM_DANO) redesenha a tela inteira. */
+	bool lume = m->r == NULL || m->bloqueada;
+	if (lume)
+		retrato(m, t, &agora);
+	uint64_t a = assinatura(m, t);
+	if (m->sem_dano || m->r != NULL || a != t->assinatura || (lume && agora.faltou))
+		t->dano_tudo = true;
+	t->assinatura = a;
+	if (lume && !t->dano_tudo)
+		comparar(t, &agora);
+	if (lume)
+		guardar_retrato(t, &agora);
+	else
+		t->nretrato = 0;
+	struct dano cena;
+	bool tudo = t->dano_tudo;
+	dano_limpar(&cena);
+	if (tudo) {
+		dano_tudo(&cena, t->pw, t->ph);
+	} else {
+		for (int i = 0; i < t->dano.n; i++) {
+			struct dano_ret r = t->dano.r[i], px;
+			if (dano_logico_px(r.x, r.y, r.w, r.h, t->lx, t->ly, ex, ey, t->pw, t->ph, &px))
+				dano_somar(&cena, px.x, px.y, px.w, px.h);
+		}
+	}
+	dano_limpar(&t->dano);
+	t->dano_tudo = false;
+
+	/* 1 a 3: a cena, só no dano (o quadro dela guarda o anterior). */
 	glBindFramebuffer(GL_FRAMEBUFFER, t->fb_quadro);
 	vista_tela(m, t);
-	/* A tela bloqueada é a mesma nas duas interfaces (só o bloqueio). */
-	if (m->r != NULL && !m->bloqueada)
-		ruptura_cena(m, t);
-	else
-		cena_tela(m, t);
+	if (!dano_vazio(&cena)) {
+		/* A tela bloqueada é a mesma nas duas interfaces (só o bloqueio). */
+		if (!lume)
+			RECORTADO(m, t, &cena, ruptura_cena(m, t));
+		else
+			RECORTADO(m, t, &cena, pintar(m, &agora));
+	}
 
-	/* A viscosidade: o quadro novo assenta sobre o anterior desta tela. */
+	/* 4. A viscosidade: o quadro novo assenta sobre o anterior desta
+	 * tela, na região que assenta (dano-contas.h). */
 	if (t->hist_limpo)
 		f = 1.0f;
-	int escrito = 1 - t->lido;
+	struct dano mist;
+	dano_mistura_passo(&t->mistura, &cena, tudo || t->hist_limpo, f >= 1.0f, t->pw, t->ph, &mist);
 	glDisable(GL_BLEND);
-	glBindFramebuffer(GL_FRAMEBUFFER, t->fb_hist[escrito]);
-	vista_inteira(t);
-	usar(m, m->p_mistura);
-	glActiveTexture(GL_TEXTURE0);
-	glBindTexture(GL_TEXTURE_2D, t->tex_quadro);
-	glActiveTexture(GL_TEXTURE1);
-	glBindTexture(GL_TEXTURE_2D, t->tex_hist[t->lido]);
-	glUniform1i(glGetUniformLocation(m->p_mistura, "novo"), 0);
-	glUniform1i(glGetUniformLocation(m->p_mistura, "antes"), 1);
-	glUniform1f(glGetUniformLocation(m->p_mistura, "f"), f);
-	quad(m, 0, 0, 1, 1, 0, 0, 0, 0);
-	glActiveTexture(GL_TEXTURE0);
-	t->lido = escrito;
+	if (!dano_vazio(&mist)) {
+		int escrito = 1 - t->lido;
+		glBindFramebuffer(GL_FRAMEBUFFER, t->fb_hist[escrito]);
+		vista_inteira(t);
+		usar(m, m->p_mistura);
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D, t->tex_quadro);
+		glActiveTexture(GL_TEXTURE1);
+		glBindTexture(GL_TEXTURE_2D, t->tex_hist[t->lido]);
+		glUniform1i(glGetUniformLocation(m->p_mistura, "novo"), 0);
+		glUniform1i(glGetUniformLocation(m->p_mistura, "antes"), 1);
+		glUniform1f(glGetUniformLocation(m->p_mistura, "f"), f);
+		RECORTADO(m, t, &mist, quad(m, 0, 0, 1, 1, 0, 0, 0, 0));
+		glActiveTexture(GL_TEXTURE0);
+		t->lido = escrito;
+	}
 	t->hist_limpo = false;
 
-	/* Para a saída da tela, e o cursor por cima. */
+	/* 5. Para a saída da tela, e o cursor por cima: a mistura e o cursor
+	 * pintado (o antigo e o novo, com 1 pixel de folga), unidos aos danos
+	 * que o buffer de trás ainda não viu (a idade dele). */
 	GLuint saida = motor_saida_alvo(&m->tela, t->indice);
+	int idade = motor_saida_idade(&m->tela, t->indice);
+	struct imagem_cursor ic;
+	bool pinta = cursor_deste_quadro(m, &ic);
+	struct dano dsaida = mist, redesenho;
+	if (t->cur_pintado)
+		dano_somar(&dsaida, t->cur_ret.x, t->cur_ret.y, t->cur_ret.w, t->cur_ret.h);
+	struct dano_ret cr;
+	t->cur_pintado = pinta && dano_logico_px((float)m->px - ic.hx, (float)m->py - ic.hy, ic.w,
+	    ic.h, t->lx, t->ly, ex, ey, t->pw, t->ph, &cr);
+	if (t->cur_pintado) {
+		cr = dano_ret_cortar((struct dano_ret){ cr.x - 1, cr.y - 1, cr.w + 2, cr.h + 2 },
+		    (struct dano_ret){ 0, 0, t->pw, t->ph });
+		t->cur_ret = cr;
+		dano_somar(&dsaida, cr.x, cr.y, cr.w, cr.h);
+	}
+	if (tudo)
+		dano_tudo(&dsaida, t->pw, t->ph);
+	dano_anel_por(&t->anel, &dsaida);
+	if (m->sem_dano || !dano_anel_idade(&t->anel, idade, &redesenho))
+		dano_tudo(&redesenho, t->pw, t->ph);
 	glBindFramebuffer(GL_READ_FRAMEBUFFER, t->fb_hist[t->lido]);
 	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, saida);
-	glBlitFramebuffer(0, 0, t->pw, t->ph, 0, 0, t->pw, t->ph, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+	for (int i = 0; i < redesenho.n; i++) {
+		struct dano_ret g = dano_px_gl(redesenho.r[i], t->ph);
+		glBlitFramebuffer(g.x, g.y, g.x + g.w, g.y + g.h, g.x, g.y, g.x + g.w, g.y + g.h,
+		    GL_COLOR_BUFFER_BIT, GL_NEAREST);
+	}
 	glBindFramebuffer(GL_FRAMEBUFFER, saida);
-	glEnable(GL_BLEND);
-	glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-	vista_tela(m, t);
-	cursor(m);
-	glDisable(GL_BLEND);
+	if (t->cur_pintado) {
+		/* O cursor vai uma vez, recortado no retângulo dele, que está
+		 * inteiro no redesenho (o blit acabou de pôr o fundo ali). Não
+		 * retângulo a retângulo do dano: dois retângulos que se cruzam
+		 * pintariam o cursor duas vezes na parte comum, com a mistura
+		 * em dobro na borda dele. */
+		struct dano so_cursor;
+		dano_limpar(&so_cursor);
+		dano_somar(&so_cursor, t->cur_ret.x, t->cur_ret.y, t->cur_ret.w, t->cur_ret.h);
+		glEnable(GL_BLEND);
+		glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+		vista_tela(m, t);
+		RECORTADO(m, t, &so_cursor, cursor(m, &ic));
+		glDisable(GL_BLEND);
+	}
+	/* Para o controle e para a troca. */
+	t->ult_cena = cena;
+	t->ult_mistura = mist;
+	t->ult_saida = dsaida;
+	t->ult_redesenho = redesenho;
+	t->ult_idade = idade;
+	long long total = (long long)t->pw * t->ph;
+	t->ult_pct = total > 0 ? (int)((dano_area(&redesenho) * 100 + total / 2) / total) : 0;
 	foto_tela(m, t);
 	/* As capturas que esperavam um quadro desta tela (só se alguém
 	 * captura). */
@@ -1132,6 +1587,8 @@ preparar(struct moldura *m)
 			desenhar_barra(m, j);
 	if (m->bloqueada && m->bloqueio == NULL && (m->aviso_sujo || !m->aviso_tex))
 		desenhar_aviso(m);
+	/* O dano dos commits, no lugar de agora de cada superfície. */
+	conteudo_para_telas(m);
 }
 
 static void agendar_tela(struct moldura *m, struct tela *t);
@@ -1171,7 +1628,11 @@ desenho_tela(struct moldura *m, int i)
 
 	int r = 0;
 	if (m->drm) {
-		r = motor_saida_trocar_tela(&m->tela, i);
+		/* A troca com o dano da saída deste quadro (sem dano: inteira). */
+		int ret[4 * DANO_MAX], n = 0;
+		for (int k = 0; !m->sem_dano && k < t->ult_saida.n; k++, n++)
+			memcpy(ret + 4 * k, &t->ult_saida.r[k], sizeof(int) * 4);
+		r = motor_saida_trocar_tela_dano(&m->tela, i, ret, n);
 		if (r > 0) {
 			t->esperando = true;
 		} else if (r < 0) {
@@ -1515,5 +1976,6 @@ desenho_tela_mudou(struct moldura *m)
 {
 	for (int i = 0; i < m->ntelas; i++)
 		m->telas[i].hist_limpo = true;
+	dano_tudo_telas(m);
 	desenho_mudou(m);
 }

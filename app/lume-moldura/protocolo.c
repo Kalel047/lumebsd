@@ -77,12 +77,27 @@ sup_anexar(struct wl_client *c, struct wl_resource *r, struct wl_resource *buf,
 		wl_resource_add_destroy_listener(buf, &s->p_buf_morreu);
 }
 
+/* O dano que o cliente diz (até o commit): no espaço da superfície, ou do
+ * buffer (que o commit leva pela escala, a transformação e o viewporter
+ * dele). Retângulos enormes (INT32_MAX é comum: "tudo") ficam presos. */
 static void
 sup_dano(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y,
     int32_t w, int32_t h)
 {
-	(void)c; (void)x; (void)y; (void)w; (void)h;
-	sup_de(r)->p_dano = true;
+	(void)c;
+	struct dano_ret d = dano_ret_cortar((struct dano_ret){ x, y, w, h },
+	    (struct dano_ret){ -(1 << 20), -(1 << 20), 1 << 21, 1 << 21 });
+	dano_somar(&sup_de(r)->p_dano, d.x, d.y, d.w, d.h);
+}
+
+static void
+sup_dano_buffer(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y,
+    int32_t w, int32_t h)
+{
+	(void)c;
+	struct dano_ret d = dano_ret_cortar((struct dano_ret){ x, y, w, h },
+	    (struct dano_ret){ 0, 0, 1 << 20, 1 << 20 });
+	dano_somar(&sup_de(r)->p_dano_buf, d.x, d.y, d.w, d.h);
 }
 
 static void
@@ -113,7 +128,14 @@ sup_regiao(struct wl_client *c, struct wl_resource *r, struct wl_resource *reg)
 static void
 sup_transformar(struct wl_client *c, struct wl_resource *r, int32_t t)
 {
-	(void)c; (void)r; (void)t;
+	(void)c;
+	if (t < WL_OUTPUT_TRANSFORM_NORMAL || t > WL_OUTPUT_TRANSFORM_FLIPPED_270) {
+		wl_resource_post_error(r, WL_SURFACE_ERROR_INVALID_TRANSFORM, "transformação %d", t);
+		return;
+	}
+	/* O desenho ainda não gira o buffer; o dano conta com ela (a
+	 * superfície inteira, dano.c). */
+	sup_de(r)->p_transformacao = t;
 }
 
 static void
@@ -171,8 +193,17 @@ sup_confirmar(struct wl_client *c, struct wl_resource *r)
 	struct moldura *m = s->m;
 	(void)c;
 
+	/* O que faz o dano ser a superfície inteira: outro tamanho do buffer,
+	 * outra escala, transformação ou viewporter (antes e depois: o lugar
+	 * antigo vem do retrato do desenho). */
+	int antes_tw = s->tw, antes_th = s->th, antes_e = s->escala, antes_t = s->transformacao;
+	double antes_v[4] = { s->vsx, s->vsy, s->vsw, s->vsh };
+	int antes_vd[2] = { s->vdw, s->vdh };
+	bool novo = s->p_anexou && s->p_buf != NULL;
+	bool tinha = s->tem_buffer;
 	if (s->p_escala > 0)
 		s->escala = s->p_escala;
+	s->transformacao = s->p_transformacao;
 	if (s->p_anexou) {
 		struct wl_resource *antes = s->buf_gpu;
 		if (s->p_buf != NULL) {
@@ -206,7 +237,6 @@ sup_confirmar(struct wl_client *c, struct wl_resource *r)
 		}
 	}
 	s->p_dx = s->p_dy = 0;
-	s->p_dano = false;
 	/* O viewporter: a parte do buffer e o tamanho na tela. */
 	s->vsx = s->p_vsx;
 	s->vsy = s->p_vsy;
@@ -226,6 +256,15 @@ sup_confirmar(struct wl_client *c, struct wl_resource *r)
 			s->h = s->th / (s->escala > 0 ? s->escala : 1);
 		}
 	}
+	/* O dano do conteúdo: o que o cliente disse; a superfície inteira se
+	 * o buffer é o primeiro, mudou de tamanho, de escala, de
+	 * transformação ou de viewporter, ou veio um buffer novo sem dano
+	 * nenhum. */
+	bool inteira = !tinha || s->tw != antes_tw || s->th != antes_th || s->escala != antes_e ||
+	    s->transformacao != antes_t || s->vsx != antes_v[0] || s->vsy != antes_v[1] ||
+	    s->vsw != antes_v[2] || s->vsh != antes_v[3] || s->vdw != antes_vd[0] ||
+	    s->vdh != antes_vd[1] || (novo && dano_vazio(&s->p_dano) && dano_vazio(&s->p_dano_buf));
+	dano_sup_commit(s, inteira);
 	wl_list_insert_list(s->quadros.prev, &s->p_quadros);
 	wl_list_init(&s->p_quadros);
 	/* O horário dos quadros: os pedidos passam ao conteúdo novo. */
@@ -260,7 +299,7 @@ static const struct wl_surface_interface sup_impl = {
 	.commit = sup_confirmar,
 	.set_buffer_transform = sup_transformar,
 	.set_buffer_scale = sup_escala,
-	.damage_buffer = sup_dano,
+	.damage_buffer = sup_dano_buffer,
 	.offset = sup_deslocar,
 };
 
@@ -331,6 +370,10 @@ compositor_sup(struct wl_client *c, struct wl_resource *r, uint32_t id)
 	s->m = m;
 	s->escala = 1;
 	s->tela = -1;
+	/* Quem ela é para o retrato do desenho (um ponteiro pode voltar). */
+	if (++m->proxima_serie == 0)
+		m->proxima_serie = 1;
+	s->serie = m->proxima_serie;
 	s->p_vsx = s->p_vsy = s->p_vsw = s->p_vsh = s->vsx = s->vsy = s->vsw = s->vsh = -1;
 	s->p_vdw = s->p_vdh = s->vdw = s->vdh = -1;
 	wl_list_init(&s->p_quadros);

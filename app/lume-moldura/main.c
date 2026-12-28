@@ -19,7 +19,8 @@
  *                --tecla ctrl+super+e | --texto TEXTO | --rolar N |
  *                --abrir COMANDO | --ativar ID | --tinta sim|nao |
  *                --menu sim|nao | --ocioso SEGUNDOS | --destravar | --sair |
- *                --telas [reler | mais LxA[@E][:HZ] | menos NOME]
+ *                --telas [reler | mais LxA[@E][:HZ] | menos NOME] |
+ *                --dano [tudo]
  */
 #include <dirent.h>
 #include <sys/ioctl.h>
@@ -634,6 +635,7 @@ main(int argc, char **argv)
 		fprintf(stderr, "lume-moldura: não iniciou o protocolo (o mapa do teclado?)\n");
 		return 1;
 	}
+	dano_iniciar(m);
 	if (!desenho_iniciar(m)) {
 		fprintf(stderr, "lume-moldura: não iniciou o desenho\n");
 		return 1;

@@ -95,6 +95,14 @@ struct sessao {
 	struct quadro *q;
 	GLuint fb, tex;			/* o alvo fora da tela (janela, cursor) */
 	int fw, fh;
+	/* O dano desde o último ready (em pixels do buffer dela), e o buffer e
+	 * a tinta dele: outro buffer, outro tamanho ou outra tinta, inteiro. */
+	struct dano dano;
+	bool dano_tudo;
+	struct wl_resource *ult_buf;
+	struct wl_listener ult_buf_morreu;
+	uint32_t ult_formato;
+	float ult_tinta;
 	struct wl_list link;		/* moldura.cap_sessoes */
 };
 
@@ -417,13 +425,44 @@ quadro_falhou(struct quadro *q, enum ext_image_copy_capture_frame_v1_failure_rea
 }
 
 static void
-quadro_pronto(struct quadro *q, int w, int h)
+ult_buf_morreu(struct wl_listener *l, void *dados)
+{
+	struct sessao *s = wl_container_of(l, s, ult_buf_morreu);
+	(void)dados;
+	s->ult_buf = NULL;
+	wl_list_remove(&s->ult_buf_morreu.link);
+	wl_list_init(&s->ult_buf_morreu.link);
+}
+
+/* O frame está pronto: o dano desde o último ready (o primeiro da sessão,
+ * outro buffer, outro formato ou outro tamanho: inteiro). */
+static void
+quadro_pronto(struct quadro *q, struct sessao *s)
 {
 	struct timespec t;
 	clock_gettime(CLOCK_MONOTONIC, &t);
 	q->acabou = true;
+	struct wl_shm_buffer *b = q->buf != NULL ? wl_shm_buffer_get(q->buf) : NULL;
+	uint32_t formato = b != NULL ? wl_shm_buffer_get_format(b) : 0;
 	ext_image_copy_capture_frame_v1_send_transform(q->res, WL_OUTPUT_TRANSFORM_NORMAL);
-	ext_image_copy_capture_frame_v1_send_damage(q->res, 0, 0, w, h);
+	if (!s->copiou || s->dano_tudo || q->buf != s->ult_buf || formato != s->ult_formato) {
+		ext_image_copy_capture_frame_v1_send_damage(q->res, 0, 0, s->w, s->h);
+	} else {
+		dano_cortar(&s->dano, 0, 0, s->w, s->h);
+		for (int i = 0; i < s->dano.n; i++)
+			ext_image_copy_capture_frame_v1_send_damage(q->res, s->dano.r[i].x, s->dano.r[i].y,
+			    s->dano.r[i].w, s->dano.r[i].h);
+	}
+	dano_limpar(&s->dano);
+	s->dano_tudo = false;
+	if (s->ult_buf != q->buf) {
+		wl_list_remove(&s->ult_buf_morreu.link);
+		wl_list_init(&s->ult_buf_morreu.link);
+		s->ult_buf = q->buf;
+		if (q->buf != NULL)
+			wl_resource_add_destroy_listener(q->buf, &s->ult_buf_morreu);
+	}
+	s->ult_formato = formato;
 	ext_image_copy_capture_frame_v1_send_presentation_time(q->res,
 	    (uint32_t)((uint64_t)t.tv_sec >> 32), (uint32_t)t.tv_sec, (uint32_t)t.tv_nsec);
 	ext_image_copy_capture_frame_v1_send_ready(q->res);
@@ -612,6 +651,7 @@ sessao_revisar(struct sessao *s)
 		return;
 	s->w = w;
 	s->h = h;
+	s->dano_tudo = true;
 	restricoes(s);
 	if (s->q != NULL && s->q->capturou)
 		quadro_falhou(s->q, EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_BUFFER_CONSTRAINTS);
@@ -673,6 +713,7 @@ sessao_morreu(struct wl_resource *r)
 	}
 	if (s->cc != NULL)
 		s->cc->s = NULL;
+	wl_list_remove(&s->ult_buf_morreu.link);
 	if (s->fb)
 		glDeleteFramebuffers(1, &s->fb);
 	if (s->tex)
@@ -700,6 +741,9 @@ sessao_nova(struct moldura *m, struct wl_client *c, int versao, uint32_t id, enu
 	s->tipo = tipo;
 	s->tela = tela;
 	s->j = j;
+	s->dano_tudo = true;
+	s->ult_buf_morreu.notify = ult_buf_morreu;
+	wl_list_init(&s->ult_buf_morreu.link);
 	wl_resource_set_implementation(s->res, &sessao_impl, s, sessao_morreu);
 	wl_list_insert(m->cap_sessoes.prev, &s->link);
 	/* As restrições (uma fonte que já acabou anuncia 1x1 e para). */
@@ -902,10 +946,32 @@ captura_commit(struct sup *s)
 	if (j == NULL)
 		return;
 	j->commits++;
+	/* Onde a superfície fica na janela (as subsuperfícies somam o lugar
+	 * de cada uma até a de cima). */
+	int ox = 0, oy = 0;
+	for (struct sup *a = s; a != r && a->sub != NULL && a->sub->pai != NULL; a = a->sub->pai) {
+		ox += a->sub->x;
+		oy += a->sub->y;
+	}
 	struct sessao *x;
-	wl_list_for_each(x, &m->cap_sessoes, link)
-		if (x->j == j)
-			sessao_revisar(x);
+	wl_list_for_each(x, &m->cap_sessoes, link) {
+		if (x->j != j)
+			continue;
+		sessao_revisar(x);
+		/* O dano do commit, nos pixels do buffer da captura (a
+		 * superfície da janela em w x h pixels). */
+		if (s->dano_commit_inteiro || r->w <= 0 || r->h <= 0) {
+			x->dano_tudo = true;
+			continue;
+		}
+		double kx = (double)x->w / r->w, ky = (double)x->h / r->h;
+		for (int i = 0; i < s->dano_commit.n; i++) {
+			const struct dano_ret *d = &s->dano_commit.r[i];
+			struct dano_ret px;
+			if (dano_logico_px(ox + d->x, oy + d->y, d->w, d->h, 0, 0, kx, ky, x->w, x->h, &px))
+				dano_somar(&x->dano, px.x, px.y, px.w, px.h);
+		}
+	}
 }
 
 /* O alvo fora da tela de uma sessão, do tamanho dela. */
@@ -968,6 +1034,11 @@ sessao_copiar(struct sessao *s)
 	}
 	case F_JANELA:
 		if (s->j != NULL && alvo_fora(s, s->w, s->h)) {
+			/* Outra tinta, ou o cursor por cima (que anda): inteiro. */
+			float tinta = m->tinta_ligada ? m->tinta * s->j->tinta : 0;
+			if (tinta != s->ult_tinta || s->pintar_cursor)
+				s->dano_tudo = true;
+			s->ult_tinta = tinta;
 			desenho_captura_janela(m, s->j, s->fb, s->w, s->h, s->pintar_cursor);
 			ok = copiar(q, s->fb, 0, 0, s->w, s->h, false);
 			s->visto = s->j->commits;
@@ -975,6 +1046,7 @@ sessao_copiar(struct sessao *s)
 		break;
 	case F_CURSOR:
 		if (alvo_fora(s, s->w, s->h)) {
+			s->dano_tudo = true;
 			desenho_captura_cursor(m, s->fb, s->w, s->h);
 			ok = copiar(q, s->fb, 0, 0, s->w, s->h, false);
 			s->visto = m->cap_cursor_ger;
@@ -985,8 +1057,8 @@ sessao_copiar(struct sessao *s)
 		quadro_falhou(q, EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_UNKNOWN);
 		return;
 	}
+	quadro_pronto(q, s);
 	s->copiou = true;
-	quadro_pronto(q, s->w, s->h);
 }
 
 void
@@ -1013,6 +1085,16 @@ captura_quadro(struct moldura *m, int tela)
 
 	struct sessao *s;
 	bool algum = false;
+	/* O dano da saída deste quadro, nas cópias desta tela (o cursor no
+	 * plano não está nele: com paint_cursors, inteiro). */
+	const struct tela *t = &m->telas[tela];
+	wl_list_for_each(s, &m->cap_sessoes, link)
+		if (s->tipo == F_TELA && s->tela == tela) {
+			if (s->pintar_cursor && cursor_em_hardware(m))
+				s->dano_tudo = true;
+			else
+				dano_unir(&s->dano, &t->ult_saida);
+		}
 	wl_list_for_each(s, &m->cap_sessoes, link) {
 		if (s->tipo == F_CURSOR)
 			sessao_revisar(s);

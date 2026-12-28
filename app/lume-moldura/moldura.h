@@ -52,6 +52,8 @@
  *   ruptura.c     a interface Ruptura (a outra sessão): vidro escuro, a
  *                 barra de comando no alto, a doca, os widgets à direita e
  *                 o Início (docs/RUPTURA.md)
+ *   dano.c        o dano: o que mudou em cada tela, para redesenhar só
+ *                 aquilo (as contas puras em dano-contas.h)
  */
 #ifndef LUME_MOLDURA_H
 #define LUME_MOLDURA_H
@@ -70,6 +72,7 @@
 
 #include "motor.h"
 #include "saida.h"
+#include "dano-contas.h"
 
 #define VERSAO_MOLDURA	"3.0"
 
@@ -152,10 +155,28 @@ struct tela {
 	/* o locked da tela de bloqueio (bloqueio.c) */
 	bool bloq_falta;		/* ainda não mostrou um quadro bloqueado */
 	bool bloq_troca;		/* o quadro bloqueado espera a troca */
+	/* o dano desta tela (dano.c, desenho.c): o da cena que espera o
+	 * próximo quadro (lógico, global), ou ela inteira */
+	struct dano dano;
+	bool dano_tudo;
+	struct dano_mistura mistura;	/* a viscosidade (em pixels dela) */
+	struct dano_anel anel;		/* os danos de saída (a idade do buffer) */
+	struct peca *retrato;		/* o que o último quadro desenhou */
+	int nretrato, cap_retrato;
+	uint64_t assinatura;		/* o papel, a tinta, o tamanho... do último */
+	bool cur_pintado;		/* o último quadro pintou o cursor... */
+	struct dano_ret cur_ret;	/* ... aqui (pixels, com a folga) */
+	/* o último quadro, para o controle (o "dano" e o "telas") */
+	struct dano ult_cena, ult_mistura;
+	struct dano ult_saida;		/* o que mudou na saída (a troca, as capturas) */
+	struct dano ult_redesenho;	/* o que foi redesenhado nela (com a idade) */
+	int ult_idade;			/* -1: sem a extensão */
+	int ult_pct;			/* a área redesenhada, em % da tela */
 };
 
 struct moldura;
 struct janela;
+struct peca;
 struct xsup;
 struct xjan;
 struct bloqueio;
@@ -187,13 +208,22 @@ struct sup {
 	bool p_anexou;
 	int p_dx, p_dy;
 	int p_escala;
-	bool p_dano;
+	int p_transformacao;		/* wl_surface.set_buffer_transform */
+	struct dano p_dano;		/* wl_surface.damage (na superfície) */
+	struct dano p_dano_buf;		/* wl_surface.damage_buffer (no buffer) */
 	struct wl_list p_quadros;	/* wl_callback (frame) */
 	/* o que vale */
 	GLuint tex;
 	int tw, th;			/* o buffer, em pixels */
 	int w, h;			/* a superfície (buffer / escala) */
 	int escala;
+	int transformacao;
+	/* o dano do conteúdo (dano.c): o dos commits que ainda não foi para
+	 * as telas (no espaço da superfície), o do último commit (a captura
+	 * de janela) e quem ela é (muda a cada superfície nova) */
+	struct dano dano, dano_commit;
+	bool dano_inteiro, dano_commit_inteiro;
+	uint32_t serie;
 	bool opaca;			/* XRGB: sem alfa */
 	bool tem_buffer;
 	bool gpu;			/* a textura é um dmabuf (RGBA na ordem certa) */
@@ -280,6 +310,7 @@ struct janela {
 	GLuint barra_tex;
 	int barra_w;
 	bool barra_suja;
+	unsigned barra_versao;		/* muda a cada vez que a barra é desenhada */
 	float tinta;			/* 1: e-ink; 0: as cores (fotos, vídeo) */
 	bool redimensionando;
 	/* a captura (captura.c) */
@@ -522,6 +553,9 @@ struct moldura {
 	motor_fonte *fonte;
 	GLuint painel_tex, menu_tex;
 	bool painel_sujo, menu_sujo;
+	unsigned painel_versao, menu_versao, aviso_versao;	/* a cada desenho */
+	bool sem_dano;			/* LUME_MOLDURA_SEM_DANO: toda tela inteira */
+	uint32_t proxima_serie;		/* a das superfícies (sup.serie) */
 	bool sujo;
 	bool ocioso_marcado;		/* o desenho_quadro do ocioso já vem */
 	struct wl_event_source *t_quadro, *t_relogio, *t_entrada;
@@ -1022,6 +1056,31 @@ void controle_fechar(struct moldura *m);
 int controle_cliente(int argc, char **argv);
 void lancar(struct moldura *m, const char *comando);
 void moldura_config(struct moldura *m);
+
+/* dano.c: o que mudou em cada tela (redesenhar só aquilo) */
+void dano_iniciar(struct moldura *m);
+/* Um retângulo lógico (global) mudou: vai para as telas que ele toca. */
+void dano_somar_logico(struct moldura *m, double x, double y, double w, double h);
+/* Todas as telas inteiras; uma tela inteira. */
+void dano_tudo_telas(struct moldura *m);
+void dano_tela_tudo(struct moldura *m, int i);
+/* Na tela "t" só (o retrato da cena de cada tela, desenho.c). */
+void dano_tela_somar(struct tela *t, double x, double y, double w, double h);
+/* Uma tela nova, ou que mudou de tamanho: sem o histórico do dano. */
+void dano_tela_zerar(struct tela *t);
+/* O commit de uma superfície: o dano pendente (o damage e o
+ * damage_buffer, na escala, na transformação e no viewporter de agora)
+ * vai para o conteúdo dela; "inteira": um buffer novo de outro tamanho,
+ * outra escala, transformação ou viewporter. */
+void dano_sup_commit(struct sup *s, bool inteira);
+/* A superfície está desenhada em (x, y) (lógico, global): o dano do
+ * conteúdo dela vai para as telas. */
+void dano_sup_na_tela(struct moldura *m, struct sup *s, float x, float y);
+/* O dano do conteúdo que não foi para tela nenhuma (a Ruptura, que
+ * redesenha tudo). */
+void dano_sup_esquecer(struct moldura *m);
+/* O "dano" do controle: por tela, os retângulos do último quadro. */
+int dano_listar(const struct moldura *m, char *buf, size_t n);
 
 /* ruptura.c */
 bool ruptura_iniciar(struct moldura *m);
