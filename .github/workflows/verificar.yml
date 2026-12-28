@@ -337,6 +337,17 @@ jobs:
               -fno-sanitize-recover=all -Iapp/lume-moldura \
               -o dano-contas-asan tests/dano-contas.c -lm
           ./dano-contas-asan
+          # As contas da tela cheia direto na placa (direto-contas.h): a
+          # decisão e o motivo, o plano e os recusados, a IN_FORMATS, a
+          # tabela do feedback e quando cada buffer sai da tela; também com
+          # o ASan e o UBSan
+          cc -std=c11 -O2 -Wall -Wextra -Werror -Iapp/lume-moldura \
+              -o direto-contas tests/direto-contas.c -lm
+          ./direto-contas
+          cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined \
+              -fno-sanitize-recover=all -Iapp/lume-moldura \
+              -o direto-contas-asan tests/direto-contas.c -lm
+          ./direto-contas-asan
           for a in lume-paginas lume-som; do
             l=; [ $a = lume-paginas ] && l=-lz
             g++ -std=c++17 -O1 -fPIC $(pkg-config --cflags Qt6Widgets) app/$a/main.cpp \
