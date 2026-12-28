@@ -935,9 +935,9 @@ soltar entre o X11 e o Wayland.
   para 400x300 lógicos, e a foto mostra as colunas de um pixel intactas;
   Super+Shift+Esquerda o leva à primeira (leave, enter, 120 e um buffer
   400x300); o Páginas maximiza na segunda.
-- *O que falta:* monitores em placas diferentes (o PRIME, num híbrido com
-  NVIDIA), em cima e embaixo, girados, e a tela que liga com a sessão
-  aberta.
+- *O que falta:* em cima e embaixo, e girados. (Os monitores em placas
+  diferentes, o PRIME num híbrido com NVIDIA, e a tela que liga com a
+  sessão aberta vieram na 4.0, parte 5; o quadro largo saiu.)
 
 **O cursor por hardware** (`cursor.c`, as contas em `cursor-contas.h`).
 Com a tela, o cursor vai no plano do cursor de cada CRTC, e mover o mouse
@@ -1297,6 +1297,120 @@ vira uma chamada de posição ao driver, sem desenhar o quadro:
   `invalid_shape`, a borda da janela, a escala 2 e `XCURSOR_SIZE`
   pegando a imagem de 48 e o tema que não existe. As seções 1 a 16 rodam
   com `XCURSOR_THEME=nenhum` (a seta, que as fotos conferem).
+
+**A 4.0, parte 5: uma troca de quadro por monitor, várias placas e os
+monitores que chegam e saem.**
+
+- *Uma saída por monitor* (`app/lume-motor/saida.c`, `saida.h`): o quadro
+  largo da fase 3 saiu. Cada monitor é uma `saida_tela` com o seu id (o
+  mesmo enquanto ela existir), o seu modo, o seu CRTC e o seu caminho
+  (abaixo). Um contexto EGL só, na placa principal; uma tela dela tem a
+  sua superfície GBM do tamanho do modo e a sua EGLSurface, e
+  `motor_saida_alvo` faz dela a corrente (`eglMakeCurrent`; sem
+  `EGL_KHR_surfaceless_context`, uma superfície pequena de reserva segura
+  o contexto quando nenhuma tela dela está). `motor_saida_trocar_tela`
+  manda o quadro de uma tela só: o primeiro liga o modo
+  (`drmModeSetCrtc`), os outros vão com `drmModePageFlip` e o evento, cujos
+  dados são o id da tela e uma geração. `motor_saida_eventos_placa` lê o fd
+  de uma placa e devolve as telas cuja troca terminou, com a sequência e o
+  horário do vblank de cada uma. Cada tela guarda o buffer na tela e o
+  pendente: o anterior só é solto quando o seguinte chega. Uma troca que
+  ficou no ar quando a sessão saiu para outro terminal (ou a tela apagou)
+  é esquecida por `motor_saida_religar` (a geração muda e o evento dela,
+  se ainda vier, não conta); o modeset seguinte espera ela terminar e
+  solta o buffer dela. Sem tela, um framebuffer comum por tela.
+- *O ritmo de cada tela* (`desenho.c`): a cena continua num espaço lógico
+  só, mas cada tela tem o seu quadro, o histórico da viscosidade (os dois
+  framebuffers do pingue-pongue, do tamanho dela) e o dt entre os quadros
+  dela. Uma mudança agenda todas; cada uma desenha assim que a troca
+  anterior dela termina (`desenho_virou`), sem esperar as outras; sem
+  tela, o relógio de 1/hz da tela faz o papel da troca
+  (`saida_ritmo_falta`). O que é de qualquer quadro (em que tela está cada
+  janela, as peças do motor) roda uma vez, no primeiro quadro depois da
+  mudança, seja de que tela for.
+- *O que espera a troca da tela certa:* o `wl_surface.frame` sai depois do
+  quadro da tela principal da superfície (a de maior área dela; sem tela
+  ainda, a do ponteiro); o `presented`, no horário da troca daquela tela,
+  com o refresh dela; o `locked`, quando todas as telas já trocaram um
+  quadro bloqueado; a captura de uma tela, do histórico dela; o plano do
+  cursor, por CRTC, na placa da tela.
+- *As placas* (`main.c`, `saida-contas.h`): na partida, `/dev/dri/card0` a
+  `card7` pelo `assento_abrir` (as que não são KMS ficam de fora). A
+  principal (`saida_placa_principal`): a da chave `placa = cardN`, se
+  abriu; senão a de boot; senão a primeira com monitor; senão a primeira.
+  A de boot, no FreeBSD: `hw.pci.default_vgapci_unit` dá a unidade do
+  `vgapci`, `dev.vgapci.N.%location` dá o `dbsf=pciD:B:S:F` dela, e
+  `saida_dbsf_casar` o compara com o PCI da placa DRM (`drmGetDevice2`);
+  no Linux, `/sys/class/drm/cardN/device/boot_vga`. `--dispositivo` abre
+  uma placa só, como antes. Se as várias não abrem, cada placa sozinha.
+- *O caminho de cada tela* (`saida_caminho_escolher`, no `--estado` em
+  `saidas=NOME@cardN:CAMINHO:HZ:QUADROS`): `propria` na principal;
+  noutra placa, a própria placa desenharia se o mesmo contexto servisse
+  nela (um EGLContext não passa de um EGLDisplay a outro: o motor não
+  tenta); senão `importar`, se o teste de importação da placa passou
+  (uma vez por placa: um buffer de 16x16 da placa da tela,
+  `gbm_bo_create` com `SCANOUT | LINEAR` ou só `LINEAR`, exportado com
+  `gbm_bo_get_fd`, importado na principal como EGLImage pelo
+  `EGL_EXT_image_dma_buf_import`, com o modificador linear se houver
+  `EGL_EXT_image_dma_buf_import_modifiers`, pintado de vermelho por ela e
+  lido de volta pela placa com `gbm_bo_map`); senão `copiar`. Importar: os
+  dois buffers da tela são da placa dela, cada um importado como
+  renderbuffer (`glEGLImageTargetRenderbufferStorageOES`) e com o
+  framebuffer do KMS na placa dela (`drmModeAddFB2`); a tela desenha num
+  framebuffer da principal, e na troca uma cópia pela GPU
+  (`glBlitFramebuffer`, virada: no buffer da tela a primeira linha é a de
+  cima) leva o quadro ao buffer importado, com `glFinish` antes da troca
+  (entre placas, a cerca implícita do dmabuf nem sempre existe). Se a
+  placa da tela recusar mostrar o buffer importado (o modeset ou a troca;
+  o teste não liga o modo), a tela passa a copiar, e a placa também.
+  Copiar: dois buffers burros (`DRM_IOCTL_MODE_CREATE_DUMB`, `mmap`) na
+  placa da tela; `glReadPixels` lê o quadro e a CPU o vira e troca o R
+  com o B (XRGB8888). Funciona também numa placa sem GBM (o cursor dela
+  então é pintado). Os buffers dos programas (`dmabuf.c`) continuam
+  importados só na principal.
+- *A falha de uma placa:* uma troca que falha (fora a falta do "master"
+  na troca de terminal) marca a tela, que sai da moldura no laço logo
+  depois, como um monitor tirado, com uma linha no stderr; a última tela
+  nunca sai.
+- *Monitores que chegam e saem* (`telas.c`): o aviso vem do devd no
+  FreeBSD (o mesmo socket de fluxo que o lume-eventos lê,
+  `/var/run/devd.pipe` ou `LUME_MOLDURA_DEVD`, as linhas `!system=DRM`;
+  uma linha cortada entre duas leituras espera o resto), do uevent do
+  kernel no Linux (o netlink, `SUBSYSTEM=drm` e `HOTPLUG=1`, sem o udev),
+  ou de `lume-moldura --telas reler`. Uns 300 ms depois do aviso, a moldura
+  relê os conectores de todas as placas (`motor_saida_conectores`) e
+  compara com as telas (`saida_diferenca`: a placa, o conector, o modo e o
+  modelo; outro monitor no mesmo conector é outra tela). As que saíram
+  saem primeiro (o CRTC delas fica livre para o monitor novo; a última
+  espera a nova entrar); as novas entram à direita. Uma tela nova: a saída
+  no motor, o quadro e o histórico dela, o `wl_output` e o `xdg_output`.
+  Uma que sai: as janelas dela vão para a primeira tela no mesmo lugar
+  proporcional (maximizadas e em tela cheia de novo), as das telas à
+  direita andam com a tela delas, as superfícies recebem `leave`, as
+  camadas dela recebem `closed`, a superfície de bloqueio dela é
+  descartada e o bloqueio continua nas outras, as capturas dela param, o
+  plano do cursor dela fica vazio, o global do `wl_output` é retirado
+  (`wl_global_remove`, destruído 5 s depois) e os recursos dos clientes
+  ficam inertes; as outras telas mandam a posição nova. O motor desliga o
+  CRTC dela (o modeset espera uma troca no ar terminar) sem ler os
+  eventos da placa, para os das outras telas chegarem a quem os espera.
+- *O teste:* `tests/telas-contas.c` (as contas puras de `saida-contas.h`:
+  a placa principal, o `dbsf`, o caminho, o ritmo, a diferença entre duas
+  leituras); a seção 18 do `tests/moldura.sh`: duas telas de 60 e 20 Hz
+  (`--sem-tela LxA:HZ`) contam os quadros cada uma no seu ritmo, os
+  retornos de quadro de uma janela vêm no ritmo da tela dela, e
+  `--telas mais` e `--telas menos` (telas de mentira) põem e tiram telas
+  com os eventos certos (`tests/telas-cliente.c` no modo `ritmo`,
+  `tests/camadas-cliente.c --hotplug`); `tests/vkms.sh` liga a moldura no
+  DRM de verdade se o runner tiver o vkms (os quadros, a troca de página,
+  o plano do cursor, a foto, `telas reler`), e pula e passa sem ele.
+- *O que falta:* a própria placa de outra tela nunca desenha (um contexto
+  por placa); importar ainda copia pela GPU em vez de desenhar direto no
+  buffer importado (o quadro sairia de cabeça para baixo sem virar a
+  vista da tela); o dano por tela (qualquer mudança redesenha todas, cada
+  uma no seu ritmo); os buffers dos programas importados só na principal
+  (o feedback do linux-dmabuf não muda). O caminho do DRM com duas placas
+  não rodou numa máquina de verdade.
 
 ## O registro de serviços e a recuperação (2.8)
 
