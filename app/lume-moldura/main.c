@@ -481,7 +481,7 @@ sessao(struct moldura *m)
 	}
 }
 
-static void
+static _Noreturn void
 uso(void)
 {
 	fprintf(stderr,
