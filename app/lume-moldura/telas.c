@@ -912,15 +912,28 @@ telas_reler(struct moldura *m)
 	int n = saida_diferenca(a, m->ntelas, b, nl, sai, entra);
 	if (n == 0)
 		return 0;
-	/* As que saíram, de trás para a frente (os índices das outras não
-	 * mudam no meio). Uma tela que é a última fica até a nova entrar. */
-	int mudou = 0;
+	/* As que saíram primeiro (pelo id: os índices andam quando uma sai):
+	 * o CRTC delas fica livre para um monitor novo no mesmo conector (a
+	 * placa pode ter um CRTC só). A última tela fica até a nova entrar, e
+	 * sai depois. */
+	uint32_t ids[MAX_TELAS];
+	int nids = 0, mudou = 0;
+	for (int i = 0; i < m->ntelas && i < MAX_TELAS; i++)
+		if (sai[i])
+			ids[nids++] = m->telas[i].id;
+	for (int k = 0; k < nids; k++) {
+		int i = motor_saida_indice(&m->tela, ids[k]);
+		if (i >= 0 && m->ntelas > 1)
+			mudou += telas_tirar(m, i);
+	}
 	for (int k = 0; k < nl; k++)
 		if (entra[k])
 			mudou += telas_por(m, &lidos[k]);
-	for (int i = MAX_TELAS - 1; i >= 0; i--)
-		if (i < m->ntelas && i < (int)(sizeof(sai) / sizeof(sai[0])) && sai[i])
+	for (int k = 0; k < nids; k++) {
+		int i = motor_saida_indice(&m->tela, ids[k]);
+		if (i >= 0)
 			mudou += telas_tirar(m, i);
+	}
 	return mudou;
 }
 
@@ -1010,9 +1023,15 @@ static int
 escuta_ler(int fd, uint32_t mascara, void *dados)
 {
 	struct moldura *m = dados;
-	char buf[2048];
-	ssize_t n = read(fd, buf, sizeof(buf) - 1);
+	/* O socket do devd é de fluxo: uma linha pode chegar em duas leituras
+	 * (o começo dela fica em "resto" até o fim chegar). */
+	static char resto[512];
+	static size_t nresto;
+	char buf[2048 + sizeof(resto)];
+	memcpy(buf, resto, nresto);
+	ssize_t n = read(fd, buf + nresto, sizeof(buf) - nresto - 1);
 	if (n <= 0 || (mascara & (WL_EVENT_HANGUP | WL_EVENT_ERROR))) {
+		nresto = 0;
 		/* O devd reiniciou: de novo daqui a pouco. */
 		wl_event_source_remove(m->f_escuta);
 		m->f_escuta = NULL;
@@ -1022,7 +1041,15 @@ escuta_ler(int fd, uint32_t mascara, void *dados)
 			wl_event_source_timer_update(t, 5000);
 		return 0;
 	}
-	buf[n] = '\0';
+	size_t tam = nresto + (size_t)n;
+	buf[tam] = '\0';
+	/* O que vem depois da última quebra de linha espera a próxima leitura
+	 * (uma linha maior que "resto" é descartada). */
+	char *fim = strrchr(buf, '\n');
+	size_t usado = fim != NULL ? (size_t)(fim - buf) + 1 : 0;
+	nresto = tam - usado < sizeof(resto) ? tam - usado : 0;
+	memcpy(resto, buf + usado, nresto);
+	buf[usado] = '\0';
 	for (char *ctx, *l = strtok_r(buf, "\n", &ctx); l; l = strtok_r(NULL, "\n", &ctx))
 		if (l[0] == '!' && strstr(l, "system=DRM") != NULL)
 			avisar(m);
