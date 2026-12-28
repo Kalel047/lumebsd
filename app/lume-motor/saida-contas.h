@@ -13,6 +13,11 @@
  *   saida_ritmo_falta       quanto falta para o próximo quadro de uma tela
  *   saida_quadros_em        quantos quadros uma tela faz num intervalo
  *   saida_diferenca         os monitores que saíram e os que chegaram
+ *   saida_caixa_dos         a caixa do dano de um quadro (os retângulos que
+ *                           a moldura manda), presa à tela
+ *   saida_caixa_unir        a caixa que cobre duas (o que falta num buffer
+ *                           de outra placa: o dano desde que ele foi escrito)
+ *   saida_dano_egl          os retângulos para o EGL (contados de baixo)
  */
 #ifndef LUME_SAIDA_CONTAS_H
 #define LUME_SAIDA_CONTAS_H
@@ -187,6 +192,76 @@ saida_diferenca(const struct saida_conector *atuais, int na, const struct saida_
 		n += entra[k];
 	}
 	return n;
+}
+
+/* --- o dano de um quadro (o que mudou desde o anterior) ------------------ */
+
+/* Uma caixa em pixels da tela, contados de cima: [x0, x1) x [y0, y1);
+ * vazia se x1 <= x0 ou y1 <= y0. */
+struct saida_caixa {
+	int x0, y0, x1, y1;
+};
+
+static inline bool
+saida_caixa_vazia(struct saida_caixa c)
+{
+	return c.x1 <= c.x0 || c.y1 <= c.y0;
+}
+
+static inline struct saida_caixa
+saida_caixa_unir(struct saida_caixa a, struct saida_caixa b)
+{
+	if (saida_caixa_vazia(a))
+		return b;
+	if (saida_caixa_vazia(b))
+		return a;
+	return (struct saida_caixa){ a.x0 < b.x0 ? a.x0 : b.x0, a.y0 < b.y0 ? a.y0 : b.y0,
+	    a.x1 > b.x1 ? a.x1 : b.x1, a.y1 > b.y1 ? a.y1 : b.y1 };
+}
+
+/* A caixa dos "n" retângulos (x, y, w, h, de cima para baixo) de uma tela
+ * w x h, presa a ela; sem retângulos (ret NULL ou n <= 0), a tela
+ * inteira. */
+static inline struct saida_caixa
+saida_caixa_dos(const int *ret, int n, int w, int h)
+{
+	if (ret == NULL || n <= 0)
+		return (struct saida_caixa){ 0, 0, w, h };
+	struct saida_caixa c = { 0, 0, 0, 0 };
+	for (int i = 0; i < n; i++) {
+		const int *r = ret + 4 * i;
+		struct saida_caixa e = { r[0], r[1], r[0] + r[2], r[1] + r[3] };
+		if (e.x0 < 0)
+			e.x0 = 0;
+		if (e.y0 < 0)
+			e.y0 = 0;
+		if (e.x1 > w)
+			e.x1 = w;
+		if (e.y1 > h)
+			e.y1 = h;
+		c = saida_caixa_unir(c, e);
+	}
+	return saida_caixa_vazia(c) ? (struct saida_caixa){ 0, 0, 0, 0 } : c;
+}
+
+/* Os retângulos para eglSwapBuffersWithDamage: x, y, w, h com a origem
+ * embaixo (o y invertido), presos à tela; devolve quantos ficaram. */
+static inline int
+saida_dano_egl(const int *ret, int n, int w, int h, int *egl)
+{
+	int k = 0;
+	for (int i = 0; i < n; i++) {
+		const int *r = ret + 4 * i;
+		struct saida_caixa c = saida_caixa_dos(r, 1, w, h);
+		if (saida_caixa_vazia(c))
+			continue;
+		egl[4 * k] = c.x0;
+		egl[4 * k + 1] = h - c.y1;
+		egl[4 * k + 2] = c.x1 - c.x0;
+		egl[4 * k + 3] = c.y1 - c.y0;
+		k++;
+	}
+	return k;
 }
 
 #endif

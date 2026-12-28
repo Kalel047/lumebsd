@@ -85,6 +85,9 @@ typedef struct saida_tela {
 	GLuint fb, rb;
 	saida_buf buf[2];
 	uint8_t *copia;			/* copiar: o quadro lido (RGBA) */
+	/* importar e copiar: o que falta em cada buffer (o dano desde que ele
+	 * foi escrito; os dois alternam, então cada um tem idade 2) */
+	struct saida_caixa falta[2];
 	int buf_tela;			/* o buffer na tela (-1: nenhum) */
 	int buf_prox;			/* o que vai na próxima troca */
 	/* a troca de página */
@@ -127,6 +130,10 @@ typedef struct saida {
 	uint32_t proximo_id;
 	/* as extensões que importar precisa */
 	bool importa;
+	/* a idade do buffer (EGL_EXT_buffer_age ou EGL_KHR_partial_update) e a
+	 * troca com dano (eglSwapBuffersWithDamageKHR ou EXT; NULL: sem) */
+	bool tem_idade;
+	void *troca_dano;
 } saida;
 
 /* Sem tela: uma tela de w x h (o demonstrador, o PNG). */
@@ -168,6 +175,19 @@ bool motor_saida_ler(saida *s, int i, void *px);
  * primeiro, que liga o modo; e sempre sem tela) e -1 num erro
  * (motor_saida_erro; o errno em telas[i].erro). */
 int motor_saida_trocar_tela(saida *s, int i);
+/* A idade do buffer onde o próximo quadro da tela "i" é desenhado (depois
+ * de motor_saida_alvo, antes de desenhar): n, o conteúdo dele é o de n
+ * quadros atrás; 0, indefinido (redesenhar tudo); -1, a placa não diz
+ * (sem EGL_EXT_buffer_age: tudo também). Sem tela, importar e copiar: 1
+ * (o alvo é um framebuffer comum, que guarda o quadro anterior). */
+int motor_saida_idade(saida *s, int i);
+/* O mesmo que motor_saida_trocar_tela, dizendo o que mudou desde o quadro
+ * anterior: "n" retângulos (x, y, w, h em pixels da tela, de cima para
+ * baixo, como as janelas). A troca passa o dano ao EGL (se a placa
+ * aceita); importar e copiar só levam a parte que falta em cada buffer.
+ * Sem retângulos (NULL ou n <= 0): a tela inteira, como
+ * motor_saida_trocar_tela. */
+int motor_saida_trocar_tela_dano(saida *s, int i, const int *ret, int n);
 /* Lê os eventos de uma placa: devolve as telas (bits pelo índice) cuja
  * troca terminou; virou_seq, virou_seg e virou_us de cada uma dizem quando
  * o quadro chegou à tela. */
