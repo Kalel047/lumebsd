@@ -1,4 +1,8 @@
 
+## Beta
+
+O LumeBSD 3 está em **beta**: dá para usar no dia a dia, com arestas. Os recursos estão congelados até a 4.0; as versões 3.x trazem correções e testes. Cada versão é instalada num disco e atualizada a partir da anterior no QEMU antes de ser publicada. O que é experimental (a sessão LumeBSD com o compositor, o Recado, o `lume-macho`) diz isso. Os problemas que já se conhecem estão em [docs/PROBLEMAS-CONHECIDOS.md](https://github.com/Kalel047/lumebsd/blob/main/docs/PROBLEMAS-CONHECIDOS.md); para relatar um, rode `doas lume relatorio` e junte o arquivo.
+
 ## O que tem
 
 - **Pendrive ao vivo ou .iso**: testa o hardware sem tocar no disco (`lume hardware`, `lume video testar`, `lume wifi`). A `.iso` serve para DVD, máquina virtual ou Ventoy.
@@ -16,7 +20,7 @@
 
 ## Como usar
 
-1. Baixe `LumeBSD-2.0-Farol-pendrive.img.xz` (ou a `LumeBSD-2.0-Farol.iso`, para DVD ou máquina virtual) e confira o SHA256 (`SHA256SUMS`).
+1. Baixe `LumeBSD-@VERSAO@-Farol-pendrive.img.xz` (ou a `LumeBSD-@VERSAO@-Farol.iso`, para DVD ou máquina virtual) e confira o SHA256 (`SHA256SUMS`).
 2. Extraia (7-Zip no Windows; `xz -d` no Linux/FreeBSD) e grave num pendrive de 8 GB ou mais: **Rufus em modo DD** no Windows, ou `dd` no Linux/FreeBSD.
 3. Desligue o Secure Boot e dê boot pelo pendrive. Numa máquina virtual (virt-manager, GNOME Boxes, VirtualBox, QEMU): 4 GB de memória, disco de 40 GB, UEFI ou BIOS.
 4. Rode `lume hardware` e `lume video testar`; se estiver tudo certo, `lume instalar` (apaga o disco escolhido). Ele pergunta o kit de programas da sua área.
@@ -25,7 +29,7 @@ Já tem o LumeBSD instalado? Abra **Atualizações do LumeBSD** no menu (ou `lum
 
 ## Limitações conhecidas
 
-- Testado no QEMU (UEFI e BIOS, como o virt-manager cria) e em hardware real com NVIDIA: Core i5-10400F com GeForce GTX 1650 e com GTX 1080 Ti. Placas AMD, Intel integrada e o `lume-motor` na tela ainda não foram testados em hardware real; rode `lume hardware` no pendrive antes de instalar.
+- Testado no QEMU (UEFI e BIOS, como o virt-manager cria) e em hardware real com NVIDIA: Core i5-10400F com GeForce GTX 1650 e com GTX 1080 Ti. Os computadores testados e o resultado de cada item estão em [docs/hardware/](https://github.com/Kalel047/lumebsd/tree/main/docs/hardware); rode `lume hardware` no pendrive antes de instalar.
 - Notebooks híbridos Intel + NVIDIA e Ryzen + NVIDIA usam só o vídeo integrado.
 - A viscosidade da tinta precisa de placa de vídeo (sem ela, o KDE desliga as animações e a viscosidade).
 - O Secure Boot precisa estar desligado.

@@ -1,0 +1,55 @@
+From 36ed0f2fb31aa5ffbbcaa028c758a446074c33a1 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 22:09:28 +0000
+Subject: [PATCH 84/86] O touchpad I2C: carregado no boot e avisado no lume
+ hardware
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ libexec/rc/rc.d/lume_notebook             | 8 ++++++++
+ usr.sbin/lume-configurar/lume-hardware.sh | 3 +++
+ 2 files changed, 11 insertions(+)
+
+diff --git a/libexec/rc/rc.d/lume_notebook b/libexec/rc/rc.d/lume_notebook
+index 26dc8bca4..14d426baa 100644
+--- a/libexec/rc/rc.d/lume_notebook
++++ b/libexec/rc/rc.d/lume_notebook
+@@ -5,6 +5,7 @@
+ # LumeBSD: ajustes de notebook no boot.
+ #  - fechar a tampa suspende, se o computador tiver S3;
+ #  - teclas da ThinkPad (acpi_ibm) mandam brilho e volume ao devd;
++#  - o touchpad I2C, se o devmatch não carregou o driver;
+ #  - CPU Intel com Speed Shift: equilíbrio entre desempenho e bateria.
+ #
+ 
+@@ -26,6 +27,13 @@ lume_notebook_start()
+ 	case "$(sysctl -n hw.acpi.supported_sleep_state 2>/dev/null)" in
+ 	*S3*)	sysctl -q hw.acpi.lid_switch_state=S3 >/dev/null ;;
+ 	esac
++	# Touchpad I2C (HID sobre I2C, como nos Dell Inspiron e nos ThinkPad
++	# novos): o devmatch costuma carregar o ig4 e o iichid sozinho; se não
++	# carregou, carrega aqui.
++	if devinfo -v 2>/dev/null | grep -qE 'PNP0C50|ACPI0C50' &&
++	    ! kldstat -q -m iichid; then
++		kldload -n ig4 iichid hmt 2>/dev/null
++	fi
+ 	if [ "$(kenv -q smbios.system.maker)" = "LENOVO" ]; then
+ 		kldstat -q -m acpi_ibm || kldload -n acpi_ibm 2>/dev/null
+ 		# Eventos de brilho (0x10, 0x11) para o devd e para o desktop.
+diff --git a/usr.sbin/lume-configurar/lume-hardware.sh b/usr.sbin/lume-configurar/lume-hardware.sh
+index 2db81475a..18fb4c2e3 100644
+--- a/usr.sbin/lume-configurar/lume-hardware.sh
++++ b/usr.sbin/lume-configurar/lume-hardware.sh
+@@ -133,6 +133,9 @@ acpiconf -i 0 >/dev/null 2>&1 && notebook=sim
+ if [ "$notebook" = sim ]; then
+ 	if devinfo 2>/dev/null | grep -qE '^ *(hmt|hms|psm)[0-9]'; then
+ 		item ok "touchpad" "$(devinfo | grep -oE '(hmt|hms|psm)[0-9]+' | sort -u | tr '\n' ' ')"
++	elif devinfo -v 2>/dev/null | grep -qE 'PNP0C50|ACPI0C50'; then
++		item falha "touchpad" "touchpad I2C sem driver" \
++		    "tente: doas kldload ig4 iichid hmt (e mande o lume relatorio)"
+ 	else
+ 		item atencao "touchpad" "não encontrado"
+ 	fi
+-- 
+2.43.0
+

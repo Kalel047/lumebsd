@@ -1,0 +1,286 @@
+From cf28eb743520e2a879f814f9252ff77dc1f6f47a Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 21 Dec 2026 22:09:28 +0000
+Subject: [PATCH 83/86] lume relatorio: o relatorio de um problema e a lista de
+ teste do hardware
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ usr.bin/lume/lume.1                        |  25 +++
+ usr.bin/lume/lume.c                        |   3 +-
+ usr.sbin/lume-configurar/Makefile          |   2 +-
+ usr.sbin/lume-configurar/lume-relatorio.sh | 185 +++++++++++++++++++++
+ 4 files changed, 213 insertions(+), 2 deletions(-)
+ create mode 100644 usr.sbin/lume-configurar/lume-relatorio.sh
+
+diff --git a/usr.bin/lume/lume.1 b/usr.bin/lume/lume.1
+index b8b9726ed..445525b68 100644
+--- a/usr.bin/lume/lume.1
++++ b/usr.bin/lume/lume.1
+@@ -27,6 +27,10 @@
+ .Nm
+ .Cm recuperar
+ .Nm
++.Cm relatorio
++.Op Cm hardware
++.Op Ar arquivo
++.Nm
+ .Cm atributo
+ .Ar arquivo ...
+ .Op Ar nome Ns Op = Ns Ar valor ...
+@@ -214,6 +218,27 @@ antes do resto do sistema subir: voltar para a versão anterior, voltar o
+ sistema para uma foto da máquina do tempo, conferir o disco, atualizar e
+ um terminal de root.
+ As pastas pessoais não mudam.
++.It Cm relatorio
++Junta num arquivo de texto o que é preciso para entender um problema: as
++versões, o computador, o
++.Cm hardware ,
++os drivers carregados, a rede, a energia, os discos, as atualizações e o
++fim dos registros do vídeo e da sessão.
++Como root
++.Pq Ic doas lume relatorio
++entram também as mensagens do kernel, o
++.Pa /var/log/messages
++e a lista de USB.
++Não leva senhas nem arquivos pessoais; os endereços de rede e o nome da
++rede Wi-Fi saem trocados por x.
++O arquivo fica na pasta pessoal, com a data no nome.
++.Pp
++.Cm relatorio hardware
++grava a lista de teste deste computador, a de
++.Pa docs/hardware/
++no repositório do LumeBSD: a parte automática já preenchida e os itens
++para marcar à mão (vídeo, Wi-Fi, som, touchpad, suspender, monitor
++externo, impressora, atualização).
+ .It Cm instalar
+ Instala o LumeBSD num disco inteiro, a partir do pendrive: ZFS com
+ ambientes de boot, criptografia GELI pedindo senha no boot, swap
+diff --git a/usr.bin/lume/lume.c b/usr.bin/lume/lume.c
+index f132633e2..d87f4591f 100644
+--- a/usr.bin/lume/lume.c
++++ b/usr.bin/lume/lume.c
+@@ -50,7 +50,7 @@
+ static const char *scripts[] = {
+ 	"configurar", "hardware", "video", "wifi", "desktop", "instalar",
+ 	"tema", "atualizar", "tempo", "loja", "compat", "ajuda", "recuperar",
+-	"caixa",
++	"caixa", "relatorio",
+ };
+ #define	VIGIA_SOCKET	"/var/run/vigia.sock"
+ 
+@@ -406,6 +406,7 @@ usage(void)
+ 	    "     lume atualizar [verificar | aplicar | estado | voltar]\n"
+ 	    "     lume tempo [linha | versoes | recuperar | foto | mudou | voltar]\n"
+ 	    "     lume recuperar\n"
++	    "     lume relatorio [hardware] [ARQUIVO]\n"
+ 	    "     lume loja [lista | procurar | info | instalar | remover | kit]\n"
+ 	    "     lume compat [linux ligar | windows | abrir ARQUIVO]\n"
+ 	    "     lume caixa [APP | lista | mostrar APP | apertar APP CHAVE VALOR]\n"
+diff --git a/usr.sbin/lume-configurar/Makefile b/usr.sbin/lume-configurar/Makefile
+index 3e2ee5095..1856f04c5 100644
+--- a/usr.sbin/lume-configurar/Makefile
++++ b/usr.sbin/lume-configurar/Makefile
+@@ -1,7 +1,7 @@
+ SCRIPTS=	lume-configurar.sh lume-hardware.sh lume-video.sh lume-wifi.sh \
+ 	lume-desktop.sh lume-instalar.sh lume-tema.sh lume-atualizar.sh \
+ 	lume-tempo.sh lume-loja.sh lume-compat.sh lume-ajuda.sh \
+-	lume-recuperar.sh
++	lume-recuperar.sh lume-relatorio.sh
+ MAN=	lume-configurar.8 lume-tempo.8 lume-loja.8 lume-compat.8
+ 
+ FILESGROUPS=	FILES TEMA MARCA CRON LOJA ATALHOS PERMISSOES AJUDA
+diff --git a/usr.sbin/lume-configurar/lume-relatorio.sh b/usr.sbin/lume-configurar/lume-relatorio.sh
+new file mode 100644
+index 000000000..e73b4dcd2
+--- /dev/null
++++ b/usr.sbin/lume-configurar/lume-relatorio.sh
+@@ -0,0 +1,185 @@
++#!/bin/sh
++#
++# SPDX-License-Identifier: BSD-2-Clause
++#
++# lume-relatorio - junta num arquivo de texto o que é preciso para entender
++# um problema no LumeBSD, ou a lista de teste de um computador.
++#
++#   lume relatorio [ARQUIVO]           o relatório de um problema: versões,
++#                                      máquina, lume hardware, drivers, discos,
++#                                      atualizações e o fim dos registros
++#   lume relatorio hardware [ARQUIVO]  a lista de teste deste computador
++#                                      (docs/hardware/ no repositório), com a
++#                                      parte automática já preenchida
++#
++# Roda como usuário comum; como root (doas lume relatorio) entram também os
++# registros do sistema e a lista de USB. Não leva senhas nem arquivos
++# pessoais; os endereços de rede (MAC, IP) e o nome da rede Wi-Fi saem
++# trocados por x.
++#
++
++PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin
++export PATH
++export NO_COLOR=1
++
++modo=problema
++if [ "${1:-}" = hardware ]; then
++	modo=hardware; shift
++fi
++case "${1:-}" in
++-h|--help|ajuda)
++	sed -n '/^#   lume/,/^#$/p' "$0" | sed 's/^# \{0,1\}//'
++	exit 0 ;;
++esac
++
++agora=$(date +%Y%m%d-%H%M)
++fabricante=$(kenv -q smbios.system.maker 2>/dev/null)
++produto=$(kenv -q smbios.system.product 2>/dev/null)
++modelo=$(kenv -q smbios.system.version 2>/dev/null)
++versao=$(cat /usr/share/lume/versao 2>/dev/null || echo "?")
++pasta=${HOME:-/tmp}
++[ -d "$pasta" ] && [ -w "$pasta" ] || pasta=/tmp
++
++# Troca o que identifica a máquina na rede: MAC, IPv4, IPv6 e o SSID.
++limpar()
++{
++	sed -E \
++	    -e 's/([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}/xx:xx:xx:xx:xx:xx/g' \
++	    -e 's/(inet6 )[0-9a-fA-F:]+(%[a-z0-9]+)?/\1x::x/g' \
++	    -e 's/([^0-9.]|^)([0-9]{1,3}\.){3}[0-9]{1,3}([^0-9.]|$)/\1x.x.x.x\3/g' \
++	    -e 's/(ssid )("[^"]*"|[^ ]+)/\1(oculto)/g' \
++	    -e 's/(ssid=)("[^"]*"|[^ ]+)/\1(oculto)/g'
++}
++
++# secao TÍTULO COMANDO...: o comando, com tempo máximo, limpo, num bloco.
++secao()
++{
++	titulo=$1; shift
++	printf '\n## %s\n\n```\n' "$titulo"
++	case "$(type "$1" 2>/dev/null)" in
++	*function*) "$@" 2>&1 | limpar | head -400 ;;
++	*) timeout 30 "$@" 2>&1 | limpar | head -400 ;;
++	esac
++	printf '```\n'
++}
++
++# fim_de ARQUIVO LINHAS: o fim de um registro, se der para ler.
++fim_de()
++{
++	if [ -r "$1" ]; then
++		tail -n "$2" "$1"
++	elif [ -e "$1" ]; then
++		echo "(precisa de root: doas lume relatorio)"
++	else
++		echo "(não existe)"
++	fi
++}
++
++maquina()
++{
++	echo "- LumeBSD: $versao ($(lume versao 2>/dev/null))"
++	echo "- FreeBSD: $(freebsd-version -ku 2>/dev/null | tr '\n' ' ')"
++	echo "- Computador: ${fabricante:-?} ${produto:-?} ${modelo:+($modelo)}"
++	echo "- BIOS: $(kenv -q smbios.bios.vendor) $(kenv -q smbios.bios.version) ($(kenv -q smbios.bios.reldate))"
++	echo "- Boot: $(sysctl -n machdep.bootmethod 2>/dev/null)"
++	echo "- Processador: $(sysctl -n hw.model) ($(sysctl -n hw.ncpu) núcleos)"
++	echo "- Memória: $(($(sysctl -n hw.physmem) / 1048576)) MB"
++	echo "- Sessão: ${XDG_SESSION_DESKTOP:-${DESKTOP_SESSION:-console}}"
++	echo "- Data: $(date '+%F %T %Z')"
++}
++
++problema()
++{
++	printf '# LumeBSD: relatório de um problema\n\n'
++	printf 'Gerado por `lume relatorio`%s. Leia antes de mandar: não tem senhas\n' \
++	    "$([ "$(id -u)" -eq 0 ] && echo " como root")"
++	printf 'nem arquivos seus, e os endereços de rede saem trocados por x.\n\n'
++	printf '## O que aconteceu\n\n(Escreva aqui o que você fez, o que esperava e o que aconteceu.)\n\n'
++	printf '## A máquina\n\n'
++	maquina
++	secao "lume hardware" lume hardware
++	secao "lume video" lume video
++	secao "Placas (pciconf)" sh -c "pciconf -lv | grep -E '^[a-z]|device|class'"
++	secao "Módulos carregados (kldstat)" kldstat
++	secao "Rede (ifconfig)" ifconfig
++	secao "Energia e tela" sh -c '
++		sysctl hw.acpi.supported_sleep_state hw.acpi.lid_switch_state \
++		    hw.acpi.acline 2>/dev/null
++		acpiconf -i 0 2>/dev/null | grep -E "State|Remaining|Present rate"
++		backlight -i 2>/dev/null; backlight 2>/dev/null'
++	secao "Som (/dev/sndstat)" cat /dev/sndstat
++	secao "Discos" sh -c 'geom disk list | grep -E "Name|descr|Mediasize"
++		zpool status 2>/dev/null; zpool list 2>/dev/null; bectl list 2>/dev/null'
++	secao "Atualizações (lume atualizar estado)" lume atualizar estado
++	secao "Serviços (vigia)" vigia
++	if [ "$(id -u)" -eq 0 ]; then
++		secao "USB (usbconfig)" usbconfig list
++		secao "Mensagens do kernel (dmesg, o fim)" sh -c 'dmesg -a | tail -250'
++		secao "/var/log/messages (o fim)" fim_de /var/log/messages 250
++	fi
++	secao "Registro do vídeo (Xorg.0.log, erros e avisos)" sh -c \
++	    'grep -E "\((EE|WW)\)" /var/log/Xorg.0.log 2>/dev/null | tail -80 || echo "(sem Xorg.0.log)"'
++	secao "Registro das atualizações" fim_de /var/log/lume-atualizar.log 60
++	secao "Programas que caíram (/var/crash)" sh -c \
++	    'ls -lt /var/crash/*.core 2>/dev/null | head -20 || echo "(nenhum)"'
++	if [ -r "$HOME/.local/share/sddm/xorg-session.log" ]; then
++		secao "A sessão gráfica (o fim)" fim_de "$HOME/.local/share/sddm/xorg-session.log" 120
++	fi
++	if [ -r "$HOME/.local/share/sddm/wayland-session.log" ]; then
++		secao "A sessão LumeBSD (o fim)" fim_de "$HOME/.local/share/sddm/wayland-session.log" 120
++	fi
++}
++
++hardware()
++{
++	nome="${fabricante:-?} ${produto:-?}"
++	printf '# %s\n\n' "$nome"
++	printf 'Lista de teste do LumeBSD %s neste computador (docs/hardware/).\n' "$versao"
++	printf 'Marque cada item com [x] se funcionou, [ ] se não, e escreva o que viu.\n\n'
++	printf '## A máquina\n\n'
++	maquina
++	secao "lume hardware (automático)" lume hardware
++	cat <<'EOF'
++
++## A lista (à mão)
++
++| Item | Funcionou? | O que você viu |
++|---|---|---|
++| O pendrive dá boot e o `lume hardware` não mostra ✗ | [ ] | |
++| A instalação termina; o boot pede a senha do disco e o assistente abre | [ ] | |
++| A tela de login e o Plasma aparecem, sem tela preta (`lume video` diz o driver) | [ ] | |
++| O Wi-Fi conecta (a bandeja ou `lume wifi`) e um site abre | [ ] | |
++| O som sai nos alto-falantes; o fone de ouvido troca sozinho | [ ] | |
++| O microfone grava (a mesa de som, "Gravar") | [ ] | |
++| O touchpad move, clica e rola com dois dedos | [ ] | |
++| As teclas de brilho e de volume funcionam | [ ] | |
++| Fechar a tampa suspende; abrir volta com a tela, o Wi-Fi e o som | [ ] | |
++| A bateria aparece; tirar o carregador mostra o aviso | [ ] | |
++| Um pendrive aparece no Dolphin e abre | [ ] | |
++| Um monitor pela HDMI liga (no Plasma: estender e espelhar) | [ ] | |
++| Uma impressora imprime a página de teste (pelo Plasma ou pelo CUPS) | [ ] | |
++| Um programa da caixa (ex.: o Telegram) imprime pelo sistema | [ ] | |
++| A câmera aparece (se o computador tiver) | [ ] | |
++| `lume atualizar` instala a versão nova; `lume atualizar voltar` volta | [ ] | |
++| Uma hora de uso (navegador, Páginas, um vídeo) sem travar | [ ] | |
++
++## Problemas
++
++(O que deu errado; para cada um, rode `doas lume relatorio` e junte o arquivo.)
++EOF
++}
++
++if [ "$modo" = hardware ]; then
++	slug=$(printf '%s-%s' "$fabricante" "$produto" | tr 'A-Z ' 'a-z-' |
++	    tr -cd 'a-z0-9-' | cut -c1-60)
++	saida=${1:-$pasta/lumebsd-hardware-${slug:-computador}.md}
++	hardware > "$saida" || exit 1
++else
++	saida=${1:-$pasta/lumebsd-relatorio-$agora.txt}
++	problema > "$saida" || exit 1
++fi
++echo "Relatório gravado em: $saida"
++if [ "$modo" = problema ] && [ "$(id -u)" -ne 0 ]; then
++	echo "Para incluir os registros do sistema: doas lume relatorio"
++fi
++echo "Leia antes de mandar a alguém; ele não leva senhas nem arquivos seus."
+-- 
+2.43.0
+
