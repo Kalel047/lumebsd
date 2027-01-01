@@ -1243,8 +1243,10 @@ assento_drm(struct moldura *m, bool pegar)
 	char linha[64];
 	if (m->assento < 0) {
 		/* root: a placa foi aberta aqui mesmo */
-		if (m->drm)
-			(void)(pegar ? drmSetMaster(m->tela.fd) : drmDropMaster(m->tela.fd));
+		for (int p = 0; m->drm && p < m->tela.nplacas; p++) {
+			int fd = m->tela.placas[p].fd;
+			(void)(pegar ? drmSetMaster(fd) : drmDropMaster(fd));
+		}
 		return;
 	}
 	dprintf(m->assento, "%s\n", pegar ? "pegar" : "soltar");

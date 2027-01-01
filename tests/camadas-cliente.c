@@ -6,6 +6,7 @@
  *
  *   tests/camadas-cliente PASTA        (uma tela de 1280x800)
  *   tests/camadas-cliente --telas PASTA (1280x800 e 1920x1200 em 1,5)
+ *   tests/camadas-cliente --hotplug PASTA (duas de 1280x800)
  *
  * Com uma tela, abre uma janela e confere:
  *
@@ -36,6 +37,13 @@
  * tamanho lógico dela; o teclado fica na da tela onde estava (mover o
  * ponteiro não muda) e passa para a outra com um clique; destruída uma, o
  * teclado volta para a outra e a tela dela fica só com o papel.
+ *
+ * Com --hotplug, os monitores que saem e chegam com a moldura aberta (o
+ * controle "telas menos" e "telas mais", com telas de mentira): a tela de
+ * uma janela e de um painel de camada sai (o global_remove do wl_output,
+ * o closed do painel, a janela na primeira tela); uma tela nova chega (um
+ * wl_output novo); com a tela bloqueada nas duas, uma sai e o bloqueio
+ * continua na outra.
  *
  * O controle é o socket $XDG_RUNTIME_DIR/$WAYLAND_DISPLAY.lume. Escreve
  * "ok ..." ou "FALHOU ..." para cada passo; sai com 0 se tudo deu certo.
@@ -206,8 +214,9 @@ struct con {
 	struct wl_seat *seat;
 	struct wl_keyboard *kbd;
 	struct wl_pointer *ptr;
-	struct wl_output *saidas[2];
-	int nsaidas;
+	struct wl_output *saidas[4];
+	uint32_t saida_nome[4];		/* o nome do global de cada uma */
+	int nsaidas, removidas;
 	struct xdg_wm_base *wm;
 	struct ext_session_lock_manager_v1 *trancas;
 	struct zwlr_layer_shell_v1 *camadas;
@@ -227,8 +236,10 @@ global(void *d, struct wl_registry *r, uint32_t nome, const char *iface, uint32_
 		c->shm = wl_registry_bind(r, nome, &wl_shm_interface, 1);
 	else if (strcmp(iface, "wl_seat") == 0)
 		c->seat = wl_registry_bind(r, nome, &wl_seat_interface, v < 5 ? v : 5);
-	else if (strcmp(iface, "wl_output") == 0 && c->nsaidas < 2)
+	else if (strcmp(iface, "wl_output") == 0 && c->nsaidas < 4) {
+		c->saida_nome[c->nsaidas] = nome;
 		c->saidas[c->nsaidas++] = wl_registry_bind(r, nome, &wl_output_interface, 1);
+	}
 	else if (strcmp(iface, "xdg_wm_base") == 0)
 		c->wm = wl_registry_bind(r, nome, &xdg_wm_base_interface, 1);
 	else if (strcmp(iface, "ext_session_lock_manager_v1") == 0)
@@ -242,7 +253,11 @@ global(void *d, struct wl_registry *r, uint32_t nome, const char *iface, uint32_
 static void
 global_saiu(void *d, struct wl_registry *r, uint32_t nome)
 {
-	(void)d; (void)r; (void)nome;
+	struct con *c = d;
+	(void)r;
+	for (int i = 0; i < c->nsaidas; i++)
+		if (c->saida_nome[i] == nome)
+			c->removidas++;
 }
 
 static const struct wl_registry_listener registro = { global, global_saiu };
@@ -1261,10 +1276,109 @@ testar_telas(struct con *a)
 		falhou("duas telas: destravar (bloqueada=%s)", estado("bloqueada"));
 }
 
+/* --- monitores que saem e chegam --------------------------------------------- */
+
+static void
+testar_hotplug(struct con *a)
+{
+	if (a->nsaidas < 2) {
+		falhou("hotplug: só %d wl_output", a->nsaidas);
+		return;
+	}
+	/* Uma janela e um painel de camada na segunda tela. */
+	struct janela j;
+	controle("mover 2000 400\n");
+	if (!janela_abrir(a, &j, 400, 300, 0xff000000))
+		falhou("hotplug: a janela na segunda tela");
+	int x = -1, y, w, h;
+	janela_lugar(&x, &y, &w, &h);
+	struct camada c;
+	memset(&c, 0, sizeof(c));
+	c.s = wl_compositor_create_surface(a->comp);
+	c.l = zwlr_layer_shell_v1_get_layer_surface(a->camadas, c.s, a->saidas[1],
+	    ZWLR_LAYER_SHELL_V1_LAYER_TOP, "painel");
+	zwlr_layer_surface_v1_add_listener(c.l, &c_ouvir, &c);
+	zwlr_layer_surface_v1_set_anchor(c.l, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP |
+	    ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);
+	zwlr_layer_surface_v1_set_size(c.l, 0, 40);
+	zwlr_layer_surface_v1_set_exclusive_zone(c.l, 40);
+	bool mapeou = camada_mapear(a, &c, 0, 0, 0xff336699);
+	if (mapeou && x >= 1280 && c.w == 1280)
+		ok("hotplug: a janela (x=%d) e um painel de camada (%ux%u) na segunda tela", x, c.w, c.h);
+	else
+		falhou("hotplug: a janela e o painel na segunda tela (x=%d, painel %d %ux%u)", x,
+		    mapeou, c.w, c.h);
+
+	/* A segunda tela sai. */
+	controle("telas menos Virtual-2\n");
+	esperar(a, &c.fechada, 3000);
+	wl_display_roundtrip(a->dpy);
+	if (c.fechada && a->removidas == 1 && strcmp(estado("telas"), "1") == 0)
+		ok("a tela saiu: o global_remove do wl_output, o closed do painel e telas=1");
+	else
+		falhou("a tela saiu (closed=%d, removidas=%d, telas=%s)", c.fechada, a->removidas,
+		    estado("telas"));
+	x = -1;
+	janela_lugar(&x, &y, &w, &h);
+	if (x >= 0 && x + w <= 1280)
+		ok("a janela da tela que saiu foi para a primeira (x=%d)", x);
+	else
+		falhou("a janela da tela que saiu (x=%d w=%d)", x, w);
+	camada_destruir(&c);
+
+	/* Uma tela nova, de 30 Hz. */
+	int antes = a->nsaidas;
+	controle("telas mais 1280x800:30\n");
+	wl_display_roundtrip(a->dpy);
+	wl_display_roundtrip(a->dpy);
+	if (a->nsaidas == antes + 1 && strcmp(estado("telas"), "2") == 0)
+		ok("uma tela nova chegou: um wl_output novo e telas=2");
+	else
+		falhou("a tela nova (wl_output %d -> %d, telas=%s)", antes, a->nsaidas, estado("telas"));
+	struct wl_output *nova = a->saidas[a->nsaidas - 1];
+
+	/* Bloqueada nas duas; a nova sai: o bloqueio continua na outra. */
+	struct tranca t;
+	struct sup_tranca s0, s1;
+	trancar(a, &t);
+	bool c0 = sup_trancar(a, &t, &s0, a->saidas[0]), c1 = sup_trancar(a, &t, &s1, nova);
+	if (c0 && c1) {
+		ext_session_lock_surface_v1_ack_configure(s0.ls, s0.serial);
+		ext_session_lock_surface_v1_ack_configure(s1.ls, s1.serial);
+		pintar(a, s0.s, (int)s0.w, (int)s0.h, 0xff808080);
+		pintar(a, s1.s, (int)s1.w, (int)s1.h, 0xff606060);
+	}
+	esperar(a, &t.locked, 5000);
+	if (c0 && c1 && t.locked)
+		ok("bloqueada nas duas telas: locked (as duas trocaram um quadro bloqueado)");
+	else
+		falhou("o bloqueio nas duas telas (configure %d %d, locked=%d)", c0, c1, t.locked);
+	controle("telas menos Virtual-2\n");
+	dormir(a, 300);
+	if (!t.finished && strcmp(estado("bloqueada"), "sim") == 0 &&
+	    strcmp(estado("bloqueio"), "cliente") == 0 && strcmp(estado("telas"), "1") == 0)
+		ok("a tela nova saiu bloqueada: a superfície dela foi descartada e o bloqueio continua");
+	else
+		falhou("o bloqueio depois da saída (finished=%d, bloqueada=%s, bloqueio=%s)", t.finished,
+		    estado("bloqueada"), estado("bloqueio"));
+	foto("hotplug-bloqueada.png");
+	ext_session_lock_surface_v1_destroy(s1.ls);
+	wl_surface_destroy(s1.s);
+	ext_session_lock_v1_unlock_and_destroy(t.l);
+	wl_display_roundtrip(a->dpy);
+	if (strcmp(estado("bloqueada"), "nao") == 0)
+		ok("hotplug: destravada");
+	else
+		falhou("hotplug: destravar (bloqueada=%s)", estado("bloqueada"));
+}
+
 int
 main(int argc, char **argv)
 {
 	bool telas = argc > 1 && strcmp(argv[1], "--telas") == 0;
+	bool hotplug = argc > 1 && strcmp(argv[1], "--hotplug") == 0;
+	if (hotplug)
+		telas = true;
 	if (argc > (telas ? 2 : 1))
 		pasta = argv[telas ? 2 : 1];
 	struct con a;
@@ -1272,7 +1386,9 @@ main(int argc, char **argv)
 		printf("  FALHOU sem conexão com o Wayland\n");
 		return 1;
 	}
-	if (telas) {
+	if (hotplug) {
+		testar_hotplug(&a);
+	} else if (telas) {
 		testar_telas(&a);
 	} else {
 		struct janela j;

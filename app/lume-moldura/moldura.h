@@ -88,6 +88,13 @@ extern int moldura_barra, moldura_painel;
 #define BTN_DIR		0x111
 #define BTN_MEIO	0x112
 
+/* Uma janela da tela que sai, e onde estava nela (telas.c, janelas.c). */
+struct janela_lugar {
+	struct janela *j;
+	double fx, fy;			/* o canto, em fração da área útil */
+	bool max, cheia;
+};
+
 struct item_painel {
 	struct janela *j;
 	int x, w;
@@ -103,10 +110,13 @@ struct item_painel {
 /* Um monitor. As telas ficam lado a lado, alinhadas no alto, da esquerda
  * para a direita (a primeira é a principal: o painel e o menu ficam nela).
  * Cada uma tem a sua escala (1, 1,25, 1,5, 2...): o lógico é o pixel de
- * verdade dividido por ela. */
+ * verdade dividido por ela. Cada uma é uma saída do lume-motor (a de mesmo
+ * índice em moldura.tela.telas): o seu quadro, o seu histórico da
+ * viscosidade e a sua troca de página. */
 struct tela {
 	struct moldura *m;
 	int indice;
+	uint32_t id;			/* o da saída no lume-motor */
 	char nome[32];			/* eDP-1, HDMI-A-1, Virtual-1 */
 	char modelo[64];
 	int fx, pw, ph;			/* no quadro, em pixels de verdade */
@@ -123,6 +133,25 @@ struct tela {
 	float cur_escala;		/* e em que escala */
 	bool cur_visivel;
 	int cur_x, cur_y;		/* o canto da imagem, em pixels da tela */
+	bool cur_pronto;		/* um quadro sem o pintado já está nesta tela */
+	bool cur_limpo;			/* o quadro no ar desta tela saiu sem o pintado */
+	/* o desenho desta tela (desenho.c): o quadro novo e o histórico da
+	 * viscosidade (a tinta assentando), do tamanho dela */
+	GLuint fb_quadro, tex_quadro, fb_hist[2], tex_hist[2];
+	int lido;
+	bool hist_limpo;
+	bool foto_feita;		/* a foto pedida já tem esta tela */
+	/* o ritmo desta tela (desenho.c) */
+	bool agendada;			/* quer um quadro */
+	bool esperando;			/* a troca de página está no ar */
+	bool mudou;			/* a cena mudou desde o último quadro dela */
+	bool morta;			/* a placa dela falhou: sai no próximo passo */
+	double ultimo;			/* o último quadro (ms, monotônico) */
+	double desde_mudanca;		/* ms desde a última mudança (a viscosidade) */
+	uint32_t quadros;		/* quantos quadros (o --estado) */
+	/* o locked da tela de bloqueio (bloqueio.c) */
+	bool bloq_falta;		/* ainda não mostrou um quadro bloqueado */
+	bool bloq_troca;		/* o quadro bloqueado espera a troca */
 };
 
 struct moldura;
@@ -191,10 +220,8 @@ struct sup {
 	/* o horário dos quadros (apresentacao.c): os pedidos do próximo
 	 * commit e os do conteúdo atual, que esperam um quadro */
 	struct wl_list p_apres, apres;
-	uint32_t visto_quadro;		/* o último quadro que a desenhou */
-	uint32_t visto_telas;		/* em que telas, nesse quadro (bits) */
-	int visto_tela;			/* a tela com a maior parte dela */
-	long visto_area;
+	uint32_t visto_quadro;		/* o último quadro (de qualquer tela) que a desenhou */
+	int visto_tela;			/* a tela desse quadro */
 	/* os pixels de um cursor, copiados no commit (cursor.c): B, G, R, A,
 	 * pré-multiplicado; NULL se não servem para o plano */
 	uint8_t *cur_px;
@@ -409,12 +436,17 @@ struct moldura {
 	bool drm;
 	bool vt_ativa;
 	int w, h;			/* todas as telas, em pixels lógicos */
-	int pw, ph;			/* o quadro, em pixels de verdade */
+	int pw, ph;			/* o arranjo, em pixels de verdade */
 	float escala;			/* a maior das telas (as peças do motor) */
 	float hz;
 	int tty;
 	struct tela telas[MAX_TELAS];
 	int ntelas;
+	float escala_opcao;		/* --escala (0: a da configuração) */
+	struct wl_list xsaidas;		/* os zxdg_output_v1 (telas.c) */
+	bool mortas_marcado;		/* a limpeza das telas que falharam já vem */
+	struct wl_event_source *t_reler;	/* reler os conectores, logo depois do aviso */
+	struct wl_event_source *f_escuta;	/* o devd ou o uevent do kernel */
 
 	/* os recursos dos clientes (wl_resource_get_link) */
 	struct wl_list ponteiros, teclados, saidas, disp_dados;
@@ -476,8 +508,6 @@ struct moldura {
 	unsigned cur_serie;		/* muda a cada imagem nova */
 	unsigned cur_contador;		/* a série dos commits dos cursores */
 	bool cur_imagem_queda;		/* esta imagem não vai no plano: pintada */
-	bool cur_pronto;		/* um quadro sem o pintado já está na tela */
-	bool cur_limpo;			/* o quadro no ar saiu sem o pintado */
 	bool cur_funcionou;		/* a placa já aceitou uma chamada */
 	bool cur_avisou_imagem;
 	bool cur_dependia;		/* o último movimento redesenhou */
@@ -485,19 +515,15 @@ struct moldura {
 	/* o desenho */
 	GLuint p_janela, p_cor, p_fundo, p_mistura, p_textura;
 	GLuint vao, vbo;
-	GLuint fb_quadro, tex_quadro, fb_hist[2], tex_hist[2];
-	int lido;
-	bool hist_limpo;
 	GLuint tex_seta;
 	motor *mot_barra, *mot_painel, *mot_menu;
+	int pecas_w;			/* o m->w e a escala em que as peças foram feitas */
+	float pecas_escala;
 	motor_fonte *fonte;
 	GLuint painel_tex, menu_tex;
 	bool painel_sujo, menu_sujo;
 	bool sujo;
-	bool agendado;
-	bool esperando_flip;
-	double desde_mudanca;
-	double ultimo_quadro;
+	bool ocioso_marcado;		/* o desenho_quadro do ocioso já vem */
 	struct wl_event_source *t_quadro, *t_relogio, *t_entrada;
 	float viscosidade, grao, tinta;
 	bool tinta_ligada;
@@ -533,6 +559,7 @@ struct moldura {
 	int ctl;
 	char ctl_caminho[PATH_MAX];
 	char foto[PATH_MAX];
+	uint8_t *foto_px;		/* a foto sendo montada (desenho.c) */
 	int foto_resposta;		/* o cliente esperando a foto (-1) */
 
 	/* a configuração (~/.config/lume/moldura) */
@@ -542,6 +569,7 @@ struct moldura {
 	float escala_valor[8];
 	int nescalas;
 	char ordem[256];		/* ordem = HDMI-A-1 eDP-1 */
+	char placa[32];			/* placa = card1: a que desenha */
 	char terminal[256];
 	char excecoes[64][48];
 	int nexcecoes;
@@ -560,7 +588,6 @@ struct moldura {
 	struct wl_list apres_voo;	/* desenhados, esperando a troca de página */
 	uint32_t quadro_n;		/* o número do quadro sendo desenhado */
 	int tela_desenho;		/* a tela sendo desenhada */
-	bool relogio_hw;		/* o DRM dá o vblank no relógio monotônico */
 	bool acender_depois;		/* ligar os monitores depois do próximo quadro */
 
 	/* a tela de bloqueio (bloqueio.c) */
@@ -610,7 +637,9 @@ void moldura_sair(struct moldura *m);
 /* protocolo.c */
 bool protocolo_iniciar(struct moldura *m);
 struct sup *sup_de(struct wl_resource *r);
-void sup_quadros_feitos(struct moldura *m, uint32_t ms);
+/* O quadro de uma tela saiu: os retornos de quadro (wl_surface.frame) das
+ * superfícies que têm nela a tela principal. */
+void sup_quadros_feitos(struct moldura *m, int tela, uint32_t ms);
 void janela_configurar(struct janela *j);
 void janela_remover(struct janela *j);
 struct janela *janela_nova(struct moldura *m);
@@ -663,6 +692,12 @@ bool janelas_visivel(const struct janela *j);
 bool janelas_cheia_na_tela(struct moldura *m, int t);
 /* A área útil da tela "t" mudou: as maximizadas acompanham. */
 void janelas_area_mudou(struct moldura *m, int t);
+/* Uma tela sai (telas.c): as janelas dela, soltas e com o lugar guardado;
+ * as das outras andam dx[tela] (o arranjo novo); e as soltas, na tela "t"
+ * (do arranjo novo), no mesmo lugar proporcional. */
+int janelas_soltar_da_tela(struct moldura *m, int t, struct janela_lugar *l, int max);
+void janelas_deslocar(struct moldura *m, int sai, const int *dx);
+void janelas_por_na_tela(struct moldura *m, int t, const struct janela_lugar *l, int n);
 /* O bloqueio: cancela mover, redimensionar e o menu; e a volta. */
 void janelas_bloquear(struct moldura *m);
 /* O que está debaixo do ponteiro: a superfície de um cliente (e a origem
@@ -723,6 +758,8 @@ float telas_arredondar(float e);
 float telas_escala_auto(int pw);
 void telas_montar(struct moldura *m, int n, const saida_tela *s, float escala_opcao);
 bool telas_iniciar(struct moldura *m);
+/* Uma tela de mentira (sem tela): LxA[@ESCALA][:HZ]. */
+bool telas_virtual(const char *x, int *w, int *h, float *e, float *hz);
 int telas_em(const struct moldura *m, double x, double y);
 int telas_da_janela(const struct moldura *m, const struct janela *j);
 /* A área de um monitor; "util" tira o painel (na principal) e as zonas
@@ -734,6 +771,22 @@ void telas_janela(struct moldura *m, struct janela *j);
 void telas_sup_morreu(struct sup *s);
 int telas_painel_w(const struct moldura *m);
 int telas_listar(const struct moldura *m, char *buf, size_t n);
+/* O --estado: saidas=NOME[@PLACA]:CAMINHO:HZ:QUADROS,... */
+int telas_estado(const struct moldura *m, char *buf, size_t n);
+/* A troca de página da tela "i" falhou (a placa): ela sai da moldura como
+ * se o monitor fosse desligado, no próximo passo do laço. */
+void telas_falhou(struct moldura *m, int i);
+/* O monitor da tela "i" saiu (false: a última tela fica). */
+bool telas_tirar(struct moldura *m, int i);
+/* Relê os conectores de todas as placas: as telas novas entram, as que
+ * saíram saem; quantas mudaram. */
+int telas_reler(struct moldura *m);
+/* Sem tela (os testes): uma tela de mentira a mais (LxA[@E][:HZ]) ou a
+ * menos (pelo nome). */
+bool telas_mais(struct moldura *m, const char *spec);
+bool telas_menos(struct moldura *m, const char *nome);
+/* Ouve o aviso de conector mudado (o devd, o uevent do kernel). */
+void telas_escutar(struct moldura *m);
 
 /* desenho.c */
 /* Os pedaços do desenho que a Ruptura também usa. */
@@ -758,7 +811,20 @@ void desenho_caber(motor_fonte *f, const char *texto, float tam, float largura, 
 void desenho_camadas(struct moldura *m, const struct tela *t, enum nivel n);
 void desenho_menus(struct moldura *m, bool cima);
 bool desenho_iniciar(struct moldura *m);
+/* Os alvos do desenho de uma tela (o quadro e o histórico): uma tela nova,
+ * uma que sai. */
+void desenho_tela_nova(struct moldura *m, struct tela *t);
+void desenho_tela_saiu(struct moldura *m, struct tela *t);
+/* O arranjo mudou (o espaço lógico ou a maior escala): as peças do motor
+ * (as barras, o painel, o menu) de novo, no tamanho novo. */
+void desenho_pecas_refazer(struct moldura *m);
+/* As telas que querem quadro e já podem (o relógio sem tela, o ocioso com
+ * a tela). */
 void desenho_quadro(struct moldura *m);
+/* A troca de página da tela "i" terminou (main.c). */
+void desenho_virou(struct moldura *m, int i);
+/* Alguma tela tem a troca no ar? */
+bool desenho_esperando(const struct moldura *m);
 void desenho_enviar(struct sup *s, struct wl_resource *buf);
 void desenho_agendar(struct moldura *m);
 void desenho_mudou(struct moldura *m);
@@ -781,12 +847,17 @@ void apresentacao_commit(struct sup *s);
 void apresentacao_sup_morreu(struct sup *s);
 /* O desenho: a superfície foi desenhada em (x, y) na tela m->tela_desenho. */
 void apresentacao_visto(struct moldura *m, struct sup *s, float x, float y);
-/* O quadro desenhado: os pedidos das superfícies vistas esperam a troca. */
-void apresentacao_juntar(struct moldura *m);
-/* r: o que motor_saida_trocar devolveu (0 também sem tela: já na tela). */
-void apresentacao_quadro(struct moldura *m, int r);
-/* A troca de página terminou (o horário em m->tela.virou_*). */
-void apresentacao_virou(struct moldura *m);
+/* O quadro de uma tela foi desenhado: os pedidos das superfícies vistas
+ * nele (as que têm nela a tela principal) esperam a troca dela. */
+void apresentacao_juntar(struct moldura *m, int tela);
+/* r: o que motor_saida_trocar_tela devolveu (0 também sem tela: já na
+ * tela). */
+void apresentacao_quadro(struct moldura *m, int tela, int r);
+/* A troca de página de uma tela terminou (o horário em
+ * m->tela.telas[tela].virou_*). */
+void apresentacao_virou(struct moldura *m, int tela);
+/* Uma tela saiu: os pedidos dela não vão chegar. */
+void apresentacao_tela_saiu(struct moldura *m, int tela);
 /* Os quadros esperando a troca não vão chegar (a troca de terminal). */
 void apresentacao_descartar_voo(struct moldura *m);
 
@@ -817,10 +888,15 @@ struct sup *bloqueio_foco(struct moldura *m);
 struct sup *bloqueio_sup_da_tela(struct moldura *m, int t);
 void bloqueio_commit(struct sup *s);
 void bloqueio_sup_morreu(struct sup *s);
-/* O quadro bloqueado foi feito (r: como em apresentacao_quadro) ou chegou
- * à tela (a troca de página). */
-void bloqueio_quadro(struct moldura *m, int r);
-void bloqueio_virou(struct moldura *m);
+/* O quadro bloqueado de uma tela foi feito (r: como em
+ * apresentacao_quadro) ou chegou à tela (a troca de página); o locked sai
+ * quando todas as telas já trocaram um. */
+void bloqueio_quadro(struct moldura *m, int tela, int r);
+void bloqueio_virou(struct moldura *m, int tela);
+/* Uma tela saiu (a superfície de bloqueio dela é descartada); uma entrou
+ * ou saiu (o locked pode sair). */
+void bloqueio_tela_saiu(struct moldura *m, int tela);
+void bloqueio_telas_mudaram(struct moldura *m);
 /* A troca de terminal: nada da sessão fica na tela. */
 void bloqueio_vt(struct moldura *m);
 /* A recuperação pelo controle (destravar): solta sem o programa. */
@@ -852,20 +928,26 @@ void camadas_arranjar(struct moldura *m, int t);
 int camadas_popup(struct popup *p);
 /* O wl_surface.enter das camadas e dos menus delas (a cada quadro). */
 void camadas_telas(struct moldura *m);
+/* Uma tela entrou (a área útil dela) ou saiu (as camadas dela recebem
+ * closed; as das outras descem um índice). */
+void camadas_tela_nova(struct moldura *m, int t);
+void camadas_tela_saiu(struct moldura *m, int t);
 /* Quantas superfícies de camada estão mapeadas (o --estado). */
 int camadas_contar(const struct moldura *m);
 
 /* captura.c */
 bool captura_iniciar(struct moldura *m);
-/* Um quadro desenhado: as cópias que esperavam por ele (chamada depois do
- * cursor, antes da troca de página). */
-void captura_quadro(struct moldura *m);
+/* Um quadro da tela "tela" desenhado: as cópias que esperavam por ele
+ * (chamada depois do cursor, antes da troca de página). */
+void captura_quadro(struct moldura *m, int tela);
 /* Um commit numa superfície (a da janela, uma subsuperfície, o cursor). */
 void captura_commit(struct sup *s);
 /* A janela apareceu, mudou o título ou o app_id, ou sumiu. */
 void captura_janela_mapeou(struct moldura *m, struct janela *j);
 void captura_janela_mudou(struct janela *j);
 void captura_janela_saiu(struct moldura *m, struct janela *j);
+/* Uma tela saiu: as capturas dela param (stopped). */
+void captura_tela_saiu(struct moldura *m, int tela);
 /* Quantas sessões de captura estão abertas (o --estado). */
 int captura_contar(const struct moldura *m);
 /* Alguém da captura depende do ponteiro (a sessão do cursor, uma cópia com
@@ -890,14 +972,16 @@ void cursor_sup_morreu(struct sup *s);
 /* Um quadro foi para a tela (na_tela: o do modeset, já mostrado) e uma
  * troca terminou: depois de um quadro sem o cursor pintado, o plano pode
  * mostrar o cursor. */
-void cursor_quadro_enviado(struct moldura *m, bool na_tela);
-void cursor_quadro_saiu(struct moldura *m);
+void cursor_quadro_enviado(struct moldura *m, int tela, bool na_tela);
+void cursor_quadro_saiu(struct moldura *m, int tela);
 /* A volta do terminal, ou a tela que acende: o modeset pode ter apagado
  * o plano (a imagem e a posição vão de novo depois do primeiro quadro). */
 void cursor_religar(struct moldura *m);
 /* A tela apaga por ociosidade: o plano some de todas as telas. */
 void cursor_apagar(struct moldura *m);
 void cursor_fechar(struct moldura *m);
+/* Uma tela sai: os buffers do plano dela. */
+void cursor_tela_saiu(struct moldura *m, int i);
 const char *cursor_modo_nome(const struct moldura *m);
 
 /* xcursor.c: os temas de cursores (o leitor de XCursor em xcursor-contas.h) */
@@ -961,6 +1045,8 @@ bool ruptura_tecla(struct moldura *m, xkb_keysym_t sym, const char *utf8);
 /* Onde as abas começam na barra de título e quanto sobra para elas. */
 int ruptura_abas_x0(const struct moldura *m);
 bool ruptura_tela_cheia(struct moldura *m, int t);
+/* As telas mudaram: a barra e o papel no tamanho da principal. */
+void ruptura_telas_mudaram(struct moldura *m);
 int ruptura_estado(struct moldura *m, char *buf, size_t n);
 /* As formas do cursor: sobre as peças dela (a mão no que se clica) e nos
  * botões da barra de título. */

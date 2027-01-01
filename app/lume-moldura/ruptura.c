@@ -358,6 +358,7 @@ enum menu_barra {
 struct ruptura {
 	GLuint p_forma, p_mascara, p_papel, p_desfoque;
 	GLuint tex_papel, tex_desfocado;
+	int papel_w, papel_h;		/* o papel é da tela principal */
 	motor_fonte *f_texto, *f_semi, *f_largo;
 	struct rtex barra, hora, widgets, inicio, menut, ajt;
 
@@ -3151,6 +3152,8 @@ fazer_papel(struct moldura *m)
 	int w = t->pw, h = t->ph, pw = w / 4 > 1 ? w / 4 : 1, ph = h / 4 > 1 ? h / 4 : 1;
 	GLuint fb, fb_tmp, tmp, fb_d;
 
+	r->papel_w = w;
+	r->papel_h = h;
 	glDisable(GL_BLEND);
 	desenho_alvo(&fb, &r->tex_papel, w, h);
 	desenho_vista_textura(w, h);
@@ -3239,6 +3242,29 @@ ruptura_iniciar(struct moldura *m)
 	r->t_widgets = wl_event_loop_add_timer(m->laco, widgets_tempo, m);
 	wl_event_source_timer_update(r->t_widgets, 1000);
 	return true;
+}
+
+void
+ruptura_telas_mudaram(struct moldura *m)
+{
+	struct ruptura *r = m->r;
+	const struct tela *t = &m->telas[0];
+	if (r == NULL)
+		return;
+	/* A barra e o papel são da tela principal (que pode ser outra). */
+	if (r->barra.w != t->lw) {
+		motor_destruir(r->barra.mot);
+		glDeleteTextures(1, &r->barra.tex);
+		if (!rtex_criar(m, &r->barra, t->lw, R_BARRA))
+			fprintf(stderr, "lume-moldura: a barra da Ruptura não refez\n");
+	}
+	if (r->papel_w != t->pw || r->papel_h != t->ph) {
+		glDeleteTextures(1, &r->tex_papel);
+		glDeleteTextures(1, &r->tex_desfocado);
+		fazer_papel(m);
+	}
+	r->barra.chave[0] = '\0';
+	r->doca_suja = true;
 }
 
 /* As peças, para os testes (lume-moldura --estado). */

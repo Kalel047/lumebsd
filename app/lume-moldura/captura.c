@@ -962,8 +962,8 @@ sessao_copiar(struct sessao *s)
 			}
 			break;
 		}
-		GLuint fb = s->pintar_cursor ? (m->drm ? 0 : m->tela.fb) : m->fb_hist[m->lido];
-		ok = copiar(q, fb, t->fx, m->ph - t->ph, t->pw, t->ph, true);
+		GLuint fb = s->pintar_cursor ? motor_saida_alvo(&m->tela, s->tela) : t->fb_hist[t->lido];
+		ok = copiar(q, fb, 0, 0, t->pw, t->ph, true);
 		break;
 	}
 	case F_JANELA:
@@ -990,7 +990,7 @@ sessao_copiar(struct sessao *s)
 }
 
 void
-captura_quadro(struct moldura *m)
+captura_quadro(struct moldura *m, int tela)
 {
 	if (wl_list_empty(&m->cap_sessoes) && wl_list_empty(&m->cap_cursores))
 		return;
@@ -1027,13 +1027,52 @@ captura_quadro(struct moldura *m)
 			quadro_falhou(q, EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_UNKNOWN);
 			continue;
 		}
+		/* A cópia de uma tela sai do quadro dela (o desta chamada). */
+		if (s->tipo == F_TELA && s->tela != tela)
+			continue;
 		if (s->tipo != F_TELA && !mudou(s))
 			continue;
 		sessao_copiar(s);
 		algum = true;
 	}
 	if (algum)
-		glBindFramebuffer(GL_FRAMEBUFFER, m->drm ? 0 : m->tela.fb);
+		glBindFramebuffer(GL_FRAMEBUFFER, motor_saida_alvo(&m->tela, tela));
+}
+
+void
+captura_tela_saiu(struct moldura *m, int tela)
+{
+	/* As capturas da tela que saiu param (stopped); as fontes dela não
+	 * servem mais; as das outras descem um índice. */
+	struct fonte *f;
+	wl_list_for_each(f, &m->cap_fontes, link)
+		if (f->tipo == F_TELA && f->tela == tela) {
+			f->morta = true;
+			f->tela = 0;
+		} else if (f->tipo == F_TELA && f->tela > tela) {
+			f->tela--;
+		}
+	struct cursor_cap *cc;
+	wl_list_for_each(cc, &m->cap_cursores, link)
+		if (cc->tipo == F_TELA && cc->tela == tela) {
+			if (cc->dentro)
+				ext_image_copy_capture_cursor_session_v1_send_leave(cc->res);
+			cc->dentro = false;
+			cc->morta = true;
+			cc->tela = 0;
+			if (cc->s != NULL)
+				sessao_parar(cc->s);
+		} else if (cc->tipo == F_TELA && cc->tela > tela) {
+			cc->tela--;
+		}
+	struct sessao *s;
+	wl_list_for_each(s, &m->cap_sessoes, link)
+		if (s->tipo == F_TELA && s->tela == tela) {
+			sessao_parar(s);
+			s->tela = 0;
+		} else if (s->tipo == F_TELA && s->tela > tela) {
+			s->tela--;
+		}
 }
 
 bool

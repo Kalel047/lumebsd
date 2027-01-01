@@ -170,6 +170,29 @@ preparar(const struct moldura *m, const struct tela *t, uint8_t *plano, int *hx,
 
 static void esconder_todas(struct moldura *m);
 
+/* A placa da tela "i": o cursor de uma tela vai no plano da placa dela. */
+static int
+fd_da_tela(const struct moldura *m, int i)
+{
+	int p = m->tela.telas[i].placa;
+	return p >= 0 ? m->tela.placas[p].fd : -1;
+}
+
+static struct gbm_device *
+gbm_da_tela(const struct moldura *m, int i)
+{
+	int p = m->tela.telas[i].placa;
+	return p >= 0 ? m->tela.placas[p].gbm : NULL;
+}
+
+/* O plano espera, em todas as telas, um quadro sem o cursor pintado. */
+static void
+nao_pronto(struct moldura *m)
+{
+	for (int i = 0; i < m->ntelas; i++)
+		m->telas[i].cur_pronto = false;
+}
+
 /* A placa recusou: o cursor pintado até o fim da sessão. */
 static void
 cair(struct moldura *m, const char *o_que, int e)
@@ -192,7 +215,7 @@ conferir(struct moldura *m, int r, const char *o_que)
 	int e = erro_de(r);
 	/* Sem o "master" (a troca de terminal no meio): a volta reenvia. */
 	if (m->cur_funcionou && (e == EACCES || e == EPERM || e == EINTR || e == EAGAIN)) {
-		m->cur_pronto = false;
+		nao_pronto(m);
 		return false;
 	}
 	cair(m, o_que, e);
@@ -204,7 +227,7 @@ esconder(struct moldura *m, struct tela *t)
 {
 	if (!t->cur_visivel)
 		return;
-	drmModeSetCursor(m->tela.fd, m->tela.telas[t->indice].crtc, 0, 0, 0);
+	drmModeSetCursor(fd_da_tela(m, t->indice), m->tela.telas[t->indice].crtc, 0, 0, 0);
 	t->cur_visivel = false;
 	t->cur_serie = 0;
 }
@@ -232,8 +255,15 @@ mandar_imagem(struct moldura *m, struct tela *t)
 		return false;
 	}
 	int prox = 1 - t->cur_bo_atual;
+	if (gbm_da_tela(m, t->indice) == NULL) {
+		/* Uma placa sem GBM (só mostra, pelos buffers burros): sem o
+		 * buffer do plano, o cursor é pintado. */
+		free(plano);
+		cair(m, "gbm da placa", ENODEV);
+		return false;
+	}
 	if (t->cur_bo[prox] == NULL)
-		t->cur_bo[prox] = gbm_bo_create(m->tela.gbm, (uint32_t)m->cur_lim_w,
+		t->cur_bo[prox] = gbm_bo_create(gbm_da_tela(m, t->indice), (uint32_t)m->cur_lim_w,
 		    (uint32_t)m->cur_lim_h, GBM_FORMAT_ARGB8888, GBM_BO_USE_CURSOR | GBM_BO_USE_WRITE);
 	if (t->cur_bo[prox] == NULL) {
 		free(plano);
@@ -264,10 +294,10 @@ mandar_imagem(struct moldura *m, struct tela *t)
 	}
 	uint32_t crtc = m->tela.telas[t->indice].crtc;
 	uint32_t alca = gbm_bo_get_handle(t->cur_bo[prox]).u32;
-	r = drmModeSetCursor2(m->tela.fd, crtc, alca, (uint32_t)m->cur_lim_w,
+	r = drmModeSetCursor2(fd_da_tela(m, t->indice), crtc, alca, (uint32_t)m->cur_lim_w,
 	    (uint32_t)m->cur_lim_h, hx > 0 ? hx : 0, hy > 0 ? hy : 0);
 	if (r != 0 && (erro_de(r) == ENOSYS || erro_de(r) == EINVAL))
-		r = drmModeSetCursor(m->tela.fd, crtc, alca, (uint32_t)m->cur_lim_w,
+		r = drmModeSetCursor(fd_da_tela(m, t->indice), crtc, alca, (uint32_t)m->cur_lim_w,
 		    (uint32_t)m->cur_lim_h);
 	if (!conferir(m, r, "drmModeSetCursor"))
 		return false;
@@ -285,17 +315,19 @@ static void
 aplicar(struct moldura *m)
 {
 	/* Apagada (a ociosidade), o plano fica escondido até acender. */
-	if (m->cur_modo != CURSOR_HARDWARE || !m->vt_ativa || !m->tela.modo_ligado || m->apagada)
+	if (m->cur_modo != CURSOR_HARDWARE || !m->vt_ativa || m->apagada)
 		return;
 	if (m->cur_imagem_queda) {
 		esconder_todas(m);
 		return;
 	}
-	if (!m->cur_pronto)
-		return;
 	for (int i = 0; i < m->ntelas && m->cur_modo == CURSOR_HARDWARE; i++) {
 		struct tela *t = &m->telas[i];
 		int w, h, hx, hy, x, y;
+		/* O modo desta tela ainda não ligou, ou um quadro sem o cursor
+		 * pintado ainda não chegou a ela. */
+		if (!m->tela.telas[i].modo_ligado || !t->cur_pronto)
+			continue;
 		if (m->cur_tipo == IMG_NENHUMA) {
 			esconder(m, t);
 			continue;
@@ -310,7 +342,7 @@ aplicar(struct moldura *m)
 			if (!mandar_imagem(m, t))
 				return;
 		if (x != t->cur_x || y != t->cur_y) {
-			int r = drmModeMoveCursor(m->tela.fd, m->tela.telas[i].crtc, x, y);
+			int r = drmModeMoveCursor(fd_da_tela(m, i), m->tela.telas[i].crtc, x, y);
 			if (!conferir(m, r, "drmModeMoveCursor"))
 				return;
 			t->cur_x = x;
@@ -337,13 +369,21 @@ cursor_iniciar(struct moldura *m)
 		m->cur_modo = CURSOR_SOFTWARE;
 		return;
 	}
-	if (drmGetCap(m->tela.fd, DRM_CAP_CURSOR_WIDTH, &v) == 0 && v > 0 && v <= 1024)
-		m->cur_lim_w = (int)v;
-	if (drmGetCap(m->tela.fd, DRM_CAP_CURSOR_HEIGHT, &v) == 0 && v > 0 && v <= 1024)
-		m->cur_lim_h = (int)v;
+	/* O plano de cada placa: o menor serve em todas. */
+	for (int p = 0; p < m->tela.nplacas; p++) {
+		int w = 64, h = 64, fd = m->tela.placas[p].fd;
+		if (drmGetCap(fd, DRM_CAP_CURSOR_WIDTH, &v) == 0 && v > 0 && v <= 1024)
+			w = (int)v;
+		if (drmGetCap(fd, DRM_CAP_CURSOR_HEIGHT, &v) == 0 && v > 0 && v <= 1024)
+			h = (int)v;
+		if (p == 0 || w < m->cur_lim_w)
+			m->cur_lim_w = w;
+		if (p == 0 || h < m->cur_lim_h)
+			m->cur_lim_h = h;
+	}
 	m->cur_modo = CURSOR_HARDWARE;
 	/* O plano só depois do primeiro quadro (o modeset). */
-	m->cur_pronto = false;
+	nao_pronto(m);
 	cursor_atualizar(m);
 }
 
@@ -385,7 +425,7 @@ cursor_atualizar(struct moldura *m)
 			if (m->cur_imagem_queda)
 				esconder_todas(m);
 			else
-				m->cur_pronto = false;
+				nao_pronto(m);
 			desenho_agendar(m);
 		}
 	}
@@ -393,24 +433,26 @@ cursor_atualizar(struct moldura *m)
 }
 
 void
-cursor_quadro_enviado(struct moldura *m, bool na_tela)
+cursor_quadro_enviado(struct moldura *m, int tela, bool na_tela)
 {
-	if (m->cur_modo != CURSOR_HARDWARE)
+	if (m->cur_modo != CURSOR_HARDWARE || tela < 0 || tela >= m->ntelas)
 		return;
-	/* Este quadro saiu sem o cursor pintado? (Só um quadro fica no ar
-	 * por vez: a troca seguinte espera esta terminar.) */
-	m->cur_limpo = cursor_em_hardware(m);
+	/* Este quadro saiu sem o cursor pintado? (Só um quadro de cada tela
+	 * fica no ar por vez: a troca seguinte dela espera esta terminar.) */
+	m->telas[tela].cur_limpo = cursor_em_hardware(m);
 	if (na_tela)
-		cursor_quadro_saiu(m);
+		cursor_quadro_saiu(m, tela);
 }
 
 void
-cursor_quadro_saiu(struct moldura *m)
+cursor_quadro_saiu(struct moldura *m, int tela)
 {
-	if (m->cur_modo != CURSOR_HARDWARE || m->cur_pronto || m->cur_imagem_queda ||
-	    !m->cur_limpo)
+	if (m->cur_modo != CURSOR_HARDWARE || tela < 0 || tela >= m->ntelas)
 		return;
-	m->cur_pronto = true;
+	struct tela *t = &m->telas[tela];
+	if (t->cur_pronto || m->cur_imagem_queda || !t->cur_limpo)
+		return;
+	t->cur_pronto = true;
 	aplicar(m);
 }
 
@@ -428,9 +470,9 @@ cursor_religar(struct moldura *m)
 		t->cur_serie = 0;
 		t->cur_visivel = true;	/* não sabe: esconder manda de novo */
 		t->cur_x = t->cur_y = INT_MIN;
+		t->cur_pronto = false;
+		t->cur_limpo = false;
 	}
-	m->cur_pronto = false;
-	m->cur_limpo = false;
 }
 
 void
@@ -452,7 +494,7 @@ cursor_fechar(struct moldura *m)
 	/* Antes de devolver a tela: nenhum CRTC com o nosso cursor. */
 	if (m->vt_ativa)
 		for (int i = 0; i < m->ntelas; i++)
-			drmModeSetCursor(m->tela.fd, m->tela.telas[i].crtc, 0, 0, 0);
+			drmModeSetCursor(fd_da_tela(m, i), m->tela.telas[i].crtc, 0, 0, 0);
 	for (int i = 0; i < m->ntelas; i++) {
 		struct tela *t = &m->telas[i];
 		t->cur_visivel = false;
@@ -463,6 +505,22 @@ cursor_fechar(struct moldura *m)
 			}
 	}
 	m->cur_modo = CURSOR_SOFTWARE;
+}
+
+void
+cursor_tela_saiu(struct moldura *m, int i)
+{
+	/* O plano dela vazio e os buffers dele soltos (o CRTC é desligado
+	 * pelo lume-motor logo depois). */
+	struct tela *t = &m->telas[i];
+	if (m->drm && m->vt_ativa && t->cur_visivel)
+		drmModeSetCursor(fd_da_tela(m, i), m->tela.telas[i].crtc, 0, 0, 0);
+	for (int k = 0; k < 2; k++)
+		if (t->cur_bo[k] != NULL) {
+			gbm_bo_destroy(t->cur_bo[k]);
+			t->cur_bo[k] = NULL;
+		}
+	t->cur_visivel = false;
 }
 
 /* --- os pixels do programa -------------------------------------------------- */

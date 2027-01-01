@@ -18,7 +18,8 @@
  *                --clicar [esq|dir|meio] | --apertar | --soltar |
  *                --tecla ctrl+super+e | --texto TEXTO | --rolar N |
  *                --abrir COMANDO | --ativar ID | --tinta sim|nao |
- *                --menu sim|nao | --ocioso SEGUNDOS | --destravar | --sair
+ *                --menu sim|nao | --ocioso SEGUNDOS | --destravar | --sair |
+ *                --telas [reler | mais LxA[@E][:HZ] | menos NOME]
  */
 #include <dirent.h>
 #include <sys/ioctl.h>
@@ -48,6 +49,7 @@
 #endif
 
 #include <xf86drm.h>
+#include <xf86drmMode.h>
 
 #include "moldura.h"
 
@@ -95,7 +97,9 @@ vt_pegar(struct moldura *m)
 	motor_saida_religar(&m->tela);
 	cursor_religar(m);	/* a imagem e a posição de novo, depois do modeset */
 	m->vt_ativa = true;
-	m->esperando_flip = false;
+	/* As trocas no ar antes de sair não vão terminar. */
+	for (int i = 0; i < m->ntelas; i++)
+		m->telas[i].esperando = false;
 	entrada_suspender(m, false);
 	ocioso_vt(m, true);
 	desenho_tela_mudou(m);
@@ -214,51 +218,100 @@ quadro_tempo(void *dados)
 	return 0;
 }
 
+/* O fd de uma placa tem eventos: as telas dela cuja troca terminou. */
 static int
 drm_pronto(int fd, uint32_t mascara, void *dados)
 {
 	struct moldura *m = dados;
-	(void)fd;
 	(void)mascara;
-	if (motor_saida_eventos(&m->tela) > 0) {
-		m->esperando_flip = false;
-		/* O quadro chegou à tela: o horário para o wp_presentation, e o
-		 * locked, se era o primeiro quadro bloqueado. */
-		apresentacao_virou(m);
-		bloqueio_virou(m);
-		/* O quadro sem o cursor pintado chegou à tela: o plano pode
-		 * mostrar o cursor (só quando ele ainda espera por isso). */
-		cursor_quadro_saiu(m);
-		if (m->agendado)
-			desenho_quadro(m);
+	for (int p = 0; p < m->tela.nplacas; p++) {
+		if (m->tela.placas[p].fd != fd)
+			continue;
+		uint32_t viraram = motor_saida_eventos_placa(&m->tela, p);
+		for (int i = 0; i < m->ntelas; i++)
+			if (viraram & (1u << i))
+				desenho_virou(m, i);
 	}
 	return 0;
 }
 
 /* --- a tela ---------------------------------------------------------------- */
 
+/* Uma placa só (--dispositivo, ou a volta quando as várias não dão). */
 static bool
-abrir_tela(struct moldura *m, const char *dispositivo)
+abrir_uma(struct moldura *m, const char *d, int fd)
 {
-	char caminho[64];
-	for (int i = 0; i < 4; i++) {
-		const char *d = dispositivo;
-		if (d == NULL) {
-			snprintf(caminho, sizeof(caminho), "/dev/dri/card%d", i);
-			d = caminho;
+	const char *nome = strrchr(d, '/') ? strrchr(d, '/') + 1 : d;
+	/* Todos os monitores ligados nesta placa. */
+	if (motor_saida_drm_placas(&m->tela, &fd, &nome, 1, 0, MAX_TELAS, m->ordem[0] ? m->ordem : NULL))
+		return true;
+	fprintf(stderr, "lume-moldura: %s: %s\n", d, motor_saida_erro());
+	motor_saida_fechar(&m->tela);
+	return false;
+}
+
+/* As placas: todas as /dev/dri/card0 a card7 (pelo serviço "assento"); a
+ * principal desenha (a de boot, ou a da chave "placa" da configuração) e
+ * os monitores das outras recebem o quadro dela (saida.h). */
+static bool
+abrir_telas(struct moldura *m, const char *dispositivo)
+{
+	if (dispositivo != NULL) {
+		int fd = assento_abrir(m, dispositivo, O_RDWR);
+		if (fd < 0) {
+			fprintf(stderr, "lume-moldura: %s: %s\n", dispositivo, strerror(-fd));
+			return false;
 		}
+		return abrir_uma(m, dispositivo, fd);
+	}
+	int fds[SAIDA_MAX_PLACAS];
+	char nomes[SAIDA_MAX_PLACAS][16];
+	const char *pnomes[SAIDA_MAX_PLACAS];
+	struct saida_placa_info info[SAIDA_MAX_PLACAS];
+	int n = 0;
+	for (int i = 0; i < 8 && n < SAIDA_MAX_PLACAS; i++) {
+		char d[64];
+		snprintf(d, sizeof(d), "/dev/dri/card%d", i);
+		if (access(d, F_OK) != 0)
+			continue;
 		int fd = assento_abrir(m, d, O_RDWR);
-		if (fd >= 0) {
-			/* Todos os monitores ligados nesta placa (até 4). */
-			if (motor_saida_drm_varias(&m->tela, fd, MAX_TELAS, m->ordem[0] ? m->ordem : NULL))
-				return true;
-			fprintf(stderr, "lume-moldura: %s: %s\n", d, motor_saida_erro());
-			close(fd);
-		} else if (dispositivo != NULL || i == 0) {
+		if (fd < 0) {
 			fprintf(stderr, "lume-moldura: %s: %s\n", d, strerror(-fd));
+			continue;
 		}
-		if (dispositivo != NULL)
-			break;
+		/* Só as de KMS (uma placa só de cálculo não mostra nada). */
+		drmModeRes *res = drmModeGetResources(fd);
+		if (res == NULL) {
+			close(fd);
+			continue;
+		}
+		drmModeFreeResources(res);
+		snprintf(nomes[n], sizeof(nomes[n]), "card%d", i);
+		pnomes[n] = nomes[n];
+		fds[n] = fd;
+		info[n].nome = nomes[n];
+		info[n].aberta = true;
+		info[n].boot = motor_saida_placa_boot(fd, nomes[n]);
+		info[n].ligados = motor_saida_ligados(fd);
+		n++;
+	}
+	int p = saida_placa_principal(info, n, m->placa);
+	if (p < 0)
+		return false;
+	if (motor_saida_drm_placas(&m->tela, fds, pnomes, n, p, MAX_TELAS,
+	    m->ordem[0] ? m->ordem : NULL))
+		return true;
+	fprintf(stderr, "lume-moldura: /dev/dri/%s: %s\n", nomes[p], motor_saida_erro());
+	/* As várias não deram: cada uma sozinha, como antes. */
+	motor_saida_fechar(&m->tela);
+	for (int i = 0; i < 8; i++) {
+		char d[64];
+		snprintf(d, sizeof(d), "/dev/dri/card%d", i);
+		if (access(d, F_OK) != 0)
+			continue;
+		int fd = assento_abrir(m, d, O_RDWR);
+		if (fd >= 0 && abrir_uma(m, d, fd))
+			return true;
 	}
 	return false;
 }
@@ -428,14 +481,14 @@ sessao(struct moldura *m)
 	}
 }
 
-static void
+static _Noreturn void
 uso(void)
 {
 	fprintf(stderr,
 	    "uso: lume-moldura [--sessao] [--dispositivo /dev/dri/cardN] [--socket NOME]\n"
 	    "                  [--executar COMANDO]...\n"
-	    "     lume-moldura --sem-tela LxA[@ESCALA][,LxA[@ESCALA]...] [--entrada] [--socket NOME]\n"
-	    "                  [--executar ...]   (várias: monitores lado a lado)\n"
+	    "     lume-moldura --sem-tela LxA[@ESCALA][:HZ][,...] [--entrada] [--socket NOME]\n"
+	    "                  [--executar ...]   (várias: monitores lado a lado; HZ: o ritmo)\n"
 	    "     (--sem-x: sem o Xwayland; --escala E: 1, 1.25, 1.5, 2... em todas as telas;\n"
 	    "      --interface ruptura|lume: a Ruptura, o vidro escuro, ou a Lume, o papel)\n"
 	    "     lume-moldura --foto ARQ | --janelas | --estado | --tecla COMBO | ...\n"
@@ -478,9 +531,8 @@ main(int argc, char **argv)
 			nvirtuais = 0;
 			for (char *x = strtok_r(t, ",", &ctx); x; x = strtok_r(NULL, ",", &ctx)) {
 				int w, h;
-				float e = 0;
-				if (nvirtuais == MAX_TELAS || sscanf(x, "%dx%d@%f", &w, &h, &e) < 2 ||
-				    w < 320 || h < 240 || (e != 0 && (e < 1 || e > 3)))
+				float e = 0, hz = 60;
+				if (nvirtuais == MAX_TELAS || !telas_virtual(x, &w, &h, &e, &hz))
 					uso();
 				saida_tela *v = &virtuais[nvirtuais];
 				memset(v, 0, sizeof(*v));
@@ -488,7 +540,7 @@ main(int argc, char **argv)
 				v->x = nvirtuais > 0 ? virtuais[nvirtuais - 1].x + virtuais[nvirtuais - 1].w : 0;
 				v->w = w;
 				v->h = h;
-				v->hz = 60;
+				v->hz = hz;
 				escalas_virtuais[nvirtuais] = e;
 				nvirtuais++;
 			}
@@ -553,19 +605,13 @@ main(int argc, char **argv)
 
 	/* A tela. */
 	if (nvirtuais > 0) {
-		int tw = 0, th = 0;
-		for (int i = 0; i < nvirtuais; i++) {
-			tw += virtuais[i].w;
-			if (virtuais[i].h > th)
-				th = virtuais[i].h;
-		}
-		if (!motor_saida_sem_tela(&m->tela, tw, th)) {
+		if (!motor_saida_sem_tela_varias(&m->tela, nvirtuais, virtuais)) {
 			fprintf(stderr, "lume-moldura: sem tela: %s\n", motor_saida_erro());
 			return 1;
 		}
 		m->hz = 60;
 	} else {
-		if (!abrir_tela(m, dispositivo)) {
+		if (!abrir_telas(m, dispositivo)) {
 			fprintf(stderr, "lume-moldura: não abriu a placa de vídeo (lume video testar; "
 			    "rode num console de texto, ou --sem-tela LxA para testar)\n");
 			return 1;
@@ -579,10 +625,7 @@ main(int argc, char **argv)
 	 * nas telas de 3200 pixels de largura ou mais). */
 	m->pw = m->tela.w;
 	m->ph = m->tela.h;
-	if (nvirtuais > 0)
-		telas_montar(m, nvirtuais, virtuais, escala);
-	else
-		telas_montar(m, m->tela.ntelas, m->tela.telas, escala);
+	telas_montar(m, m->tela.ntelas, m->tela.telas, escala);
 	m->px = m->telas[0].lx + m->telas[0].lw / 2.0;
 	m->py = m->telas[0].ly + m->telas[0].lh / 2.0;
 	m->vt_ativa = true;
@@ -646,7 +689,11 @@ main(int argc, char **argv)
 	m->t_relogio = wl_event_loop_add_timer(m->laco, relogio, m);
 	relogio(m);
 	if (m->drm) {
-		wl_event_loop_add_fd(m->laco, m->tela.fd, WL_EVENT_READABLE, drm_pronto, m);
+		/* Os eventos de troca de cada placa. */
+		for (int p = 0; p < m->tela.nplacas; p++)
+			wl_event_loop_add_fd(m->laco, m->tela.placas[p].fd, WL_EVENT_READABLE, drm_pronto, m);
+		/* Um monitor ligado ou tirado com a moldura aberta. */
+		telas_escutar(m);
 #ifdef LUME_VT
 		if (vt_configurar(m)) {
 			wl_event_loop_add_signal(m->laco, SIGUSR1, sinal_vt, m);

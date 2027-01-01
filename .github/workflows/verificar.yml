@@ -291,7 +291,8 @@ jobs:
       # verdade pelo Wayland: a moldura, as abas, o teclado, os menus, o
       # painel, a tinta, Alt+F4, dois monitores, a escala fracionária, o
       # horário dos quadros, a ociosidade, a tela de bloqueio, as camadas, a
-      # captura de tela e o filtro da caixa (tests/moldura.sh), e a interface
+      # captura de tela, o filtro da caixa, o ritmo de cada tela e os
+      # monitores que chegam e saem (tests/moldura.sh), e a interface
       # Ruptura (tests/ruptura.sh). As fotos vão como artefato.
       - name: Compositor (lume-moldura)
         if: matrix.base == 'fixado'
@@ -320,6 +321,12 @@ jobs:
           cc -std=c11 -O2 -Wall -Wextra -Werror -Iapp/lume-moldura \
               -o xcursor-contas tests/xcursor-contas.c
           ./xcursor-contas
+          # As contas das telas (saida-contas.h): a placa principal, o
+          # caminho de cada tela (a própria, importar, copiar), o ritmo de
+          # cada uma e a diferença entre duas leituras dos conectores
+          cc -std=c11 -O2 -Wall -Wextra -Werror -Iapp/lume-motor \
+              -o telas-contas tests/telas-contas.c
+          ./telas-contas
           for a in lume-paginas lume-som; do
             l=; [ $a = lume-paginas ] && l=-lz
             g++ -std=c++17 -O1 -fPIC $(pkg-config --cflags Qt6Widgets) app/$a/main.cpp \
@@ -363,6 +370,16 @@ jobs:
           # nela (as formas com o tema de mentira do xcursor-contas).
           sh tests/ruptura.sh ./lume-moldura ruptura-teste ./lume-paginas ./lume-som ./xcursor-contas
 
+      # O compositor no DRM de verdade, se o runner tiver o vkms (o DRM
+      # virtual do Linux): os quadros, a troca de página e o plano do
+      # cursor (tests/vkms.sh). Sem o módulo, o passo diz que pulou e
+      # passa. (Ainda não rodou num runner: uma falha aqui aparece no passo
+      # sem pintar o CI de vermelho, até se ver que o vkms do runner serve.)
+      - name: Compositor no DRM (vkms, se houver)
+        if: matrix.base == 'fixado'
+        continue-on-error: true
+        run: sh tests/vkms.sh ./lume-moldura vkms-teste
+
       - uses: actions/upload-artifact@v4
         if: matrix.base == 'fixado'
         with:
@@ -370,6 +387,7 @@ jobs:
           path: |
             moldura-teste/*.png
             ruptura-teste/*.png
+            vkms-teste/*.png
           retention-days: 14
 
       - uses: actions/upload-artifact@v4

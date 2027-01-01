@@ -165,6 +165,8 @@ ler_config(struct moldura *m, const char *caminho)
 			    telas_arredondar(strtof(v, NULL));
 		} else if (strcmp(k, "ordem") == 0)
 			snprintf(m->ordem, sizeof(m->ordem), "%s", v);
+		else if (strcmp(k, "placa") == 0)
+			snprintf(m->placa, sizeof(m->placa), "%s", v);
 		else if (strcmp(k, "cursor") == 0)
 			m->cur_software = strcmp(v, "software") == 0;
 		else if (strcmp(k, "tema_cursor") == 0)
@@ -300,26 +302,43 @@ responder(struct moldura *m, int c, char *linha)
 			np += p->mapeado;
 		wl_list_for_each(xj, &m->xjans, link)
 			np += xj->solta && xj->mapeada_x && xj->s != NULL;
-		char rup[512] = "";
+		char rup[512] = "", tl[512] = "";
 		if (m->r != NULL)
 			ruptura_estado(m, rup, sizeof(rup));
+		telas_estado(m, tl, sizeof(tl));
 		dprintf(c, "ok escala=%g tela=%dx%d hz=%.0f saida=%s janelas=%d menus=%d menu=%s tinta=%s "
-		    "ponteiro=%.0f,%.0f teclado=%s%s%s socket=%s x11=%s soltos=%d telas=%d "
+		    "ponteiro=%.0f,%.0f teclado=%s%s%s socket=%s x11=%s soltos=%d telas=%d saidas=%s "
 		    "ocioso=%lld apagada=%s apagar=%d bloqueada=%s bloqueio=%s camadas=%d capturas=%d cursor=%s "
 		    "cursor_forma=%s interface=%s%s\n",
 		    (double)m->telas[0].escala, m->w, m->h, m->hz,
 		    m->drm ? "drm" : "sem-tela", n, np, m->menu_aberto ? "aberto" : "fechado",
 		    m->tinta_ligada ? "sim" : "nao", m->px, m->py,
 		    m->teclado[0] ? m->teclado : "us", m->variante[0] ? ":" : "", m->variante,
-		    m->nome_socket, xwm_display(m) ? xwm_display(m) : "nao", m->soltos, m->ntelas,
+		    m->nome_socket, xwm_display(m) ? xwm_display(m) : "nao", m->soltos, m->ntelas, tl,
 		    (long long)((ocioso_agora() - m->atividade) / 1000), m->apagada ? "sim" : "nao",
 		    m->apagar, m->bloqueada ? "sim" : "nao", bloqueio_estado(m), camadas_contar(m),
 		    captura_contar(m), cursor_modo_nome(m), formas_estado(m),
 		    m->r != NULL ? "ruptura" : "lume", rup);
 	} else if (strcmp(verbo, "telas") == 0) {
+		/* Sem nada: a lista. "reler": os conectores de novo (o que o
+		 * aviso do devd faz); sem tela, "mais LxA[@E][:HZ]" e "menos
+		 * NOME" põem e tiram telas de mentira (os testes). */
 		char t[2048];
-		telas_listar(m, t, sizeof(t));
-		dprintf(c, "%sfim\n", t);
+		bool ok = true;
+		if (a != NULL && strcmp(a, "reler") == 0)
+			telas_reler(m);
+		else if (a != NULL && strcmp(a, "mais") == 0)
+			ok = b != NULL && telas_mais(m, b);
+		else if (a != NULL && strcmp(a, "menos") == 0)
+			ok = b != NULL && telas_menos(m, b);
+		else if (a != NULL)
+			ok = false;
+		if (!ok) {
+			dprintf(c, "erro: telas %s %s não deu\n", a, b ? b : "");
+		} else {
+			telas_listar(m, t, sizeof(t));
+			dprintf(c, "%sfim\n", t);
+		}
 	} else if (strcmp(verbo, "mover") == 0 && b != NULL) {
 		/* O mouse e as teclas de mentira contam como atividade. */
 		ocioso_atividade(m);
@@ -650,8 +669,11 @@ controle_cliente(int argc, char **argv)
 		return pedir("janelas%s%s\n", "", "", true);
 	if (strcmp(op, "--estado") == 0)
 		return pedir("estado%s%s\n", "", "", true);
-	if (strcmp(op, "--telas") == 0)
-		return pedir("telas%s%s\n", "", "", true);
+	if (strcmp(op, "--telas") == 0) {
+		char x[160];
+		snprintf(x, sizeof(x), "%s%s%s", a ? " " : "", a ? a : "", b ? " " : "");
+		return pedir("telas%s%s\n", x, b ? b : "", true);
+	}
 	if (strcmp(op, "--mover") == 0 && a && b)
 		return pedir("mover %s %s\n", a, b, false);
 	if (strcmp(op, "--clicar") == 0) {

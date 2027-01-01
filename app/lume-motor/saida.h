@@ -1,11 +1,25 @@
 /*
  * SPDX-License-Identifier: BSD-2-Clause
  *
- * As saídas do lume-motor: a tela (DRM/KMS) ou nenhuma (para PNG).
+ * As saídas do lume-motor: as telas (DRM/KMS, de uma placa ou de várias)
+ * ou nenhuma (para PNG e para os testes).
  *
- * Com vários monitores na mesma placa, um quadro só, largo, que cada
- * monitor mostra a partir do seu x (lado a lado, alinhados no alto): um
- * CRTC por monitor, todos trocando o mesmo buffer.
+ * Cada monitor é uma saída sua: o seu buffer do tamanho do modo dele, a
+ * sua troca de página e o seu ritmo. Um contexto EGL só, na placa
+ * principal (a que desenha); cada tela diz onde o quadro dela é desenhado
+ * (motor_saida_alvo) e quando vai para a tela (motor_saida_trocar_tela):
+ *
+ *   - na placa principal: uma superfície GBM e uma EGLSurface por tela (o
+ *     mesmo EGLContext, trocando com eglMakeCurrent);
+ *   - noutra placa, importando (PRIME): os buffers na placa da tela,
+ *     exportados como dmabuf e importados na principal como EGLImage; o
+ *     quadro é desenhado num framebuffer da principal e copiado pela GPU
+ *     para o buffer importado antes da troca;
+ *   - noutra placa, copiando: buffers burros na placa da tela; o quadro
+ *     sai da principal por glReadPixels;
+ *   - sem tela: um framebuffer comum por tela, sem DRM.
+ *
+ * As contas que não precisam de placa estão em saida-contas.h.
  */
 #ifndef LUME_SAIDA_H
 #define LUME_SAIDA_H
@@ -14,82 +28,173 @@
 #include <stdint.h>
 
 #include <EGL/egl.h>
+#include <EGL/eglext.h>
 #include <GLES3/gl31.h>
 #include <xf86drmMode.h>
+
+#include "saida-contas.h"
 
 struct gbm_device;
 struct gbm_surface;
 struct gbm_bo;
 
-#define SAIDA_MAX_TELAS 4
+#define SAIDA_MAX_TELAS		8
+#define SAIDA_MAX_PLACAS	8
 
-/* Um monitor (um conector com o seu CRTC). */
+/* Uma placa de vídeo aberta. */
+typedef struct saida_placa {
+	char nome[16];			/* card0, card1... */
+	int fd;
+	struct gbm_device *gbm;
+	bool boot;			/* a placa de boot */
+	bool relogio_mono;		/* o vblank vem no relógio monotônico */
+	int ligados;			/* os monitores ligados na última leitura */
+	int importa;			/* o teste de importar: -1 não fez, 0 não, 1 sim */
+} saida_placa;
+
+/* Um buffer da tela que não é da placa principal (importar e copiar). */
+typedef struct saida_buf {
+	struct gbm_bo *bo;		/* importar: o buffer na placa da tela */
+	void *img;			/* importar: o EGLImage na principal */
+	GLuint rb, fb;			/* importar: o alvo da cópia na principal */
+	uint32_t alca, passo;		/* copiar: o buffer burro */
+	uint8_t *mapa;
+	size_t tam;
+	uint32_t fb_drm;		/* o framebuffer do KMS (na placa da tela) */
+} saida_buf;
+
+/* Um monitor (um conector com o seu CRTC) e a saída dele. */
 typedef struct saida_tela {
-	char nome[32];			/* eDP-1, HDMI-A-1, DP-2... */
+	uint32_t id;			/* o mesmo enquanto a tela existir */
+	char nome[32];			/* eDP-1, HDMI-A-1, DP-2, Virtual-1... */
 	char modelo[64];		/* do EDID, se houver */
+	int placa;			/* em s->placas (-1: sem tela) */
 	uint32_t conector, crtc;
 	drmModeModeInfo modo;
 	drmModeCrtc *antes;
-	int x, w, h;			/* no quadro: a partir de x, w x h */
+	int x, w, h;			/* x: o lugar no arranjo (pixels) */
 	int mm_w, mm_h;			/* o tamanho de verdade (0: não sabe) */
 	float hz;
 	bool interna;			/* a tela do notebook (eDP, LVDS, DSI) */
+	enum saida_caminho caminho;
+	/* própria: a superfície GBM e a EGLSurface dela */
+	struct gbm_surface *superficie;
+	EGLSurface surf;
+	struct gbm_bo *bo_anterior, *bo_proximo;
+	/* sem tela, importar e copiar: o alvo do desenho, na principal */
+	GLuint fb, rb;
+	saida_buf buf[2];
+	uint8_t *copia;			/* copiar: o quadro lido (RGBA) */
+	int buf_tela;			/* o buffer na tela (-1: nenhum) */
+	int buf_prox;			/* o que vai na próxima troca */
+	/* a troca de página */
+	bool modo_ligado;
+	bool pendente;			/* trocou e o evento ainda não veio */
+	uint16_t geracao;		/* muda quando uma troca no ar é esquecida
+					 * (motor_saida_religar): o evento dela,
+					 * se ainda vier, não conta */
+	int viradas;
+	/* O último quadro mostrado: o vblank da troca (a sequência, os
+	 * segundos e os microssegundos que o DRM manda). */
+	unsigned int virou_seq, virou_seg, virou_us;
+	int erro;			/* o errno da última troca que falhou */
 } saida_tela;
 
 typedef struct saida {
-	int w, h;
-	float hz;
-	/* EGL */
+	int w, h;			/* o arranjo inteiro (lado a lado) */
+	float hz;			/* o da primeira tela */
+	/* EGL, na placa principal (ou sem tela) */
 	EGLDisplay dpy;
 	EGLConfig cfg;
 	EGLContext ctx;
-	EGLSurface surf;
-	/* sem tela */
+	bool sem_superficie;		/* EGL_KHR_surfaceless_context */
+	int atual;			/* a tela da EGLSurface corrente (-1) */
+	/* sem EGL_KHR_surfaceless_context: uma superfície pequena para o
+	 * contexto ficar corrente quando nenhuma tela própria está */
+	struct gbm_surface *reserva_sup;
+	EGLSurface reserva;
+	/* o alvo da primeira tela sem tela (o demonstrador e o PNG) */
 	GLuint fb, rb;
 	/* DRM/KMS */
-	int fd;
-	uint32_t conector, crtc;
-	drmModeModeInfo modo;
+	int fd;				/* a placa principal */
 	struct gbm_device *gbm;
-	struct gbm_surface *superficie;
-	struct gbm_bo *bo_anterior;
-	bool modo_ligado;
-	/* troca sem esperar (o compositor): o quadro que vai entrar */
-	struct gbm_bo *bo_proximo;
-	int viradas;
-	/* os monitores (telas[0] é o de cima: conector, crtc e modo) */
+	saida_placa placas[SAIDA_MAX_PLACAS];
+	int nplacas;
+	int principal;			/* em placas (-1: sem tela) */
+	/* os monitores, na ordem do arranjo */
 	saida_tela telas[SAIDA_MAX_TELAS];
 	int ntelas;
-	int pendentes;			/* as trocas que ainda não terminaram */
-	/* O último quadro mostrado: o vblank da troca (a sequência, os
-	 * segundos e os microssegundos que o DRM manda). Com vários monitores,
-	 * o do último que virou (o quadro só termina quando todos viraram). */
-	unsigned int virou_seq, virou_seg, virou_us;
+	uint32_t proximo_id;
+	/* as extensões que importar precisa */
+	bool importa;
 } saida;
 
+/* Sem tela: uma tela de w x h (o demonstrador, o PNG). */
 bool motor_saida_sem_tela(saida *s, int w, int h);
+/* Sem tela, várias: cada modelo diz o nome, w, h e hz (o resto não vale). */
+bool motor_saida_sem_tela_varias(saida *s, int n, const saida_tela *modelos);
 bool motor_saida_png(saida *s, const char *arquivo);
+/* Uma imagem w x h RGBA de baixo para cima (como o glReadPixels) em PNG. */
+bool motor_png_gravar(const char *arquivo, int w, int h, const void *px);
+
 bool motor_saida_drm(saida *s, const char *dispositivo);
 /* O mesmo, com o dispositivo já aberto (por quem tem a permissão: o
  * serviço "assento" do vigia). */
 bool motor_saida_drm_fd(saida *s, int fd);
-/* Até "max" monitores ligados na placa (a tela do notebook primeiro; a
+/* Até "max" monitores ligados numa placa (a tela do notebook primeiro; a
  * ordem, se "ordem" não for NULL: nomes separados por espaço ou vírgula,
  * os que não estão nela depois). */
 bool motor_saida_drm_varias(saida *s, int fd, int max, const char *ordem);
-/* Mostra o quadro (na tela: espera o vblank). */
+/* Várias placas, já abertas: "principal" desenha (o índice em fds; veja
+ * saida_placa_principal); os monitores de todas, até "max". "nomes": os
+ * nomes das placas (card0...). */
+bool motor_saida_drm_placas(saida *s, const int *fds, const char *const *nomes, int n,
+    int principal, int max, const char *ordem);
+/* Quantos monitores estão ligados numa placa (sem abrir nada). */
+int motor_saida_ligados(int fd);
+/* A placa de boot (Linux: boot_vga no sysfs; FreeBSD: a do sysctl
+ * hw.pci.default_vgapci_unit, pelo PCI). */
+bool motor_saida_placa_boot(int fd, const char *nome);
+
+/* Faz da tela "i" o alvo e devolve o framebuffer do GL onde desenhar o
+ * quadro dela (0: a EGLSurface da tela, já corrente). O quadro tem o
+ * tamanho da tela (telas[i].w x h), de baixo para cima como sempre no GL. */
+GLuint motor_saida_alvo(saida *s, int i);
+/* Lê o quadro desenhado da tela "i" (antes da troca), w x h RGBA. */
+bool motor_saida_ler(saida *s, int i, void *px);
+/* Manda o quadro da tela "i" (desenhado no alvo dela) sem esperar o vblank.
+ * Devolve 1 se a troca ficou pendente (o evento chega pelo fd da placa
+ * dela: motor_saida_eventos_placa), 0 se o quadro já está na tela (o
+ * primeiro, que liga o modo; e sempre sem tela) e -1 num erro
+ * (motor_saida_erro; o errno em telas[i].erro). */
+int motor_saida_trocar_tela(saida *s, int i);
+/* Lê os eventos de uma placa: devolve as telas (bits pelo índice) cuja
+ * troca terminou; virou_seq, virou_seg e virou_us de cada uma dizem quando
+ * o quadro chegou à tela. */
+uint32_t motor_saida_eventos_placa(saida *s, int placa);
+/* Mostra o quadro de todas as telas e espera o vblank (o demonstrador:
+ * desenha no alvo da tela 0 e chama esta). */
 bool motor_saida_mostrar(saida *s);
-/* Sem esperar o vblank (para quem tem um laço de eventos): manda o quadro
- * e volta. Devolve 1 se a troca ficou pendente (quando o fd do DRM, s->fd,
- * tiver o que ler, motor_saida_eventos devolve quantas terminaram), 0 se o
- * quadro já está na tela (o primeiro, que liga o modo) e -1 num erro
- * (motor_saida_erro). */
-int motor_saida_trocar(saida *s);
-/* Quando motor_saida_eventos devolve mais que 0, virou_seq, virou_seg e
- * virou_us dizem quando o quadro chegou à tela. */
-int motor_saida_eventos(saida *s);
-/* Liga o modo de novo no próximo quadro (a volta de outro terminal). */
+/* Liga o modo de novo no próximo quadro de cada tela (a volta de outro
+ * terminal, a tela que acende). Uma troca que ainda estava no ar é
+ * esquecida: o evento dela, se vier depois, não conta. */
 void motor_saida_religar(saida *s);
+
+/* Os monitores ligados agora em todas as placas (para o hotplug): até max,
+ * em "lidos" (o nome, a placa, o conector, o modo, o modelo). */
+int motor_saida_conectores(saida *s, saida_tela *lidos, int max);
+/* Uma tela nova (de motor_saida_conectores, ou um modelo sem tela: o
+ * nome, w, h e hz) no fim do arranjo; devolve o índice ou -1. */
+int motor_saida_por(saida *s, const saida_tela *modelo);
+/* Tira a tela "i" (o monitor saiu, ou a placa falhou): desliga o CRTC
+ * (o que espera uma troca dela no ar terminar), solta os buffers; as
+ * telas seguintes descem um índice. Não lê os eventos da placa: os das
+ * outras telas continuam para quem os espera (o evento da que saiu, se
+ * vier, não conta). */
+void motor_saida_tirar(saida *s, int i);
+/* O índice da tela de um id (-1). */
+int motor_saida_indice(const saida *s, uint32_t id);
+
 void motor_saida_fechar(saida *s);
 double motor_saida_agora_ms(void);
 const char *motor_saida_erro(void);
