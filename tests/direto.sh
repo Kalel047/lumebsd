@@ -13,7 +13,8 @@
 #   - o menu de programas aberto: menu; fechado, sem-drm de novo;
 #   - ARGB8888: alfa; com a região opaca inteira: sem-drm;
 #   - uma subsuperfície: subsuperficie;
-#   - com a viscosidade, um quadro só: assenta e chega a sem-drm;
+#   - com a viscosidade, um cliente que manda quadros sem parar (um vídeo):
+#     sem-drm, sem esperar a tela assentar;
 #   - LUME_MOLDURA_SEM_DIRETO: desligado;
 #   - a Ruptura (sem a tinta): sem-drm;
 #   - o --estado diz direto=0 (sem tela nada vai direto), e os buffers
@@ -159,14 +160,14 @@ else
 fi
 parar
 
-echo "direto: a Lume com a viscosidade (um quadro só, assentando)"
+echo "direto: a Lume com a viscosidade (quadros sem parar, como um vídeo)"
 echo "viscosidade = 35" > "$HOME/.config/lume/moldura"
 abrir visc --sem-tela 800x500
 m --tinta nao > /dev/null
 m --mover 400 250 > /dev/null
-cliente visc --memfd --parado
+cliente visc --memfd
 sobre 400 250
-motivo "com a viscosidade, depois de assentar" "nao(sem-drm)"
+motivo "com a viscosidade, mandando quadros" "nao(sem-drm)"
 parar
 
 echo "direto: LUME_MOLDURA_SEM_DIRETO"

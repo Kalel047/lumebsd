@@ -259,7 +259,6 @@ direto_avaliar(struct moldura *m, struct tela *t, struct sup **sup)
 		c.arrasto = arrasto_na_tela(m, t);
 		/* A Ruptura não pinta a tinta nas janelas. */
 		c.intensidade = m->r == NULL && m->tinta_ligada ? m->tinta * j->tinta : 0.0f;
-		c.assentada = m->viscosidade <= 0 || dano_vazio(&t->mistura.assentando);
 		c.buf_w = s->tw;
 		c.buf_h = s->th;
 		c.modo_w = t->pw;

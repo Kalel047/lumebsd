@@ -58,7 +58,6 @@ enum direto_motivo {
 	DIR_MENU,		/* 3: o menu de programas (ou um painel da Ruptura) */
 	DIR_ARRASTO,		/* 3: o ícone de um arrasto */
 	DIR_TINTA,		/* 4: a tinta do e-ink na janela */
-	DIR_ASSENTANDO,		/* 5: a viscosidade ainda assenta */
 	DIR_TAMANHO,		/* 6: o buffer não tem o tamanho do modo */
 	DIR_ESCALA,		/* 6: a escala do buffer não é a da tela */
 	DIR_TRANSFORMACAO,	/* 6: girado, espelhado ou de cabeça para baixo */
@@ -82,7 +81,7 @@ direto_motivo_nome(enum direto_motivo m)
 {
 	static const char *const NOMES[] = {
 		"sim", "outra-placa", "sem-cheia", "janela", "sem-dmabuf", "subsuperficie",
-		"popup", "x11", "camada", "menu", "arrasto", "tinta", "assentando", "tamanho",
+		"popup", "x11", "camada", "menu", "arrasto", "tinta", "tamanho",
 		"escala", "transformacao", "viewport", "posicao", "alfa", "cursor", "bloqueada",
 		"animando", "foto", "captura", "formato", "recusado", "desligado", "sem-drm",
 		"modeset",
@@ -235,9 +234,9 @@ struct direto_cond {
 	bool dmabuf;
 	/* 3: o que ficaria por cima */
 	bool sub, popup, x11, camada, menu, arrasto;
-	/* 4 e 5 */
+	/* 4 (a 5, a tela assentada, saiu: uma janela em tela cheia vai direto
+	 * mesmo com a viscosidade assentando, como um vídeo que toca) */
 	float intensidade;		/* a tinta da janela */
-	bool assentada;			/* viscosidade 0, ou nada assentando */
 	/* 6: o buffer na tela */
 	int buf_w, buf_h;		/* o buffer, em pixels */
 	int modo_w, modo_h;		/* o modo da tela */
@@ -328,8 +327,6 @@ direto_decidir(const struct direto_cond *c)
 		return DIR_ARRASTO;
 	if (c->intensidade > 0.0f)
 		return DIR_TINTA;
-	if (!c->assentada)
-		return DIR_ASSENTANDO;
 	enum direto_motivo cobre = direto_cobre(c);
 	if (cobre != DIR_SIM)
 		return cobre;
