@@ -194,6 +194,28 @@ diferenca(void)
 	    "nenhum monitor: as duas saem");
 }
 
+static void
+caixas(void)
+{
+	struct saida_caixa c = saida_caixa_dos(NULL, 0, 640, 480);
+	conferir(c.x0 == 0 && c.y0 == 0 && c.x1 == 640 && c.y1 == 480, "sem retângulos: a tela inteira");
+	int r[] = { 10, 20, 30, 40, 600, 470, 100, 100 };
+	c = saida_caixa_dos(r, 2, 640, 480);
+	conferir(c.x0 == 10 && c.y0 == 20 && c.x1 == 640 && c.y1 == 480,
+	    "dois retângulos: a caixa de todos, presa à tela");
+	int fora[] = { 700, 500, 10, 10 };
+	conferir(saida_caixa_vazia(saida_caixa_dos(fora, 1, 640, 480)), "um retângulo fora: nada");
+	struct saida_caixa a = { 0, 0, 10, 10 }, b = { 50, 60, 70, 80 }, v = { 0, 0, 0, 0 };
+	c = saida_caixa_unir(a, b);
+	conferir(c.x0 == 0 && c.y1 == 80 && saida_caixa_unir(v, b).x0 == 50 &&
+	    saida_caixa_unir(a, v).x1 == 10, "a união de duas caixas (e com a vazia)");
+	int egl[8];
+	int n = saida_dano_egl(r, 2, 640, 480, egl);
+	conferir(n == 2 && egl[0] == 10 && egl[1] == 420 && egl[2] == 30 && egl[3] == 40 &&
+	    egl[5] == 0 && egl[6] == 40 && egl[7] == 10, "para o EGL: contados de baixo, presos à tela");
+	conferir(saida_dano_egl(fora, 1, 640, 480, egl) == 0, "para o EGL: o de fora sai");
+}
+
 int
 main(void)
 {
@@ -202,6 +224,7 @@ main(void)
 	caminho();
 	ritmo();
 	diferenca();
+	caixas();
 	printf("%d casos, %d falha(s)\n", casos, falhas);
 	return falhas == 0 ? 0 : 1;
 }

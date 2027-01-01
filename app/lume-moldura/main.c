@@ -19,7 +19,8 @@
  *                --tecla ctrl+super+e | --texto TEXTO | --rolar N |
  *                --abrir COMANDO | --ativar ID | --tinta sim|nao |
  *                --menu sim|nao | --ocioso SEGUNDOS | --destravar | --sair |
- *                --telas [reler | mais LxA[@E][:HZ] | menos NOME]
+ *                --telas [reler | mais LxA[@E][:HZ] | menos NOME] |
+ *                --dano [tudo]
  */
 #include <dirent.h>
 #include <sys/ioctl.h>
@@ -634,6 +635,7 @@ main(int argc, char **argv)
 		fprintf(stderr, "lume-moldura: não iniciou o protocolo (o mapa do teclado?)\n");
 		return 1;
 	}
+	dano_iniciar(m);
 	if (!desenho_iniciar(m)) {
 		fprintf(stderr, "lume-moldura: não iniciou o desenho\n");
 		return 1;
@@ -649,6 +651,8 @@ main(int argc, char **argv)
 	 * ou o plano da placa mostra, por cima da cena dela). */
 	xcursor_iniciar(m);
 	cursor_iniciar(m);
+	/* A tela cheia direto na placa (o plano primário de cada tela). */
+	direto_iniciar(m);
 	/* Os buffers da GPU, se a placa importa dmabuf. */
 	bool gpu = dmabuf_iniciar(m);
 	if (entrada && !entrada_iniciar(m))
@@ -722,6 +726,7 @@ main(int argc, char **argv)
 
 	xwm_fechar(m);
 	wl_display_destroy_clients(m->d);
+	direto_fechar(m);	/* os buffers dos programas na tela, antes das placas */
 	controle_fechar(m);
 	cursor_fechar(m);	/* antes de devolver a tela */
 	formas_fechar(m);

@@ -103,7 +103,11 @@ troca terminou, com o horário do vblank); `motor_saida_mostrar` manda todas
 e espera (o demonstrador); `motor_saida_religar` liga o modo de novo (a
 volta de outro terminal); `motor_saida_conectores`, `motor_saida_por` e
 `motor_saida_tirar` leem os monitores de novo e põem e tiram telas (os
-monitores ligados e tirados). As contas que não precisam de placa (a placa
+monitores ligados e tirados); `motor_saida_trocar_fb(s, i, fb)` troca uma
+tela da placa que desenha para o framebuffer do KMS de um buffer de fora,
+sem desenhar (a tela cheia direto da lume-moldura: o buffer do programa no
+plano primário), e o buffer GBM que estava na tela sai quando essa troca
+terminar, como o de um quadro desenhado. As contas que não precisam de placa (a placa
 principal, o caminho de cada tela, o ritmo, a diferença entre duas
 leituras dos conectores) ficam em `saida-contas.h`, com o teste
 `tests/telas-contas.c`.
@@ -144,8 +148,9 @@ lume-motor
 - **Latência de entrada**: o motor ainda não lê teclado nem mouse (sai com
   Enter). Medir a latência de ponta a ponta precisa da entrada pelo evdev e
   de um painel de verdade.
-- **Viscosidade por região**: hoje o quadro inteiro assenta junto; o certo é
-  só a área que mudou (um vídeo dentro de uma página, por exemplo).
+- **Viscosidade por região**: na lume-moldura (4.0), só a área que mudou
+  assenta e é redesenhada (o dano, veja ARQUITETURA.md); no motor sozinho
+  (o demonstrador), o quadro inteiro ainda assenta junto.
 - **Desempenho**: cada pixel percorre todas as curvas do caminho. Para
   caminhos grandes, dividir o caminho em faixas (como o Slug faz) deixa isso
   proporcional às curvas daquela faixa.

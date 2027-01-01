@@ -15,7 +15,8 @@
  *      esperam a troca de página daquela tela (moldura.apres_voo);
  *   4. com o DRM, quando a troca daquela tela termina (o evento de flip do
  *      lume-motor): sync_output e presented com o horário do vblank dela,
- *      o refresh e a sequência; sem tela (--sem-tela, os testes), na hora
+ *      o refresh e a sequência (e zero_copy, se o quadro foi direto: o
+ *      buffer do programa no plano, direto.c); sem tela (--sem-tela, os testes), na hora
  *      em que o quadro foi feito, pelo relógio monotônico.
  *
  * Uma superfície que não aparece (minimizada, outra aba da pilha, fora das
@@ -189,6 +190,9 @@ apresentacao_virou(struct moldura *m, int tela)
 	if (wl_list_empty(&m->apres_voo) || tela < 0 || tela >= m->tela.ntelas)
 		return;
 	const saida_tela *st = &m->tela.telas[tela];
+	/* O quadro foi direto (o buffer do programa no plano): sem cópia. */
+	if (st->fora_na_tela)
+		flags |= WP_PRESENTATION_FEEDBACK_KIND_ZERO_COPY;
 	if (st->placa >= 0 && m->tela.placas[st->placa].relogio_mono) {
 		t.tv_sec = (time_t)st->virou_seg;
 		t.tv_nsec = (long)st->virou_us * 1000;

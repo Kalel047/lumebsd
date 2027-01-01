@@ -1686,5 +1686,6 @@ janelas_foto(struct moldura *m)
 	}
 	strftime(nome, sizeof(nome), "%Y-%m-%d_%H-%M-%S", localtime(&t));
 	snprintf(m->foto, sizeof(m->foto), "%s/Captura_%s.png", pasta, nome);
+	dano_tudo_telas(m);
 	desenho_mudou(m);
 }

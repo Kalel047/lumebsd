@@ -134,6 +134,16 @@ contexto(saida *s, EGLenum plataforma, void *nativo, bool janela)
 		    eglGetError());
 		return false;
 	}
+	/* Redesenhar só o que mudou: a idade do buffer de trás e a troca que
+	 * diz o dano (as telas próprias; sem tela não há superfície). */
+	const char *ext = eglQueryString(s->dpy, EGL_EXTENSIONS);
+	s->tem_idade = janela && (tem_extensao(ext, "EGL_EXT_buffer_age") ||
+	    tem_extensao(ext, "EGL_KHR_partial_update"));
+	s->troca_dano = NULL;
+	if (janela && tem_extensao(ext, "EGL_KHR_swap_buffers_with_damage"))
+		s->troca_dano = (void *)eglGetProcAddress("eglSwapBuffersWithDamageKHR");
+	if (janela && s->troca_dano == NULL && tem_extensao(ext, "EGL_EXT_swap_buffers_with_damage"))
+		s->troca_dano = (void *)eglGetProcAddress("eglSwapBuffersWithDamageEXT");
 	return true;
 }
 
@@ -649,6 +659,15 @@ tela_soltar(saida *s, saida_tela *t)
 
 /* Os buffers burros e a cópia de uma tela de outra placa (o caminho
  * copiar). */
+/* Os dois buffers de outra placa sem o conteúdo de nenhum quadro: o
+ * primeiro de cada um vai inteiro. */
+static void
+faltam_inteiros(saida_tela *t)
+{
+	for (int k = 0; k < 2; k++)
+		t->falta[k] = (struct saida_caixa){ 0, 0, t->w, t->h };
+}
+
 static bool
 preparar_copiar(saida *s, saida_tela *t)
 {
@@ -656,6 +675,7 @@ preparar_copiar(saida *s, saida_tela *t)
 	t->caminho = SAIDA_COPIAR;
 	t->buf_tela = -1;
 	t->buf_prox = 0;
+	faltam_inteiros(t);
 	t->copia = malloc((size_t)t->w * (size_t)t->h * 4);
 	if (t->copia != NULL && buf_burro(fd, t->w, t->h, &t->buf[0]) &&
 	    buf_burro(fd, t->w, t->h, &t->buf[1]))
@@ -692,6 +712,7 @@ tela_preparar(saida *s, saida_tela *t)
 	if (!alvo_comum(t))
 		return false;
 	if (t->caminho == SAIDA_IMPORTAR) {
+		faltam_inteiros(t);
 		if (buf_importar(s, t->placa, t->w, t->h, &t->buf[0], true) &&
 		    buf_importar(s, t->placa, t->w, t->h, &t->buf[1], true))
 			return true;
@@ -1040,7 +1061,43 @@ trocar_buf(saida *s, saida_tela *t)
 }
 
 int
+motor_saida_idade(saida *s, int i)
+{
+	if (i < 0 || i >= s->ntelas)
+		return 0;
+	saida_tela *t = &s->telas[i];
+	if (t->caminho != SAIDA_PROPRIA)
+		return 1;
+	if (!s->tem_idade)
+		return -1;
+	motor_saida_alvo(s, i);
+	EGLint idade = 0;
+	if (!eglQuerySurface(s->dpy, t->surf, EGL_BUFFER_AGE_EXT, &idade))
+		return 0;
+	return idade;
+}
+
+/* Importar e copiar: o dano deste quadro entra no que falta nos dois
+ * buffers; devolve o que falta no da vez (e ele fica em dia). */
+static struct saida_caixa
+caixa_da_vez(saida_tela *t, const int *ret, int n)
+{
+	struct saida_caixa este = saida_caixa_dos(ret, n, t->w, t->h);
+	for (int k = 0; k < 2; k++)
+		t->falta[k] = saida_caixa_unir(t->falta[k], este);
+	struct saida_caixa c = t->falta[t->buf_prox];
+	t->falta[t->buf_prox] = (struct saida_caixa){ 0, 0, 0, 0 };
+	return c;
+}
+
+int
 motor_saida_trocar_tela(saida *s, int i)
+{
+	return motor_saida_trocar_tela_dano(s, i, NULL, 0);
+}
+
+int
+motor_saida_trocar_tela_dano(saida *s, int i, const int *ret, int n)
 {
 	if (i < 0 || i >= s->ntelas)
 		return -1;
@@ -1051,11 +1108,16 @@ motor_saida_trocar_tela(saida *s, int i)
 		return 0;
 	case SAIDA_IMPORTAR: {
 		/* A cópia pela GPU para o buffer da placa da tela, virada (no
-		 * buffer, a primeira linha é a de cima). */
+		 * buffer, a primeira linha é a de cima): só a caixa que falta
+		 * nele. */
 		saida_buf *b = &t->buf[t->buf_prox];
-		glBindFramebuffer(GL_READ_FRAMEBUFFER, t->fb);
-		glBindFramebuffer(GL_DRAW_FRAMEBUFFER, b->fb);
-		glBlitFramebuffer(0, 0, t->w, t->h, 0, t->h, t->w, 0, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+		struct saida_caixa c = caixa_da_vez(t, ret, n);
+		if (!saida_caixa_vazia(c)) {
+			glBindFramebuffer(GL_READ_FRAMEBUFFER, t->fb);
+			glBindFramebuffer(GL_DRAW_FRAMEBUFFER, b->fb);
+			glBlitFramebuffer(c.x0, t->h - c.y1, c.x1, t->h - c.y0, c.x0, c.y1, c.x1, c.y0,
+			    GL_COLOR_BUFFER_BIT, GL_NEAREST);
+		}
 		/* Entre duas placas, a cerca implícita do dmabuf nem sempre
 		 * existe: o quadro termina antes de a outra placa ler. */
 		glFinish();
@@ -1082,19 +1144,29 @@ motor_saida_trocar_tela(saida *s, int i)
 		return r;
 	}
 	case SAIDA_COPIAR: {
+		/* Só as linhas e as colunas da caixa que falta no buffer da vez:
+		 * lidas no lugar delas no quadro (t->copia, de baixo para cima)
+		 * e passadas de RGBA de baixo para cima para XRGB8888 (B, G, R,
+		 * X) de cima para baixo. */
 		saida_buf *b = &t->buf[t->buf_prox];
-		glBindFramebuffer(GL_READ_FRAMEBUFFER, t->fb);
-		glReadPixels(0, 0, t->w, t->h, GL_RGBA, GL_UNSIGNED_BYTE, t->copia);
-		/* RGBA de baixo para cima para XRGB8888 (B, G, R, X) de cima
-		 * para baixo. */
-		for (int y = 0; y < t->h; y++) {
-			const uint8_t *o = t->copia + (size_t)(t->h - 1 - y) * (size_t)t->w * 4;
-			uint8_t *d = b->mapa + (size_t)y * b->passo;
-			for (int x = 0; x < t->w; x++, o += 4, d += 4) {
-				d[0] = o[2];
-				d[1] = o[1];
-				d[2] = o[0];
-				d[3] = 0xff;
+		struct saida_caixa c = caixa_da_vez(t, ret, n);
+		if (!saida_caixa_vazia(c)) {
+			glBindFramebuffer(GL_READ_FRAMEBUFFER, t->fb);
+			glPixelStorei(GL_PACK_ALIGNMENT, 4);
+			glPixelStorei(GL_PACK_ROW_LENGTH, t->w);
+			glReadPixels(c.x0, t->h - c.y1, c.x1 - c.x0, c.y1 - c.y0, GL_RGBA, GL_UNSIGNED_BYTE,
+			    t->copia + ((size_t)(t->h - c.y1) * (size_t)t->w + (size_t)c.x0) * 4);
+			glPixelStorei(GL_PACK_ROW_LENGTH, 0);
+			for (int y = c.y0; y < c.y1; y++) {
+				const uint8_t *o = t->copia + ((size_t)(t->h - 1 - y) * (size_t)t->w +
+				    (size_t)c.x0) * 4;
+				uint8_t *d = b->mapa + (size_t)y * b->passo + (size_t)c.x0 * 4;
+				for (int x = c.x0; x < c.x1; x++, o += 4, d += 4) {
+					d[0] = o[2];
+					d[1] = o[1];
+					d[2] = o[0];
+					d[3] = 0xff;
+				}
 			}
 		}
 		return trocar_buf(s, t);
@@ -1103,7 +1175,15 @@ motor_saida_trocar_tela(saida *s, int i)
 		break;
 	}
 	motor_saida_alvo(s, i);
-	eglSwapBuffers(s->dpy, t->surf);
+	/* A troca com o dano (os retângulos com a origem embaixo, como o EGL
+	 * pede), se a placa aceita; senão, a troca de sempre. */
+	EGLint egl[4 * 64];
+	int k = ret != NULL && n > 0 && n <= 64 && s->troca_dano != NULL ?
+	    saida_dano_egl(ret, n, t->w, t->h, egl) : 0;
+	if (k > 0)
+		((PFNEGLSWAPBUFFERSWITHDAMAGEKHRPROC)s->troca_dano)(s->dpy, t->surf, egl, k);
+	else
+		eglSwapBuffers(s->dpy, t->surf);
 	struct gbm_bo *bo = gbm_surface_lock_front_buffer(t->superficie);
 	uint32_t fb = bo ? fb_de(s->placas[t->placa].fd, bo) : 0;
 	if (!fb) {
@@ -1127,6 +1207,7 @@ motor_saida_trocar_tela(saida *s, int i)
 			gbm_surface_release_buffer(t->superficie, t->bo_proximo);
 		t->bo_anterior = bo;
 		t->bo_proximo = NULL;
+		t->fora_no_ar = t->fora_na_tela = false;
 		return 0;
 	}
 	if (drmModePageFlip(s->placas[t->placa].fd, t->crtc, fb, DRM_MODE_PAGE_FLIP_EVENT,
@@ -1138,6 +1219,44 @@ motor_saida_trocar_tela(saida *s, int i)
 	}
 	t->bo_proximo = bo;
 	t->pendente = true;
+	t->fora_no_ar = false;
+	return 1;
+}
+
+bool
+motor_saida_pode_trocar_fb(const saida *s, int i)
+{
+	if (i < 0 || i >= s->ntelas)
+		return false;
+	const saida_tela *t = &s->telas[i];
+	return t->caminho == SAIDA_PROPRIA && t->placa >= 0 && t->modo_ligado && !t->pendente;
+}
+
+int
+motor_saida_trocar_fb(saida *s, int i, uint32_t fb)
+{
+	if (i < 0 || i >= s->ntelas)
+		return -1;
+	saida_tela *t = &s->telas[i];
+	t->erro = 0;
+	if (!motor_saida_pode_trocar_fb(s, i) || fb == 0) {
+		t->erro = t->pendente ? EBUSY : EINVAL;
+		snprintf(erro, sizeof(erro), "DRM: %s não troca para um framebuffer de fora agora",
+		    t->nome);
+		return -1;
+	}
+	if (drmModePageFlip(s->placas[t->placa].fd, t->crtc, fb, DRM_MODE_PAGE_FLIP_EVENT,
+	    dados_da_troca(t)) != 0) {
+		t->erro = errno;
+		snprintf(erro, sizeof(erro), "DRM: page flip direto de %s: %s", t->nome,
+		    strerror(errno));
+		return -1;
+	}
+	/* O buffer GBM na tela (bo_anterior) sai quando esta troca terminar
+	 * (virou): bo_proximo fica vazio. */
+	t->bo_proximo = NULL;
+	t->pendente = true;
+	t->fora_no_ar = true;
 	return 1;
 }
 
@@ -1165,10 +1284,14 @@ virou(int fd, unsigned int seq, unsigned int seg, unsigned int us, void *dados)
 	t->pendente = false;
 	t->viradas++;
 	if (t->caminho == SAIDA_PROPRIA) {
+		/* O que estava na tela sai: o buffer GBM anterior (depois de uma
+		 * troca direta, bo_proximo é vazio e nenhum fica). */
 		if (t->bo_anterior)
 			gbm_surface_release_buffer(t->superficie, t->bo_anterior);
 		t->bo_anterior = t->bo_proximo;
 		t->bo_proximo = NULL;
+		t->fora_na_tela = t->fora_no_ar;
+		t->fora_no_ar = false;
 	} else {
 		t->buf_tela = t->buf_prox;
 		t->buf_prox = 1 - t->buf_prox;
@@ -1221,6 +1344,10 @@ motor_saida_religar(saida *s)
 	for (int i = 0; i < s->ntelas; i++) {
 		saida_tela *t = &s->telas[i];
 		t->modo_ligado = false;
+		/* Os buffers de outra placa podem ter sido limpos pelo outro
+		 * terminal: o próximo quadro de cada um vai inteiro. */
+		if (t->caminho == SAIDA_IMPORTAR || t->caminho == SAIDA_COPIAR)
+			faltam_inteiros(t);
 		/* Uma troca no ar (a saída para outro terminal no meio dela): o
 		 * evento pode não vir, ou vir depois do modo novo; nos dois
 		 * casos não conta. O buffer dela é solto quando o modo liga
@@ -1229,6 +1356,7 @@ motor_saida_religar(saida *s)
 			t->pendente = false;
 			t->geracao++;
 		}
+		t->fora_no_ar = false;
 	}
 }
 

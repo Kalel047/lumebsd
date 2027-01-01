@@ -309,7 +309,7 @@ responder(struct moldura *m, int c, char *linha)
 		dprintf(c, "ok escala=%g tela=%dx%d hz=%.0f saida=%s janelas=%d menus=%d menu=%s tinta=%s "
 		    "ponteiro=%.0f,%.0f teclado=%s%s%s socket=%s x11=%s soltos=%d telas=%d saidas=%s "
 		    "ocioso=%lld apagada=%s apagar=%d bloqueada=%s bloqueio=%s camadas=%d capturas=%d cursor=%s "
-		    "cursor_forma=%s interface=%s%s\n",
+		    "cursor_forma=%s dano=%s direto=%d interface=%s%s\n",
 		    (double)m->telas[0].escala, m->w, m->h, m->hz,
 		    m->drm ? "drm" : "sem-tela", n, np, m->menu_aberto ? "aberto" : "fechado",
 		    m->tinta_ligada ? "sim" : "nao", m->px, m->py,
@@ -317,8 +317,8 @@ responder(struct moldura *m, int c, char *linha)
 		    m->nome_socket, xwm_display(m) ? xwm_display(m) : "nao", m->soltos, m->ntelas, tl,
 		    (long long)((ocioso_agora() - m->atividade) / 1000), m->apagada ? "sim" : "nao",
 		    m->apagar, m->bloqueada ? "sim" : "nao", bloqueio_estado(m), camadas_contar(m),
-		    captura_contar(m), cursor_modo_nome(m), formas_estado(m),
-		    m->r != NULL ? "ruptura" : "lume", rup);
+		    captura_contar(m), cursor_modo_nome(m), formas_estado(m), m->sem_dano ? "nao" : "sim",
+		    direto_contar(m), m->r != NULL ? "ruptura" : "lume", rup);
 	} else if (strcmp(verbo, "telas") == 0) {
 		/* Sem nada: a lista. "reler": os conectores de novo (o que o
 		 * aviso do devd faz); sem tela, "mais LxA[@E][:HZ]" e "menos
@@ -337,6 +337,21 @@ responder(struct moldura *m, int c, char *linha)
 			dprintf(c, "erro: telas %s %s não deu\n", a, b ? b : "");
 		} else {
 			telas_listar(m, t, sizeof(t));
+			dprintf(c, "%sfim\n", t);
+		}
+	} else if (strcmp(verbo, "dano") == 0) {
+		/* Os testes: sem nada, por tela, os retângulos do último quadro
+		 * (a cena, a mistura, a saída e o que foi redesenhado nela, em
+		 * pixels da tela); "tudo" força o próximo quadro inteiro. */
+		if (a != NULL && strcmp(a, "tudo") == 0) {
+			dano_tudo_telas(m);
+			desenho_mudou(m);
+			dprintf(c, "ok\n");
+		} else if (a != NULL) {
+			dprintf(c, "erro: dano %s não existe (dano, dano tudo)\n", a);
+		} else {
+			char t[8192];
+			dano_listar(m, t, sizeof(t));
 			dprintf(c, "%sfim\n", t);
 		}
 	} else if (strcmp(verbo, "mover") == 0 && b != NULL) {
@@ -674,6 +689,8 @@ controle_cliente(int argc, char **argv)
 		snprintf(x, sizeof(x), "%s%s%s", a ? " " : "", a ? a : "", b ? " " : "");
 		return pedir("telas%s%s\n", x, b ? b : "", true);
 	}
+	if (strcmp(op, "--dano") == 0)
+		return pedir("dano%s%s\n", a ? " " : "", a ? a : "", true);
 	if (strcmp(op, "--mover") == 0 && a && b)
 		return pedir("mover %s %s\n", a, b, false);
 	if (strcmp(op, "--clicar") == 0) {
