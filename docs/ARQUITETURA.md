@@ -870,8 +870,9 @@ tela cheia com um buffer dmabuf que cobre a tela pixel a pixel (o tamanho
 do modo, a escala da tela, sem girar, sem o viewporter cortar ou esticar,
 no canto, opaco pelo formato ou pela região opaca), nada por cima
 (subsuperfícies, menus, janelas soltas do X11, camadas top e overlay, o
-menu de programas, o ícone do arrasto, o cursor pintado), sem a tinta, a
-tela assentada, sem a tela bloqueada, a Ruptura animando, uma foto ou uma
+menu de programas, o ícone do arrasto, o cursor pintado), sem a tinta
+(a viscosidade não impede: um vídeo vai direto enquanto toca, sem o rastro
+da tinta), sem a tela bloqueada, a Ruptura animando, uma foto ou uma
 captura dela ou da janela, e o par formato + modificador do buffer no que o
 plano primário do CRTC aceita (a `IN_FORMATS`) e não recusado. Indo, o
 buffer ganha na primeira vez um framebuffer do KMS (`gbm_bo_import` e

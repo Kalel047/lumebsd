@@ -313,10 +313,12 @@ aceita.
 .Ss A tela cheia direto na placa
 Uma janela em tela cheia que cobre a tela pixel a pixel
 .Pq um buffer dmabuf do tamanho do modo, na escala da tela, sem girar nem cortar, opaco ,
-sem a tinta, com a tela assentada e nada por cima
+sem a tinta e nada por cima
 .Pq menus, subsuperfícies, painéis de outros programas, o menu de programas, o cursor pintado ,
 vai direto: o buffer do programa é mostrado no plano primário da placa,
 sem compor o quadro.
+A viscosidade não impede: um vídeo em tela cheia vai direto enquanto toca,
+sem o rastro da tinta, que volta quando a tela volta a compor.
 Uma foto, uma captura da tela ou da janela e a tela bloqueada voltam a
 compor.
 Se a placa recusa o buffer, aquele formato e modificador ficam recusados
@@ -329,7 +331,7 @@ ou
 .Cm direto:nao Ns Pq Ar MOTIVO
 .Po
 o motivo é a primeira condição que falhou:
-.Cm sem-cheia , sem-dmabuf , tinta , assentando , cursor , popup , camada , menu ,
+.Cm sem-cheia , sem-dmabuf , tinta , cursor , popup , camada , menu ,
 .Cm tamanho , escala , viewport , posicao , alfa , foto , captura , formato , recusado ,
 .Cm desligado ,
 e, sem tela,
@@ -830,9 +832,6 @@ Os buffers dos programas
 são importados só na placa que desenha, e a tela cheia vai direto só nos
 monitores dela, só no plano primário
 .Pq sem os planos de overlay .
-Com a viscosidade, uma janela em tela cheia que manda quadros sem parar
-.Pq um vídeo
-nunca deixa a tela assentar, e não vai direto.
 Cada tela redesenha só o que mudou nela
 .Pq o dano ;
 a Ruptura ainda redesenha a tela inteira a cada quadro.

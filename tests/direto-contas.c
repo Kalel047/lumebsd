@@ -58,7 +58,7 @@ boa(void)
 {
 	struct direto_cond c;
 	memset(&c, 0, sizeof(c));
-	c.drm = c.propria = c.modo_ligado = c.cheia = c.dmabuf = c.assentada = c.opaca = true;
+	c.drm = c.propria = c.modo_ligado = c.cheia = c.dmabuf = c.opaca = true;
 	c.buf_w = c.modo_w = 1920;
 	c.buf_h = c.modo_h = 1080;
 	c.buf_escala = 1;
@@ -101,7 +101,6 @@ decisao(void)
 	SO(menu, true, DIR_MENU);
 	SO(arrasto, true, DIR_ARRASTO);
 	SO(intensidade, 0.4f, DIR_TINTA);
-	SO(assentada, false, DIR_ASSENTANDO);
 	SO(buf_w, 1280, DIR_TAMANHO);
 	SO(buf_h, 720, DIR_TAMANHO);
 	SO(buf_escala, 2, DIR_ESCALA);

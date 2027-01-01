@@ -66,10 +66,11 @@ mkdir -p "$PASTA"
 PASTA=$(realpath "$PASTA")
 R=$(sudo mktemp -d)
 sudo chmod 700 "$R"
-# Sem a viscosidade: um cliente que manda quadros sem parar (como um vídeo)
-# nunca deixa a tela assentar, e com ela a tela cheia não vai direto.
+# Com a viscosidade do padrão (35 ms): o cliente manda quadros sem parar
+# (como um vídeo) e a tela cheia vai direto mesmo assim, sem esperar a tela
+# assentar.
 sudo mkdir -p "$R/casa/.config/lume"
-echo "viscosidade = 0" | sudo tee "$R/casa/.config/lume/moldura" > /dev/null
+echo "viscosidade = 35" | sudo tee "$R/casa/.config/lume/moldura" > /dev/null
 mm() { sudo env XDG_RUNTIME_DIR="$R" WAYLAND_DISPLAY=lume-vkms "$MOLDURA" "$@"; }
 campo() { mm --estado | tr ' ' '\n' | sed -n "s/^$1=//p"; }
 sudo env XDG_RUNTIME_DIR="$R" HOME="$R/casa" LIBGL_ALWAYS_SOFTWARE=1 XCURSOR_THEME=nenhum \
