@@ -72,14 +72,44 @@ entra inteiro e o motor para de redesenhar. O histórico é lido pelo pixel
 
 ### 4. DRM/KMS
 
-`saida.c` abre `/dev/dri/cardN`, escolhe o monitor ligado e, na resolução
-preferida dele, **o modo de maior taxa de atualização** (180 Hz num painel
-de 180 Hz), cria a superfície no GBM, o contexto EGL com OpenGL ES 3.1, e
-troca os quadros com `drmModePageFlip` no vblank. Sem X11, sem Wayland, sem
-compositor no meio. Ao sair, devolve o modo que estava na tela.
+`saida.c` abre as placas `/dev/dri/cardN` e, em cada monitor ligado, escolhe
+na resolução preferida dele **o modo de maior taxa de atualização** (180 Hz
+num painel de 180 Hz). Cada monitor é uma saída sua (`saida_tela`): o seu
+CRTC, o seu buffer do tamanho do modo, o seu buffer pendente e a sua troca
+de página (`drmModePageFlip`, no vblank), com o evento dela; um de 60 Hz ao
+lado de um de 144 Hz troca 60 e 144 vezes por segundo. Um contexto EGL só,
+com OpenGL ES 3.1, na placa principal (a que desenha):
 
-O mesmo motor roda sem tela (EGL surfaceless), para testes e para gerar
-imagens: `lume-motor --png PASTA`.
+- os monitores dela têm a sua superfície GBM e a sua EGLSurface (o mesmo
+  contexto, trocando com `eglMakeCurrent`);
+- os de outra placa (o HDMI na NVIDIA de um notebook híbrido) recebem o
+  quadro **importando** (PRIME: os buffers são da placa do monitor,
+  exportados como dmabuf e importados na principal pelo
+  `EGL_EXT_image_dma_buf_import`, conferido antes com um buffer de teste)
+  ou **copiando** (buffers burros na placa do monitor, `glReadPixels`), o
+  primeiro que funcionar.
+
+A principal é a de boot (`hw.pci.default_vgapci_unit` no FreeBSD, casado
+com o PCI da placa; `boot_vga` no Linux), ou a que quem usa escolhe. Sem X11,
+sem Wayland, sem compositor no meio. Ao sair, devolve o modo que estava em
+cada tela.
+
+A API (`saida.h`): `motor_saida_drm` (uma placa, o primeiro monitor) e
+`motor_saida_drm_placas` (várias placas, todos os monitores) abrem;
+`motor_saida_alvo(s, i)` dá o framebuffer onde desenhar a tela `i`;
+`motor_saida_trocar_tela(s, i)` manda o quadro dela sem esperar o vblank e
+`motor_saida_eventos_placa(s, p)` lê os eventos de uma placa (as telas cuja
+troca terminou, com o horário do vblank); `motor_saida_mostrar` manda todas
+e espera (o demonstrador); `motor_saida_religar` liga o modo de novo (a
+volta de outro terminal); `motor_saida_conectores`, `motor_saida_por` e
+`motor_saida_tirar` leem os monitores de novo e põem e tiram telas (os
+monitores ligados e tirados). As contas que não precisam de placa (a placa
+principal, o caminho de cada tela, o ritmo, a diferença entre duas
+leituras dos conectores) ficam em `saida-contas.h`, com o teste
+`tests/telas-contas.c`.
+
+O mesmo motor roda sem tela (EGL surfaceless, um framebuffer comum por
+tela), para testes e para gerar imagens: `lume-motor --png PASTA`.
 
 ## O que foi medido
 
@@ -130,7 +160,8 @@ desenharem com ele:
 
 - `/usr/lib/liblume-motor.so.1` (e o `liblume-motor.so` para ligar);
 - os cabeçalhos em `/usr/include/lume`: `motor.h` (a cena, a fonte, o
-  motor), `saida.h` (a tela pelo DRM/KMS, ou PNG sem tela) e `papel.h` (as
+  motor), `saida.h` e `saida-contas.h` (as telas pelo DRM/KMS, ou PNG sem
+  tela) e `papel.h` (as
   cores do papel e da tinta, de dia e à noite);
 - todas as funções públicas começam com `motor_`.
 
@@ -147,12 +178,13 @@ filtro e-ink do KWin (lume-tinta): o papel da tela e o do filtro são o mesmo.
 | Arquivo | O quê |
 |---|---|
 | `app/lume-motor/motor.h` | a API: cena, fonte, motor |
-| `app/lume-motor/saida.h` | a saída: DRM/KMS ou PNG |
+| `app/lume-motor/saida.h` | as saídas: uma por monitor (DRM/KMS, várias placas) ou PNG |
+| `app/lume-motor/saida-contas.h` | as contas das saídas sem placa (a principal, o caminho, o ritmo) |
 | `app/lume-motor/papel.h` | as cores do papel e da tinta |
 | `app/lume-motor/papel.glsl` | as contas do papel, comuns com o lume-tinta |
 | `app/lume-motor/cena.c` | caminhos, curvas monótonas, texto pelo FreeType |
 | `app/lume-motor/motor.c` | os shaders e o pipeline (GLES 3.1) |
-| `app/lume-motor/saida.c` | DRM/KMS (GBM, EGL, page flip) e sem tela (PNG) |
+| `app/lume-motor/saida.c` | DRM/KMS (GBM, EGL, page flip por monitor, importar e copiar) e sem tela (PNG) |
 | `app/lume-motor/demo.c` | a demonstração (`lume-motor`) |
 | `ferramentas/montar motor` | compila para o FreeBSD e põe no sistema |
 | `app/lume-tinta/tinta.cpp` | o filtro do KWin, com grão e viscosidade |

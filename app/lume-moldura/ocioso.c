@@ -91,8 +91,12 @@ dpms(struct moldura *m, uint64_t modo)
 {
 	bool algum = false;
 	for (int i = 0; i < m->tela.ntelas; i++) {
-		uint32_t c = m->tela.telas[i].conector, id = prop_dpms(m->tela.fd, c);
-		if (id != 0 && drmModeConnectorSetProperty(m->tela.fd, c, id, modo) == 0)
+		const saida_tela *t = &m->tela.telas[i];
+		if (t->placa < 0)
+			continue;
+		int fd = m->tela.placas[t->placa].fd;
+		uint32_t c = t->conector, id = prop_dpms(fd, c);
+		if (id != 0 && drmModeConnectorSetProperty(fd, c, id, modo) == 0)
 			algum = true;
 	}
 	return algum;
@@ -107,6 +111,7 @@ apagar(struct moldura *m)
 		return;
 	}
 	m->apagada = true;
+	cursor_apagar(m);
 	if (getenv("LUME_MOLDURA_DEPURAR"))
 		fprintf(stderr, "lume-moldura: tela apagada por ociosidade\n");
 }
@@ -117,8 +122,10 @@ acender(struct moldura *m)
 	m->apagada = false;
 	if (m->drm && m->vt_ativa) {
 		/* O modo de novo no próximo quadro (liga o CRTC, se o driver o
-		 * desligou junto), e a tela inteira. */
+		 * desligou junto), e a tela inteira; o cursor do plano, a
+		 * imagem e a posição de novo depois dele. */
 		motor_saida_religar(&m->tela);
+		cursor_religar(m);
 		/* Bloqueada, o que ficou na tela quando apagou pode ser de antes
 		 * do bloqueio (o bloqueio veio com ela apagada): os monitores só
 		 * ligam depois do primeiro quadro novo. */
@@ -232,7 +239,7 @@ avaliar(struct moldura *m)
 		if (agora < vence) {
 			if (vence < proximo)
 				proximo = vence;
-		} else if (m->esperando_flip) {
+		} else if (desenho_esperando(m)) {
 			/* Uma troca pendente: apaga logo depois dela. */
 			if (agora + 20 < proximo)
 				proximo = agora + 20;

@@ -55,9 +55,26 @@
 #     cópias das telas batem pixel a pixel com uma foto do controle; e um
 #     cliente "da caixa" (o pid dele em LUME_MOLDURA_TESTE_CAIXA) não vê os
 #     globais sensíveis nem consegue o bind deles;
+#   - as formas do cursor e o tema de cursores, pelo tests/cursor-cliente.c
+#     e o tema de mentira do tests/xcursor-contas: a moldura usa o tema (a
+#     seta comum, a mão no painel, a seta de redimensionar na borda), o
+#     wp_cursor_shape_manager_v1 (o serial do enter, o nome antigo do tema,
+#     o arquivo estragado e a forma que falta caem na seta, a animação, o
+#     set_cursor depois, o aparelho inerte, invalid_shape), as cores nas
+#     fotos, o tamanho 48 na escala 2 e com XCURSOR_SIZE;
+#   - uma troca de quadro por monitor: duas telas de 60 e 20 Hz, cada uma no
+#     seu ritmo (o --estado, saidas=), os retornos de quadro de uma janela no
+#     ritmo da tela dela; e os monitores que chegam e saem com a moldura
+#     aberta (o controle "telas mais" e "telas menos", pelo
+#     tests/telas-cliente.c e o tests/camadas-cliente.c --hotplug): o
+#     wl_output novo e o que sai, a janela da que saiu na primeira tela, o
+#     closed das camadas e o bloqueio que continua nas outras.
+#
+# As seções 1 a 16 rodam sem tema de cursores (XCURSOR_THEME=nenhum): a
+# seta da moldura, que as fotos e a captura conferem.
 #
 #   sh tests/moldura.sh LUME-MOLDURA PASTA LUME-PAGINAS LUME-SOM [DMABUF-CLIENTE [TELAS-CLIENTE
-#       [OCIOSO-CLIENTE [CAMADAS-CLIENTE [CAPTURA-CLIENTE]]]]]
+#       [OCIOSO-CLIENTE [CAMADAS-CLIENTE [CAPTURA-CLIENTE [XCURSOR-CONTAS CURSOR-CLIENTE]]]]]]
 set -eu
 
 MOLDURA=$(realpath "$1"); PASTA=$2; PAGINAS=$(realpath "$3"); SOM=$(realpath "$4")
@@ -66,6 +83,8 @@ TELAS=${6:+$(realpath "$6")}
 OCIOSO=${7:+$(realpath "$7")}
 CAMADAS=${8:+$(realpath "$8")}
 CAPTURA=${9:+$(realpath "$9")}
+XCURSOR=${10:+$(realpath "${10}")}
+CURSOR=${11:+$(realpath "${11}")}
 mkdir -p "$PASTA"
 PASTA=$(realpath "$PASTA")
 export XDG_RUNTIME_DIR="$PASTA/rt"
@@ -73,6 +92,8 @@ rm -rf "$XDG_RUNTIME_DIR"
 mkdir -m 700 "$XDG_RUNTIME_DIR"
 export WAYLAND_DISPLAY=lume-teste
 export LIBGL_ALWAYS_SOFTWARE=1
+# Sem tema de cursores (a seção 17 escolhe o dela).
+export XCURSOR_THEME=nenhum
 falhas=0
 
 ok()    { echo "  ok    $*"; }
@@ -640,6 +661,220 @@ if [ -n "$CAPTURA" ]; then
 	else
 		grep '^  ' "$PASTA/captura-caixa.log" || cat "$PASTA/captura-caixa.log"
 		falhou "o captura-cliente --caixa"
+	fi
+	m --sair
+	espera 10 sh -c "! kill -0 $PID 2>/dev/null" || true
+	trap - EXIT
+fi
+
+# 17. As formas do cursor e o tema de cursores (wp_cursor_shape_manager_v1,
+# o leitor de XCursor): o tema de mentira em $HOME/.icons, escolhido pela
+# configuração (tema_cursor, tamanho_cursor).
+# cor_em FOTO X Y: "R G B" do ponto.
+cor_em() { pixel "$1" "$2" "$3"; }
+if [ -n "$CURSOR" ] && [ -n "$XCURSOR" ]; then
+	C="$PASTA/casa-cursor"
+	rm -rf "$C"
+	mkdir -p "$C/.config/lume" "$C/.icons"
+	"$XCURSOR" --tema "$C/.icons" > /dev/null
+	printf 'tema_cursor = lume-teste\ntamanho_cursor = 24\n' > "$C/.config/lume/moldura"
+	export WAYLAND_DISPLAY=lume-teste-cursor
+	HOME="$C" "$MOLDURA" --sem-tela 1280x800 --sem-x --socket lume-teste-cursor \
+	    > "$PASTA/moldura-cursor.log" 2>&1 &
+	PID=$!
+	trap 'kill $PID 2>/dev/null || true' EXIT
+	espera 20 test -S "$XDG_RUNTIME_DIR/lume-teste-cursor.lume" || { cat "$PASTA/moldura-cursor.log"; exit 1; }
+	if timeout 120 "$CURSOR" "$PASTA" > "$PASTA/cursor-cliente.log" 2>&1; then
+		grep '^  ' "$PASTA/cursor-cliente.log"
+	else
+		grep '^  ' "$PASTA/cursor-cliente.log" || cat "$PASTA/cursor-cliente.log"
+		falhou "o cursor-cliente"
+	fi
+	# As cores nas fotos (o ponto quente: default em 1,1; text e wait no
+	# meio, 12,12; a seta da moldura em 1,1).
+	lugar() { sed -n "s/^$1 //p" "$PASTA/cursor-fotos.txt"; }
+	if set -- $(lugar cursor-moldura.png) && [ "$(cor_em "$PASTA/cursor-moldura.png" $(($1 + 5)) $(($2 + 5)))" = "192 48 32" ]; then
+		ok "a foto: a seta default do tema (c03020, o tamanho 24)"
+	else
+		falhou "a foto da seta default do tema ($(cor_em "$PASTA/cursor-moldura.png" $(($1 + 5)) $(($2 + 5))))"
+	fi
+	if set -- $(lugar cursor-texto.png) && [ "$(cor_em "$PASTA/cursor-texto.png" $(($1 + 3)) $(($2 + 3)))" = "128 64 160" ]; then
+		ok "a foto: o text do tema (8040a0) no ponto quente do meio"
+	else
+		falhou "a foto do text ($(cor_em "$PASTA/cursor-texto.png" $(($1 + 3)) $(($2 + 3))))"
+	fi
+	set -- $(lugar cursor-seta.png)
+	r=$(cor_em "$PASTA/cursor-seta.png" $(($1 + 4)) $(($2 + 8)))
+	if [ "$(echo "$r" | awk '{ print ($1 < 80 && $2 < 80 && $3 < 80) }')" = 1 ]; then
+		ok "a foto: a forma que falta cai na seta da moldura ($r)"
+	else
+		falhou "a foto da seta da moldura ($r)"
+	fi
+	cores=""
+	for i in 0 1 2 3 4 5; do
+		set -- $(lugar "cursor-anim-$i.png")
+		cores="$cores
+$(cor_em "$PASTA/cursor-anim-$i.png" $(($1 + 3)) $(($2 + 3)))"
+	done
+	n=$(echo "$cores" | grep -c -x -e '255 0 0' -e '0 255 0' -e '0 0 255' || true)
+	d=$(echo "$cores" | grep -x -e '255 0 0' -e '0 255 0' -e '0 0 255' | sort -u | wc -l)
+	if [ "$n" -eq 6 ] && [ "$d" -ge 2 ]; then
+		ok "a animação: as 6 fotos mostram quadros do wait, $d cores diferentes"
+	else
+		falhou "a animação: $n fotos com quadros, $d cores:$(echo "$cores" | tr '\n' ',')"
+	fi
+	m --sair
+	espera 10 sh -c "! kill -0 $PID 2>/dev/null" || true
+
+	# A escala 2: o tamanho nominal mais perto de 24 x 2 é o 48 (verde).
+	HOME="$C" "$MOLDURA" --sem-tela 1280x800@2 --sem-x --socket lume-teste-cursor \
+	    > "$PASTA/moldura-cursor2.log" 2>&1 &
+	PID=$!
+	espera 20 test -S "$XDG_RUNTIME_DIR/lume-teste-cursor.lume" || { cat "$PASTA/moldura-cursor2.log"; exit 1; }
+	m --mover 300 300 > /dev/null
+	sleep 0.3
+	m --foto "$PASTA/cursor-escala2.png" > /dev/null
+	r=$(cor_em "$PASTA/cursor-escala2.png" 610 610)
+	if [ "$r" = "48 160 64" ]; then
+		ok "na escala 2, a imagem de 48 do tema (30a040)"
+	else
+		falhou "na escala 2, a cor do cursor ($r; esperava a de 48, 48 160 64)"
+	fi
+	m --sair
+	espera 10 sh -c "! kill -0 $PID 2>/dev/null" || true
+
+	# Sem as chaves: XCURSOR_THEME e XCURSOR_SIZE (48, na escala 1).
+	rm "$C/.config/lume/moldura"
+	HOME="$C" XCURSOR_THEME=lume-teste XCURSOR_SIZE=48 "$MOLDURA" --sem-tela 1280x800 --sem-x \
+	    --socket lume-teste-cursor > "$PASTA/moldura-cursor3.log" 2>&1 &
+	PID=$!
+	espera 20 test -S "$XDG_RUNTIME_DIR/lume-teste-cursor.lume" || { cat "$PASTA/moldura-cursor3.log"; exit 1; }
+	m --mover 600 500 > /dev/null
+	sleep 0.3
+	m --foto "$PASTA/cursor-variaveis.png" > /dev/null
+	r=$(cor_em "$PASTA/cursor-variaveis.png" 620 520)
+	f=$(campo_estado cursor_forma)
+	if [ "$r" = "48 160 64" ] && [ "$f" = default ]; then
+		ok "sem a configuração, XCURSOR_THEME e XCURSOR_SIZE=48: a imagem de 48"
+	else
+		falhou "XCURSOR_THEME e XCURSOR_SIZE ($r, cursor_forma=$f)"
+	fi
+	m --sair
+	espera 10 sh -c "! kill -0 $PID 2>/dev/null" || true
+
+	# Um tema que não existe: a seta da moldura, com um aviso.
+	printf 'tema_cursor = nao-existe\n' > "$C/.config/lume/moldura"
+	HOME="$C" "$MOLDURA" --sem-tela 1280x800 --sem-x --socket lume-teste-cursor \
+	    > "$PASTA/moldura-cursor4.log" 2>&1 &
+	PID=$!
+	espera 20 test -S "$XDG_RUNTIME_DIR/lume-teste-cursor.lume" || { cat "$PASTA/moldura-cursor4.log"; exit 1; }
+	if [ "$(campo_estado cursor_forma)" = seta ] && grep -q 'nao-existe' "$PASTA/moldura-cursor4.log"; then
+		ok "um tema que não existe: a seta da moldura (cursor_forma=seta) e o aviso"
+	else
+		falhou "o tema que não existe (cursor_forma=$(campo_estado cursor_forma))"
+	fi
+	m --sair
+	espera 10 sh -c "! kill -0 $PID 2>/dev/null" || true
+	trap - EXIT
+fi
+
+# 18. Uma troca de quadro por monitor: duas telas de mentira com ritmos
+# diferentes (60 e 20 Hz) contam os quadros cada uma no seu (o --estado,
+# saidas=), e os retornos de quadro de uma janela vêm no ritmo da tela
+# dela; os monitores que chegam e saem com a moldura aberta (o controle
+# "telas mais" e "telas menos"): o wl_output novo e o que sai, a posição
+# das outras, a janela da que saiu na primeira tela e no ritmo dela; e,
+# pelo tests/camadas-cliente --hotplug, o closed das camadas e o bloqueio
+# que continua nas outras telas.
+if [ -n "$TELAS" ] && [ -n "$CAMADAS" ]; then
+	export WAYLAND_DISPLAY=lume-teste-ritmo
+	"$MOLDURA" --sem-tela 800x600:60,800x600:20 --sem-x --socket lume-teste-ritmo \
+	    > "$PASTA/moldura-ritmo.log" 2>&1 &
+	PID=$!
+	trap 'kill $PID 2>/dev/null || true' EXIT
+	espera 20 test -S "$XDG_RUNTIME_DIR/lume-teste-ritmo.lume" || { cat "$PASTA/moldura-ritmo.log"; exit 1; }
+	# Os quadros de uma tela no saidas= (NOME:CAMINHO:HZ:QUADROS).
+	quadros_de() { campo_estado saidas | tr ',' '\n' | sed -n "s/^$1:[^:]*:[^:]*://p"; }
+	# A média das últimas N linhas "ritmo" do cliente.
+	ritmo_medio() { grep '^ritmo ' "$L" | tail -n "$1" | awk '{ s += $2; n++ } END { if (n) printf "%d", s / n; else print 0 }'; }
+	L="$PASTA/ritmo-cliente.log"
+	rm -f "$L"
+	m --mover 1200 300
+	m --abrir "$TELAS $L 300 200 ritmo"
+	espera 20 grep -q "^ritmo" "$L" || true
+	sleep 1
+	a1=$(quadros_de Virtual-1); a2=$(quadros_de Virtual-2)
+	sleep 3
+	b1=$(quadros_de Virtual-1); b2=$(quadros_de Virtual-2)
+	r1=$(( (${b1:-0} - ${a1:-0}) / 3 )); r2=$(( (${b2:-0} - ${a2:-0}) / 3 ))
+	if [ "$r2" -ge 14 ] && [ "$r2" -le 24 ] && [ "$r1" -ge $((r2 * 2)) ]; then
+		ok "cada tela no seu ritmo: ${r1} quadros/s na de 60 Hz, ${r2} na de 20 Hz"
+	else
+		falhou "os ritmos das telas (${r1}/s e ${r2}/s; $(campo_estado saidas))"
+	fi
+	lento=$(ritmo_medio 3)
+	if grep -q "^entrou Virtual-2$" "$L" && [ "$lento" -ge 14 ] && [ "$lento" -le 24 ]; then
+		ok "a janela na tela de 20 Hz: os retornos de quadro no ritmo dela ($lento/s)"
+	else
+		falhou "o ritmo da janela na tela lenta ($lento/s; $(tr '\n' ';' < "$L" | tail -c 300))"
+	fi
+	m --foto "$PASTA/moldura-18-ritmo.png"
+	# Uma tela nova à direita (640x480 a 30 Hz): o wl_output novo.
+	m --telas mais 640x480:30 > /dev/null
+	espera 10 grep -q "^nova Virtual-3 1600,0 640x480$" "$L" || true
+	if grep -q "^nova Virtual-3 1600,0 640x480$" "$L" && [ "$(campo_estado telas)" = 3 ] &&
+	    quadros_de Virtual-3 | grep -q .; then
+		ok "telas mais: a tela nova à direita (o wl_output e o xdg_output dela) e telas=3"
+	else
+		falhou "telas mais ($(campo_estado telas); $(tr '\n' ';' < "$L" | tail -c 300))"
+	fi
+	# A tela lenta sai, com a janela nela.
+	m --telas menos Virtual-2 > /dev/null
+	espera 10 grep -q "^entrou Virtual-1$" "$L" || true
+	set -- $(janelas | awk -F'\t' '$2 == "telas-cliente" { print $4, $5, $6, $7 }')
+	if grep -q "^saiu Virtual-2$" "$L" && grep -q "^removida Virtual-2$" "$L" &&
+	    grep -q "^entrou Virtual-1$" "$L" && grep -q "^posicao Virtual-3 800,0$" "$L" &&
+	    [ "${1:-9999}" -lt 800 ] && [ "$(campo_estado telas)" = 2 ]; then
+		ok "telas menos: leave e global_remove, a janela na primeira tela ($1,$2), a da direita em 800"
+	else
+		falhou "telas menos (janela ${1:-?},${2:-?}; $(tr '\n' ';' < "$L" | tail -c 300))"
+	fi
+	sleep 3
+	rapido=$(ritmo_medio 2)
+	if [ "$rapido" -ge $((lento * 2)) ]; then
+		ok "na tela de 60 Hz, os retornos de quadro dela no ritmo dela ($rapido/s)"
+	else
+		falhou "o ritmo da janela depois da troca ($rapido/s, antes $lento/s)"
+	fi
+	m --foto "$PASTA/moldura-18-depois.png"
+	if m --telas menos Virtual-1 > /dev/null && m --telas menos Virtual-3 2> /dev/null; then
+		falhou "a última tela saiu"
+	elif [ "$(campo_estado telas)" = 1 ]; then
+		ok "a última tela não sai"
+	else
+		falhou "a última tela ($(campo_estado telas))"
+	fi
+	m --sair
+	espera 10 sh -c "! kill -0 $PID 2>/dev/null" || true
+	trap - EXIT
+
+	export WAYLAND_DISPLAY=lume-teste-hotplug
+	"$MOLDURA" --sem-tela 1280x800,1280x800 --sem-x --socket lume-teste-hotplug \
+	    > "$PASTA/moldura-hotplug.log" 2>&1 &
+	PID=$!
+	trap 'kill $PID 2>/dev/null || true' EXIT
+	espera 20 test -S "$XDG_RUNTIME_DIR/lume-teste-hotplug.lume" || { cat "$PASTA/moldura-hotplug.log"; exit 1; }
+	if timeout 120 "$CAMADAS" --hotplug "$PASTA" > "$PASTA/camadas-hotplug.log" 2>&1; then
+		cat "$PASTA/camadas-hotplug.log"
+	else
+		cat "$PASTA/camadas-hotplug.log"
+		falhou "o camadas-cliente --hotplug"
+	fi
+	if grep -q "a tela Virtual-2 saiu" "$PASTA/moldura-hotplug.log" &&
+	    grep -q "a tela Virtual-2 chegou" "$PASTA/moldura-hotplug.log"; then
+		ok "a moldura diz no stderr a tela que sai e a que chega"
+	else
+		falhou "as linhas do hotplug no stderr"
 	fi
 	m --sair
 	espera 10 sh -c "! kill -0 $PID 2>/dev/null" || true

@@ -1,7 +1,7 @@
 .\"
 .\" SPDX-License-Identifier: BSD-2-Clause
 .\"
-.Dd December 24, 2026
+.Dd December 27, 2026
 .Dt LUME-MOLDURA 1
 .Os
 .Sh NAME
@@ -17,7 +17,7 @@
 .Op Fl -socket Ar NOME
 .Op Fl -executar Ar COMANDO ...
 .Nm
-.Fl -sem-tela Ar LxA Ns Oo @ Ns Ar E Oc Ns Op , Ns Ar LxA Ns Oo @ Ns Ar E Oc ...
+.Fl -sem-tela Ar LxA Ns Oo @ Ns Ar E Oc Ns Oo : Ns Ar HZ Oc Ns Op , Ns Ar LxA Ns ...
 .Op Fl -interface Cm ruptura | lume
 .Op Fl -entrada
 .Op Fl -escala Ar E
@@ -72,15 +72,19 @@ e roda
 .Pa ~/.config/lume/moldura-inicio ,
 se existir.
 .It Fl -dispositivo
-A placa de vídeo (sem esta opção, a primeira de
-.Pa /dev/dri ) .
-Todos os monitores ligados nela entram, até quatro.
+Uma placa de vídeo só, e todos os monitores ligados nela, até oito.
+Sem esta opção, todas as placas de
+.Pa /dev/dri
+entram (veja
+.Sx Várias placas de vídeo ) .
 .It Fl -sem-tela Ar LxA
 Sem tela: num contexto EGL sem janela, para testes e fotos.
 Várias telas separadas por vírgula fazem monitores lado a lado, cada um
 com a sua escala depois de
 .Dq @
-.Pq ex.: Li 1280x800,1920x1200@1.5 ;
+e o seu ritmo, em Hz, depois de
+.Dq \&:
+.Pq ex.: Li 1280x800,1920x1200@1.5:30 ; sem o ritmo, 60 ;
 elas se chamam Virtual-1, Virtual-2...
 Com
 .Fl -entrada ,
@@ -183,10 +187,10 @@ Embaixo, Bloquear
 e Desligar
 .Pq pergunta antes: sair da sessão, reiniciar ou desligar .
 .Ss Vários monitores
-Os monitores ligados na mesma placa ficam lado a lado, da esquerda para a
-direita, alinhados no alto: a tela do notebook primeiro (ou a ordem de
+Os monitores ficam lado a lado, da esquerda para a direita, alinhados no
+alto: a tela do notebook primeiro (ou a ordem de
 .Cm ordem
-na configuração).
+na configuração), depois os da placa que desenha, depois os das outras.
 A primeira é a principal: o painel e o menu de programas ficam nela.
 Uma janela nova abre na tela do ponteiro; maximizar e a tela cheia
 ocupam a tela da janela; o ponteiro passa de uma para a outra pela borda.
@@ -205,9 +209,85 @@ Os programas sabem em que tela estão
 e onde cada tela fica
 .Pq xdg_output .
 .Pp
+Cada monitor tem a sua troca de quadro: o seu buffer, do tamanho do modo
+dele, a sua troca de página e o seu ritmo.
+Um monitor de 60 Hz ao lado de um de 144 Hz recebe 60 quadros por segundo,
+e o outro 144; cada tela recebe um quadro novo assim que a troca anterior
+dela termina, sem esperar as outras.
+A tinta que assenta
+.Pq a viscosidade
+segue o tempo de cada tela.
+Os retornos de quadro de uma janela
+.Pq wl_surface.frame
+vêm no ritmo da tela onde está a maior parte dela, e o horário dos quadros
+.Pq wp_presentation
+é o da troca daquela tela.
+.Pp
 .Dl lume-moldura --telas
-mostra as telas: o nome, o lugar e o tamanho lógicos, os pixels, a escala
-e a taxa.
+mostra as telas: o nome, o lugar e o tamanho lógicos, os pixels, a escala,
+a taxa, a placa, o caminho do quadro
+.Pq veja abaixo
+e quantos quadros ela já mostrou.
+.Ss Várias placas de vídeo
+Na partida, a moldura abre todas as placas
+.Pa /dev/dri/card0
+a
+.Pa card7
+e usa os monitores de todas.
+Uma desenha: a de boot
+.Po no
+.Fx ,
+a do
+.Xr sysctl 8
+.Va hw.pci.default_vgapci_unit ;
+no Linux, a com o
+.Pa boot_vga
+.Pc ,
+ou a da chave
+.Cm placa
+da configuração
+.Pq ex.: Li placa = card1 .
+Os monitores ligados na outra
+.Pq a NVIDIA de muitos notebooks, com o HDMI nela
+recebem o quadro por um destes caminhos, o primeiro que funcionar:
+.Bl -tag -width "importar"
+.It Cm importar
+os buffers são da placa do monitor, exportados como dmabuf e importados
+na que desenha
+.Pq PRIME ;
+um buffer de teste confere antes que a importação funciona, e se a placa
+do monitor recusar mostrar o buffer importado, a tela passa a copiar;
+.It Cm copiar
+a que desenha lê o quadro
+.Pq glReadPixels
+para buffers comuns da placa do monitor; sempre funciona, também numa
+placa que só mostra, e é o mais lento.
+.El
+.Pp
+O cursor de um monitor vai no plano do cursor da placa dele.
+Se a troca de página de uma placa falhar no meio, os monitores dela saem
+da moldura, como se fossem desligados, e os outros seguem.
+.Ss Monitores ligados e tirados
+Um monitor ligado com a sessão aberta entra à direita dos outros: os
+programas recebem um wl_output novo.
+Um monitor tirado sai: as janelas dele vão para a primeira tela, no mesmo
+lugar proporcional
+.Pq as maximizadas, maximizadas nela ;
+as janelas das telas à direita dele andam junto com a tela delas, sem
+pular; os painéis de outros programas nele recebem o aviso de fechado; a
+superfície de bloqueio dele some e o bloqueio continua nas outras; as
+capturas dele param.
+A última tela nunca sai.
+.Pp
+O aviso vem do
+.Xr devd 8
+no
+.Fx
+e do kernel
+.Pq o uevent do drm
+no Linux; e
+.Dl lume-moldura --telas reler
+lê os conectores de novo à mão.
 .Ss Os programas do X11
 Os programas que só falam X11 abrem pelo
 .Xr Xwayland 1 ,
@@ -226,6 +306,90 @@ entram sem cópia, se a placa importa dmabuf
 .Pq Ev LUME_MOLDURA_SEM_DMABUF No desliga ;
 os outros desenham na memória
 .Pq wl_shm .
+.Ss O cursor
+Com a tela, o cursor vai no plano do cursor da placa de vídeo: mover
+o mouse só muda a posição dele, sem redesenhar o quadro
+(o quadro só sai quando o desenho depende do ponteiro: arrastando uma
+janela, com o menu de programas aberto, sobre o painel ou sobre a
+moldura de uma janela).
+Cada monitor tem o seu plano, na sua escala; perto da divisa, o cursor
+aparece nos dois.
+.Pp
+O cursor volta a ser pintado no quadro, como sem tela, com
+.Li cursor = software
+na configuração ou
+.Ev LUME_MOLDURA_CURSOR Ns = Ns Cm software ,
+para as placas em que o plano do cursor pisca ou trava
+.Pq algumas NVIDIA ;
+e sozinho, com uma linha na saída de erros: até o fim da sessão, se
+a placa recusar o cursor; e enquanto durar uma imagem que não vai no
+plano: um dmabuf, um formato que não é ARGB8888 nem XRGB8888, ou uma
+imagem maior que o plano na escala de uma tela.
+.Fl -estado
+mostra o modo
+.Pq Li cursor=hardware , Li software No ou Li queda .
+Com o cursor no plano, as fotos
+.Pq Fl -foto , No Print
+saem sem o cursor.
+.Pp
+Com a tela de bloqueio, o cursor continua: a seta da moldura, ou o que o
+programa de bloqueio pedir, nunca o de uma janela.
+A tela apagada esconde o plano; ao acender, a imagem e a posição vão de
+novo.
+A captura de tela com
+.Li paint_cursors
+desenha o cursor na cópia
+.Pq na posição e na escala da tela ,
+já que ele não está no quadro; sem a opção, a cópia sai sem ele.
+Quem segue o cursor pela captura, e as capturas que o mostram, fazem o
+movimento pedir quadro, como sem o plano.
+.Ss O tema de cursores e as formas
+Com um tema de cursores
+.Pq XCursor, como os do X11 ,
+a moldura usa as imagens dele para os cursores dela: a seta comum, as
+setas de redimensionar nas bordas das janelas e a mão nos itens do
+painel.
+O tema é a chave
+.Cm tema_cursor
+da configuração, ou
+.Ev XCURSOR_THEME ,
+ou
+.Dq default ;
+o tamanho, em pixels lógicos,
+.Cm tamanho_cursor ,
+ou
+.Ev XCURSOR_SIZE ,
+ou 24.
+Ele é procurado em
+.Pa ~/.local/share/icons ,
+.Pa ~/.icons ,
+.Pa /usr/local/share/icons
+e
+.Pa /usr/share/icons ,
+na pasta
+.Pa cursors
+do tema e nos temas que ele herda
+.Pq Inherits= do index.theme ; até 8 temas ;
+de cada cursor vale a imagem do tamanho mais perto do pedido vezes a
+maior escala das telas.
+Um cursor de várias imagens anima enquanto aparece.
+Sem tema
+.Pq ou com Li tema_cursor = nenhum ,
+a seta da moldura.
+.Pp
+Os programas podem pedir um cursor pelo nome da forma em vez de mandar
+uma imagem
+.Pq wp_cursor_shape_manager_v1 , versão 2 :
+texto, mão, espera, as setas de redimensionar...
+A forma vale com o ponteiro numa janela do programa, toma o lugar do
+cursor de imagem dele e é trocada por um cursor de imagem pedido depois.
+Sem a forma no tema
+.Pq nem pelos nomes antigos dos temas do X11, como xterm e left_ptr ,
+a seta da moldura.
+No plano da placa ou pintado, o cursor do tema vai como os outros.
+.Fl -estado
+mostra qual é
+.Pq Li cursor_forma= Ns o nome no tema, Li superficie , Li seta No ou Li nenhum .
 .Ss A ociosidade e o horário dos quadros
 A moldura conta o tempo desde a última atividade: uma tecla, o mouse, a
 rolagem ou um toque.
@@ -377,7 +541,7 @@ uma foto da tela
 as janelas: id, app, título, lugar, tamanho e estado
 .It Fl -estado
 a tela, a saída, as janelas, o teclado, a ociosidade, o bloqueio, as
-camadas e a captura:
+camadas, a captura e o cursor:
 .Cm ocioso
 (os segundos desde a última atividade),
 .Cm apagada
@@ -395,17 +559,49 @@ o programa parou;
 .Cm nenhum
 .Pc ,
 .Cm camadas
-(quantas aparecem) e
+(quantas aparecem),
 .Cm capturas
-(as sessões de captura abertas)
+(as sessões de captura abertas),
+.Cm cursor
+(o modo:
+.Cm hardware ,
+.Cm software
+ou
+.Cm queda )
+e
+.Cm cursor_forma
+(o cursor de agora: o nome no tema,
+.Cm superficie ,
+.Cm seta
+ou
+.Cm nenhum ) ,
+.Cm telas
+(quantas) e
+.Cm saidas
+(cada tela:
+.Ar NOME Ns Oo @ Ns Ar PLACA Oc : Ns Ar CAMINHO : Ns Ar HZ : Ns Ar QUADROS ,
+o caminho
+.Cm propria ,
+.Cm importar ,
+.Cm copiar
+ou
+.Cm sem-tela )
 .It Fl -destravar
 solta a tela bloqueada sem o programa de bloqueio (a recuperação); só
 atende o mesmo usuário da sessão
 .It Fl -ocioso Ar SEGUNDOS
 para os testes: como se a última atividade tivesse sido há tantos
 segundos; 0 é uma atividade agora
-.It Fl -telas
-os monitores
+.It Fl -telas Op Cm reler | Cm mais Ar LxA Ns Oo @ Ns Ar E Oc Ns Oo : Ns Ar HZ Oc | Cm menos Ar NOME
+os monitores;
+.Cm reler
+lê os conectores de novo
+.Pq os monitores que entraram e saíram ;
+sem tela, para os testes,
+.Cm mais
+põe uma tela de mentira à direita e
+.Cm menos
+tira uma
 .It Fl -mover Ar X Y , Fl -clicar Op esq|dir|meio , Fl -apertar , Fl -soltar , Fl -rolar Ar N
 o ponteiro
 .It Fl -tecla Ar COMBO , Fl -texto Ar TEXTO
@@ -427,6 +623,19 @@ de outro usuário
 .Pc .
 .Sh ENVIRONMENT
 .Bl -tag -width "LUME_MOLDURA_TESTE_CAIXA"
+.It Ev LUME_MOLDURA_CURSOR
+.Cm software
+pinta o cursor no quadro,
+.Cm hardware
+o põe no plano da placa; vence a chave
+.Cm cursor
+da configuração.
+.It Ev LUME_MOLDURA_DEVD
+o socket do
+.Xr devd 8
+.Pq Pa /var/run/devd.pipe ,
+de onde vem o aviso de monitor ligado e tirado no
+.Fx .
 .It Ev LUME_MOLDURA_SYSCTL
 só para os testes: um arquivo de linhas
 .Dq nome=valor
@@ -443,6 +652,12 @@ que contam como programas da caixa.
 No
 .Fx
 não vale: quem diz é a jail.
+.It Ev XCURSOR_THEME , Ev XCURSOR_SIZE
+o tema de cursores e o tamanho, sem as chaves
+.Cm tema_cursor
+e
+.Cm tamanho_cursor
+da configuração.
 .El
 .Sh FILES
 .Bl -tag -width "~/.config/lume/moldura" -compact
@@ -470,8 +685,19 @@ os nomes saem em
 .Cm ordem
 (os monitores da esquerda para a direita: ex.:
 .Li ordem = HDMI-A-1 eDP-1 ) ,
+.Cm placa
+(a placa de vídeo que desenha: ex.:
+.Li placa = card1 ) ,
 .Cm tema
 .Pq dia ou noite ,
+.Cm cursor
+.Pq Cm hardware , No o padrão, ou Cm software : No pintado no quadro
+.Cm tema_cursor
+(o tema de cursores;
+.Cm nenhum :
+a seta da moldura),
+.Cm tamanho_cursor
+(em pixels lógicos),
 .Cm cores
 (um app que fica com cor, pelo app_id; pode repetir),
 .Cm apagar
@@ -512,18 +738,25 @@ próprio sobre o motor.
 No 2.9: o Xwayland, arrastar e soltar, a escala e os buffers da GPU.
 No 3.0, a fase 3: vários monitores, a escala de cada um e a escala
 fracionária.
+Depois, o cursor no plano da placa.
 No 4.0: o horário dos quadros, a ociosidade, apagar a tela e os
 inibidores; a tela de bloqueio e os painéis de outros programas; a
-captura de tela, a lista das janelas e os protocolos que a caixa não vê.
+captura de tela, a lista das janelas e os protocolos que a caixa não vê;
+o tema de cursores e as formas do cursor; uma troca de quadro por
+monitor, várias placas de vídeo e os monitores ligados e tirados com a
+sessão aberta.
 E a Ruptura, a segunda interface.
 .Sh BUGS
-Os monitores precisam estar na mesma placa de vídeo: num notebook com duas
-placas, um monitor ligado só na outra
-.Pq a NVIDIA, em muitos
-não aparece.
 Não dá para arranjar as telas em cima e embaixo, nem girar uma tela.
-Um monitor ligado ou tirado com a sessão aberta não entra nem sai: as
-superfícies de bloqueio e as camadas ficam com as telas do começo.
+A placa que desenha é uma só: um monitor de outra placa recebe o quadro
+dela
+.Pq importado ou copiado ,
+nunca desenhado pela própria placa dele.
+Os buffers dos programas
+.Pq dmabuf
+são importados só na placa que desenha.
+Qualquer mudança redesenha todas as telas, cada uma no seu ritmo
+.Pq ainda sem o dano de cada uma .
 As molduras e o painel são desenhados na maior das escalas e reduzidos nas
 outras telas.
 Arrastar e soltar entre um programa do X11 e um do Wayland não funciona;

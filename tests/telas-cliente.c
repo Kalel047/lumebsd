@@ -10,13 +10,22 @@
  *                                     janela pede (em 1/120: 180 = 1,5)
  *   entrou NOME / saiu NOME           wl_surface.enter e leave
  *   buffer LxA                        cada buffer desenhado
+ *   nova NOME X,Y LxA                 um wl_output que chegou depois
+ *   removida NOME                     um wl_output que saiu (global_remove)
+ *   posicao NOME X,Y                  a posição lógica de uma tela mudou
+ *   ritmo N                           (com "ritmo") os retornos de quadro
+ *                                     (wl_surface.frame) de cada segundo
  *
  * A janela tem LARGURA x ALTURA lógicos; o buffer vai na escala pedida
  * (LARGURA x 1,5 numa tela 1,5) e o viewporter diz o tamanho lógico. O
  * desenho: colunas de um pixel, pretas e brancas, para ver na foto que
  * nada foi esticado. Fica aberto até ser fechado (ou SIGTERM).
  *
- *   tests/telas-cliente LOG [LARGURA ALTURA]
+ *   tests/telas-cliente LOG [LARGURA ALTURA [ritmo]]
+ *
+ * Com "ritmo", a janela pede um quadro novo a cada retorno de quadro (um
+ * vídeo, um jogo): o LOG diz quantos chegaram por segundo, que é o ritmo
+ * da tela dela.
  *
  * Compilar: o wayland-scanner gera client-header e private-code do
  * xdg-shell, do viewporter, do fractional-scale-v1 e do
@@ -24,6 +33,8 @@
  */
 #define _GNU_SOURCE
 #include <math.h>
+#include <time.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,8 +53,11 @@
 struct saida {
 	struct wl_output *o;
 	struct zxdg_output_v1 *x;
+	uint32_t global;
 	char nome[64];
 	int x0, y0, w, h, escala;
+	int ax, ay;			/* a última posição dita no LOG */
+	bool nova, dita, removida;
 };
 
 static struct wl_compositor *comp;
@@ -59,6 +73,10 @@ static int largura = 400, altura = 300;
 static FILE *log_;
 static struct wl_surface *sup;
 static struct wp_viewport *viewport;
+static bool iniciado, ritmo;
+static struct wl_buffer *ultimo;
+static int quadros;
+static double segundo0;
 
 static void
 o_geo(void *d, struct wl_output *o, int32_t x, int32_t y, int32_t pw, int32_t ph, int32_t sp,
@@ -76,7 +94,23 @@ o_modo(void *d, struct wl_output *o, uint32_t f, int32_t w, int32_t h, int32_t r
 static void
 o_feito(void *d, struct wl_output *o)
 {
-	(void)d; (void)o;
+	struct saida *s = d;
+	(void)o;
+	/* Depois da partida: as telas que chegam e as que mudam de lugar. */
+	if (!iniciado || s->removida)
+		return;
+	if (s->nova && !s->dita) {
+		/* O primeiro done vem antes do xdg_output (pedido depois do
+		 * bind); o dele, com o lugar, vem em seguida. */
+		if (s->w <= 0)
+			return;
+		fprintf(log_, "nova %s %d,%d %dx%d\n", s->nome, s->x0, s->y0, s->w, s->h);
+		s->dita = true;
+	} else if (s->dita && (s->x0 != s->ax || s->y0 != s->ay)) {
+		fprintf(log_, "posicao %s %d,%d\n", s->nome, s->x0, s->y0);
+	}
+	s->ax = s->x0;
+	s->ay = s->y0;
 }
 
 static void
@@ -151,15 +185,27 @@ global(void *d, struct wl_registry *r, uint32_t nome, const char *iface, uint32_
 		xom = wl_registry_bind(r, nome, &zxdg_output_manager_v1_interface, v < 3 ? v : 3);
 	else if (strcmp(iface, "wl_output") == 0 && nsaidas < MAX && v >= 4) {
 		struct saida *s = &saidas[nsaidas++];
+		s->global = nome;
 		s->o = wl_registry_bind(r, nome, &wl_output_interface, 4);
 		wl_output_add_listener(s->o, &saida_ouvir, s);
+		if (iniciado) {
+			/* Uma tela que chegou com o cliente aberto. */
+			s->nova = true;
+			s->x = zxdg_output_manager_v1_get_xdg_output(xom, s->o);
+			zxdg_output_v1_add_listener(s->x, &xsaida_ouvir, s);
+		}
 	}
 }
 
 static void
 global_saiu(void *d, struct wl_registry *r, uint32_t nome)
 {
-	(void)d; (void)r; (void)nome;
+	(void)d; (void)r;
+	for (int i = 0; i < nsaidas; i++)
+		if (saidas[i].global == nome && !saidas[i].removida) {
+			saidas[i].removida = true;
+			fprintf(log_, "removida %s\n", saidas[i].nome);
+		}
 }
 
 static const struct wl_registry_listener registro = { global, global_saiu };
@@ -182,6 +228,7 @@ nome_de(struct wl_output *o)
 	return "?";
 }
 
+
 static void
 s_entrou(void *d, struct wl_surface *s, struct wl_output *o)
 {
@@ -197,6 +244,45 @@ s_saiu(void *d, struct wl_surface *s, struct wl_output *o)
 }
 
 static const struct wl_surface_listener sup_ouvir = { .enter = s_entrou, .leave = s_saiu };
+
+static double
+agora(void)
+{
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return t.tv_sec + t.tv_nsec / 1e9;
+}
+
+static void pedir_quadro(void);
+
+/* O ritmo: cada retorno de quadro pede outro (um commit com o mesmo
+ * buffer); a cada segundo, quantos vieram. */
+static void
+quadro_feito(void *d, struct wl_callback *cb, uint32_t ms)
+{
+	(void)d; (void)ms;
+	wl_callback_destroy(cb);
+	quadros++;
+	double t = agora();
+	if (t - segundo0 >= 1.0) {
+		fprintf(log_, "ritmo %d\n", quadros);
+		quadros = 0;
+		segundo0 = t;
+	}
+	pedir_quadro();
+}
+
+static const struct wl_callback_listener quadro_ouvir = { quadro_feito };
+
+static void
+pedir_quadro(void)
+{
+	struct wl_callback *cb = wl_surface_frame(sup);
+	wl_callback_add_listener(cb, &quadro_ouvir, NULL);
+	wl_surface_attach(sup, ultimo, 0, 0);
+	wl_surface_damage(sup, 0, 0, 1, 1);
+	wl_surface_commit(sup);
+}
 
 static void
 desenhar(void)
@@ -218,12 +304,17 @@ desenhar(void)
 	struct wl_buffer *b = wl_shm_pool_create_buffer(pool, 0, w, h, passo, WL_SHM_FORMAT_XRGB8888);
 	wl_shm_pool_destroy(pool);
 	close(fd);
+	ultimo = b;
 	wl_surface_attach(sup, b, 0, 0);
 	wp_viewport_set_destination(viewport, largura, altura);
 	wl_surface_damage_buffer(sup, 0, 0, w, h);
 	wl_surface_commit(sup);
 	desenhada = escala;
 	fprintf(log_, "buffer %dx%d\n", w, h);
+	if (ritmo && segundo0 == 0) {
+		segundo0 = agora();
+		pedir_quadro();
+	}
 }
 
 static void
@@ -283,6 +374,7 @@ main(int argc, char **argv)
 		largura = atoi(argv[2]);
 		altura = atoi(argv[3]);
 	}
+	ritmo = argc > 4 && strcmp(argv[4], "ritmo") == 0;
 	struct wl_display *dpy = wl_display_connect(NULL);
 	if (dpy == NULL)
 		return 1;
@@ -300,9 +392,14 @@ main(int argc, char **argv)
 		zxdg_output_v1_add_listener(saidas[i].x, &xsaida_ouvir, &saidas[i]);
 	}
 	wl_display_roundtrip(dpy);
-	for (int i = 0; i < nsaidas; i++)
+	for (int i = 0; i < nsaidas; i++) {
 		fprintf(log_, "saida %s %d,%d %dx%d escala %d\n", saidas[i].nome, saidas[i].x0,
 		    saidas[i].y0, saidas[i].w, saidas[i].h, saidas[i].escala);
+		saidas[i].dita = true;
+		saidas[i].ax = saidas[i].x0;
+		saidas[i].ay = saidas[i].y0;
+	}
+	iniciado = true;
 
 	xdg_wm_base_add_listener(wm, &wm_ouvir, NULL);
 	sup = wl_compositor_create_surface(comp);

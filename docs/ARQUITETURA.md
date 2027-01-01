@@ -842,7 +842,8 @@ conteúdo, com a tinta do e-ink no shader (as contas de `papel.glsl`, as
 mesmas do filtro do KWin; os apps de fotos e vídeo, pelo `app_id`, ficam
 com cor); os menus dos apps; o menu de programas. O quadro assenta sobre o
 anterior (a viscosidade, τ = 35 ms; depois de 6τ sem mudança, para de
-redesenhar). O cursor vai por cima, já na tela, sem assentar.
+redesenhar). O cursor vai por cima, já na tela, sem assentar (sem tela;
+com tela, no plano do cursor da placa: abaixo).
 
 **As peças do motor.** A barra de cada janela (as abas, os botões), o
 painel (o menu de programas, uma tarefa por janela, o relógio) e o menu de
@@ -934,9 +935,49 @@ soltar entre o X11 e o Wayland.
   para 400x300 lógicos, e a foto mostra as colunas de um pixel intactas;
   Super+Shift+Esquerda o leva à primeira (leave, enter, 120 e um buffer
   400x300); o Páginas maximiza na segunda.
-- *O que falta:* monitores em placas diferentes (o PRIME, num híbrido com
-  NVIDIA), em cima e embaixo, girados, e a tela que liga com a sessão
-  aberta.
+- *O que falta:* em cima e embaixo, e girados. (Os monitores em placas
+  diferentes, o PRIME num híbrido com NVIDIA, e a tela que liga com a
+  sessão aberta vieram na 4.0, parte 5; o quadro largo saiu.)
+
+**O cursor por hardware** (`cursor.c`, as contas em `cursor-contas.h`).
+Com a tela, o cursor vai no plano do cursor de cada CRTC, e mover o mouse
+vira uma chamada de posição ao driver, sem desenhar o quadro:
+
+- *O plano:* o tamanho que a placa aceita (`DRM_CAP_CURSOR_WIDTH` e
+  `HEIGHT`, ou 64 x 64), dois buffers GBM (`GBM_BO_USE_CURSOR |
+  GBM_BO_USE_WRITE`) por tela, alternados a cada imagem nova, com a imagem
+  no canto e o resto transparente; `drmModeSetCursor2` com o ponto quente
+  (ou `drmModeSetCursor`), `drmModeMoveCursor` com o canto da imagem.
+- *A imagem:* a seta da moldura (as mesmas contas da textura, rasterizada
+  na escala de cada tela) ou a do programa, copiada no commit da
+  superfície (entre `wl_shm_buffer_begin_access` e `end_access`: o buffer
+  volta ao programa logo depois). ARGB8888 vai igual (o Wayland já usa o
+  alfa pré-multiplicado); XRGB8888 ganha o alfa 255. Na escala de cada
+  tela (a dela / a do buffer), redimensionada na CPU (bilinear) se
+  preciso, com o ponto quente junto. Só vai de novo quando muda.
+- *Vários monitores:* cada tela mostra o cursor se a imagem a cruza (na
+  divisa, nas duas), na escala e na posição dela; senão, esconde.
+- *Quando redesenha:* com o plano, o movimento só pede quadro se o desenho
+  depende do ponteiro (`janelas_ponteiro_redesenha`: mover ou redimensionar,
+  arrastar e soltar, o menu de programas, o painel, a moldura de uma
+  janela), e um a mais quando deixa de depender. O foco, o enter e o
+  leave dos clientes não mudam.
+- *A queda:* sem tela, com `cursor = software` ou
+  `LUME_MOLDURA_CURSOR=software` (a variável vence; para drivers que
+  piscam ou travam com o plano), o cursor é pintado no quadro, como antes.
+  Volta a ser pintado sozinho, com uma linha no stderr: até o fim da
+  sessão se a placa recusar a imagem ou a posição; e enquanto durar uma
+  imagem que não serve (um dmabuf, outro formato do `wl_shm`, ou maior que
+  o plano na escala de uma tela). Nunca os dois: o plano some antes do
+  quadro pintado, e só aparece depois de um quadro sem o pintado.
+- *A tela:* na volta do terminal, a imagem e a posição vão de novo depois
+  do modeset; ao sair, o cursor sai de todos os CRTCs antes de a tela
+  voltar. As fotos (`--foto`, Print) saem sem o cursor. `--estado` mostra
+  `cursor=hardware`, `software` ou `queda`.
+- *O teste* (`tests/cursor-contas.c`, no CI antes do `tests/moldura.sh`):
+  as contas sem placa (os formatos, a seta, a escala 2x e 1,5x, o limite
+  do plano, a divisa de duas telas). O `tests/moldura.sh` roda sem tela,
+  com o cursor pintado.
 
 **A 4.0, parte 1: o horário dos quadros, a ociosidade e o descanso.**
 
@@ -1161,6 +1202,215 @@ soltar entre o X11 e o Wayland.
   caixa (o pid dele na variável) que não vê os sete globais e tem o bind
   de cada um recusado. O ramo do FreeBSD do `cliente_na_caixa` só compila
   no CI (o `ferramentas/montar moldura` contra o base.txz).
+
+**A 4.0 com o cursor por hardware.** O cursor do plano (acima) entrou na
+4.0 por um merge, e cada parte nova o respeita:
+
+- *A tela de bloqueio:* o `lock` volta à seta e o plano troca na hora
+  (`assento_bloquear` chama `cursor_atualizar`); depois, só o programa de
+  bloqueio (o foco do ponteiro passa por `bloqueio_aceita`) muda a imagem.
+  Uma janela de antes do bloqueio nunca fica no plano.
+- *A captura:* com o plano, o cursor não está no quadro. A cópia de uma
+  tela com `paint_cursors` lê o quadro assentado (`fb_hist`) para um alvo
+  à parte e pinta o cursor por cima, na posição e na escala daquela tela
+  (`desenho_captura_tela`); sem `paint_cursors`, lê o quadro direto, como
+  antes. A de janela e a imagem da sessão do cursor já eram desenhadas à
+  parte.
+- *Apagar a tela:* ao apagar, o plano some de todos os CRTCs
+  (`cursor_apagar`); ao acender, a imagem e a posição vão de novo depois
+  do primeiro quadro (`cursor_religar`, como na volta do terminal), e com
+  a tela apagada o plano não é tocado.
+- *Quando redesenha:* além do que já pedia quadro, uma sessão de cursor
+  da captura ou uma cópia com `paint_cursors` (`captura_segue_ponteiro`):
+  elas só ficam sabendo do ponteiro num quadro. Bloqueada, a moldura não
+  desenha nada que dependa do ponteiro (só a captura conta). As camadas
+  são dos programas: o ponteiro sobre elas não muda o desenho da moldura.
+
+**A 4.0, parte 4: o tema de cursores e as formas do cursor.**
+
+- *O leitor de XCursor* (`xcursor-contas.h`, escrito a partir do formato
+  da página de manual Xcursor(3), sem a libXcursor): o arquivo inteiro na
+  memória; o cabeçalho (`Xcur`, o tamanho do cabeçalho, a versão, `ntoc`),
+  a tabela (tipo, subtipo, posição) e os pedaços de imagem (cabeçalho de
+  36 bytes, largura, altura, ponto quente, atraso, pixels ARGB em
+  little-endian). Escolhe o tamanho nominal mais perto do pedido (no
+  empate, o maior) e junta as imagens dele na ordem da tabela (a
+  animação). Tudo é conferido antes de alocar: o arquivo até 32 MiB, a
+  tabela até 4096 entradas e dentro do arquivo, o pedaço batendo com a
+  tabela, o lado de 1 a 1024, o ponto quente no máximo igual ao lado
+  (igual vira o último pixel), os pixels dentro do arquivo, as contas em
+  64 bits; no máximo 256 quadros. Os pixels saem em B, G, R, A
+  pré-multiplicado (a cor maior que o alfa, que só um arquivo estragado
+  tem, é cortada).
+- *Os temas* (`xcursor.c`): o tema é `tema_cursor` da configuração,
+  `XCURSOR_THEME` ou `default` (`nenhum`: sem tema); o tamanho,
+  `tamanho_cursor`, `XCURSOR_SIZE` ou 24 (de 8 a 256). As pastas:
+  `~/.local/share/icons`, `~/.icons`, `/usr/local/share/icons` e
+  `/usr/share/icons`. A cadeia: o tema e, em largura, os do `Inherits=` da
+  seção `[Icon Theme]` do primeiro `index.theme` achado (vírgula ou ponto
+  e vírgula), sem repetir e no máximo 8; um nome com `/`, `.` ou `..` é
+  recusado. Cada nome de cursor é procurado em cada tema da cadeia, em
+  cada pasta, em `cursors/` (um arquivo comum; o link é seguido); um
+  arquivo que não serve é pulado com um aviso (uma vez) e a procura segue.
+  O que foi lido, e o que faltou, fica guardado por nome e tamanho
+  pedido (o tamanho vezes a maior escala das telas).
+- *As formas* (`formas.c`, `wp_cursor_shape_manager_v1` v2): um
+  `wp_cursor_shape_device_v1` por `wl_pointer`, inerte quando ele some;
+  `get_tablet_tool_v2` dá um inerte (a moldura não tem mesa; o XML cita o
+  `zwp_tablet_tool_v2`, e só o nome da interface é definido, para ligar).
+  `set_shape`: fora do enum, ou 35 e 36 num objeto da versão 1,
+  `invalid_shape`; vale só com o serial do último `enter` (agora um serial
+  só para todos os `wl_pointer` do cliente, guardado em
+  `formas_enter`), com o ponteiro numa superfície do cliente e aceita pelo
+  bloqueio. A forma toma o lugar do cursor de superfície, e um
+  `set_cursor` depois toma o dela; quando a moldura volta à seta dela, a
+  forma sai. Cada forma tem os nomes do tema: o do CSS (o do XML com
+  hífen) e os nomes antigos dos temas do X (`left_ptr`, `xterm`, `hand2`,
+  `watch`, `right_side`, `bd_double_arrow`...); sem nenhum, a seta.
+- *Qual imagem* (`formas_revisar`, a única regra, que o desenho, o plano e
+  a captura usam): a forma do cliente, a superfície do cliente (ou nada,
+  com o cursor nulo ou sem buffer), ou a da moldura: `janelas_forma` dá a
+  seta comum, a mão no botão do menu e nos itens do painel, e a seta de
+  redimensionar das bordas (também durante o redimensionar); com o tema,
+  a imagem dele, senão a seta. A imagem do tema tem `nominal /
+  tamanho_cursor` pixels por lógico: pintada, uma textura (`ct_tex`,
+  enviada só quando muda); no plano, redimensionada para a escala de cada
+  tela como a de um programa.
+- *A animação:* um temporizador do laço com o atraso de cada quadro (de
+  20 ms a 10 s; 0 vira 50), só com a tela acesa e neste terminal; cada
+  quadro novo muda a série (o plano manda a imagem, o pintado pede um
+  quadro, a sessão do cursor da captura copia de novo). Parada, volta na
+  revisão seguinte (o movimento, o acender, a volta do terminal).
+- *O controle:* `--estado` mostra `cursor_forma=<nome no tema>`,
+  `superficie`, `seta` ou `nenhum` (o cursor nulo; um quarto valor que a
+  especificação não listava).
+- *O teste:* `tests/xcursor-contas.c` (no CI, antes do
+  `tests/moldura.sh`): o arquivo válido, a escolha do tamanho, a animação,
+  cada corte do arquivo, a tabela fora, os tamanhos absurdos, o ponto
+  quente, a cor acima do alfa e 20000 arquivos estragados ao acaso. O
+  mesmo programa escreve o tema de mentira (dois temas que se herdam em
+  laço, um que falta, dois tamanhos, um animado, um arquivo cortado, um
+  nome antigo); a seção 17 do `tests/moldura.sh` e o
+  `tests/cursor-cliente.c` conferem o tema na moldura, o serial, a forma,
+  o nome antigo, o estragado e o que falta caindo na seta, a animação nas
+  fotos, o `set_cursor` depois, o aparelho inerte, os dois
+  `invalid_shape`, a borda da janela, a escala 2 e `XCURSOR_SIZE`
+  pegando a imagem de 48 e o tema que não existe. As seções 1 a 16 rodam
+  com `XCURSOR_THEME=nenhum` (a seta, que as fotos conferem).
+
+**A 4.0, parte 5: uma troca de quadro por monitor, várias placas e os
+monitores que chegam e saem.**
+
+- *Uma saída por monitor* (`app/lume-motor/saida.c`, `saida.h`): o quadro
+  largo da fase 3 saiu. Cada monitor é uma `saida_tela` com o seu id (o
+  mesmo enquanto ela existir), o seu modo, o seu CRTC e o seu caminho
+  (abaixo). Um contexto EGL só, na placa principal; uma tela dela tem a
+  sua superfície GBM do tamanho do modo e a sua EGLSurface, e
+  `motor_saida_alvo` faz dela a corrente (`eglMakeCurrent`; sem
+  `EGL_KHR_surfaceless_context`, uma superfície pequena de reserva segura
+  o contexto quando nenhuma tela dela está). `motor_saida_trocar_tela`
+  manda o quadro de uma tela só: o primeiro liga o modo
+  (`drmModeSetCrtc`), os outros vão com `drmModePageFlip` e o evento, cujos
+  dados são o id da tela e uma geração. `motor_saida_eventos_placa` lê o fd
+  de uma placa e devolve as telas cuja troca terminou, com a sequência e o
+  horário do vblank de cada uma. Cada tela guarda o buffer na tela e o
+  pendente: o anterior só é solto quando o seguinte chega. Uma troca que
+  ficou no ar quando a sessão saiu para outro terminal (ou a tela apagou)
+  é esquecida por `motor_saida_religar` (a geração muda e o evento dela,
+  se ainda vier, não conta); o modeset seguinte espera ela terminar e
+  solta o buffer dela. Sem tela, um framebuffer comum por tela.
+- *O ritmo de cada tela* (`desenho.c`): a cena continua num espaço lógico
+  só, mas cada tela tem o seu quadro, o histórico da viscosidade (os dois
+  framebuffers do pingue-pongue, do tamanho dela) e o dt entre os quadros
+  dela. Uma mudança agenda todas; cada uma desenha assim que a troca
+  anterior dela termina (`desenho_virou`), sem esperar as outras; sem
+  tela, o relógio de 1/hz da tela faz o papel da troca
+  (`saida_ritmo_falta`). O que é de qualquer quadro (em que tela está cada
+  janela, as peças do motor) roda uma vez, no primeiro quadro depois da
+  mudança, seja de que tela for.
+- *O que espera a troca da tela certa:* o `wl_surface.frame` sai depois do
+  quadro da tela principal da superfície (a de maior área dela; sem tela
+  ainda, a do ponteiro); o `presented`, no horário da troca daquela tela,
+  com o refresh dela; o `locked`, quando todas as telas já trocaram um
+  quadro bloqueado; a captura de uma tela, do histórico dela; o plano do
+  cursor, por CRTC, na placa da tela.
+- *As placas* (`main.c`, `saida-contas.h`): na partida, `/dev/dri/card0` a
+  `card7` pelo `assento_abrir` (as que não são KMS ficam de fora). A
+  principal (`saida_placa_principal`): a da chave `placa = cardN`, se
+  abriu; senão a de boot; senão a primeira com monitor; senão a primeira.
+  A de boot, no FreeBSD: `hw.pci.default_vgapci_unit` dá a unidade do
+  `vgapci`, `dev.vgapci.N.%location` dá o `dbsf=pciD:B:S:F` dela, e
+  `saida_dbsf_casar` o compara com o PCI da placa DRM (`drmGetDevice2`);
+  no Linux, `/sys/class/drm/cardN/device/boot_vga`. `--dispositivo` abre
+  uma placa só, como antes. Se as várias não abrem, cada placa sozinha.
+- *O caminho de cada tela* (`saida_caminho_escolher`, no `--estado` em
+  `saidas=NOME@cardN:CAMINHO:HZ:QUADROS`): `propria` na principal;
+  noutra placa, a própria placa desenharia se o mesmo contexto servisse
+  nela (um EGLContext não passa de um EGLDisplay a outro: o motor não
+  tenta); senão `importar`, se o teste de importação da placa passou
+  (uma vez por placa: um buffer de 16x16 da placa da tela,
+  `gbm_bo_create` com `SCANOUT | LINEAR` ou só `LINEAR`, exportado com
+  `gbm_bo_get_fd`, importado na principal como EGLImage pelo
+  `EGL_EXT_image_dma_buf_import`, com o modificador linear se houver
+  `EGL_EXT_image_dma_buf_import_modifiers`, pintado de vermelho por ela e
+  lido de volta pela placa com `gbm_bo_map`); senão `copiar`. Importar: os
+  dois buffers da tela são da placa dela, cada um importado como
+  renderbuffer (`glEGLImageTargetRenderbufferStorageOES`) e com o
+  framebuffer do KMS na placa dela (`drmModeAddFB2`); a tela desenha num
+  framebuffer da principal, e na troca uma cópia pela GPU
+  (`glBlitFramebuffer`, virada: no buffer da tela a primeira linha é a de
+  cima) leva o quadro ao buffer importado, com `glFinish` antes da troca
+  (entre placas, a cerca implícita do dmabuf nem sempre existe). Se a
+  placa da tela recusar mostrar o buffer importado (o modeset ou a troca;
+  o teste não liga o modo), a tela passa a copiar, e a placa também.
+  Copiar: dois buffers burros (`DRM_IOCTL_MODE_CREATE_DUMB`, `mmap`) na
+  placa da tela; `glReadPixels` lê o quadro e a CPU o vira e troca o R
+  com o B (XRGB8888). Funciona também numa placa sem GBM (o cursor dela
+  então é pintado). Os buffers dos programas (`dmabuf.c`) continuam
+  importados só na principal.
+- *A falha de uma placa:* uma troca que falha (fora a falta do "master"
+  na troca de terminal) marca a tela, que sai da moldura no laço logo
+  depois, como um monitor tirado, com uma linha no stderr; a última tela
+  nunca sai.
+- *Monitores que chegam e saem* (`telas.c`): o aviso vem do devd no
+  FreeBSD (o mesmo socket de fluxo que o lume-eventos lê,
+  `/var/run/devd.pipe` ou `LUME_MOLDURA_DEVD`, as linhas `!system=DRM`;
+  uma linha cortada entre duas leituras espera o resto), do uevent do
+  kernel no Linux (o netlink, `SUBSYSTEM=drm` e `HOTPLUG=1`, sem o udev),
+  ou de `lume-moldura --telas reler`. Uns 300 ms depois do aviso, a moldura
+  relê os conectores de todas as placas (`motor_saida_conectores`) e
+  compara com as telas (`saida_diferenca`: a placa, o conector, o modo e o
+  modelo; outro monitor no mesmo conector é outra tela). As que saíram
+  saem primeiro (o CRTC delas fica livre para o monitor novo; a última
+  espera a nova entrar); as novas entram à direita. Uma tela nova: a saída
+  no motor, o quadro e o histórico dela, o `wl_output` e o `xdg_output`.
+  Uma que sai: as janelas dela vão para a primeira tela no mesmo lugar
+  proporcional (maximizadas e em tela cheia de novo), as das telas à
+  direita andam com a tela delas, as superfícies recebem `leave`, as
+  camadas dela recebem `closed`, a superfície de bloqueio dela é
+  descartada e o bloqueio continua nas outras, as capturas dela param, o
+  plano do cursor dela fica vazio, o global do `wl_output` é retirado
+  (`wl_global_remove`, destruído 5 s depois) e os recursos dos clientes
+  ficam inertes; as outras telas mandam a posição nova. O motor desliga o
+  CRTC dela (o modeset espera uma troca no ar terminar) sem ler os
+  eventos da placa, para os das outras telas chegarem a quem os espera.
+- *O teste:* `tests/telas-contas.c` (as contas puras de `saida-contas.h`:
+  a placa principal, o `dbsf`, o caminho, o ritmo, a diferença entre duas
+  leituras); a seção 18 do `tests/moldura.sh`: duas telas de 60 e 20 Hz
+  (`--sem-tela LxA:HZ`) contam os quadros cada uma no seu ritmo, os
+  retornos de quadro de uma janela vêm no ritmo da tela dela, e
+  `--telas mais` e `--telas menos` (telas de mentira) põem e tiram telas
+  com os eventos certos (`tests/telas-cliente.c` no modo `ritmo`,
+  `tests/camadas-cliente.c --hotplug`); `tests/vkms.sh` liga a moldura no
+  DRM de verdade se o runner tiver o vkms (os quadros, a troca de página,
+  o plano do cursor, a foto, `telas reler`), e pula e passa sem ele.
+- *O que falta:* a própria placa de outra tela nunca desenha (um contexto
+  por placa); importar ainda copia pela GPU em vez de desenhar direto no
+  buffer importado (o quadro sairia de cabeça para baixo sem virar a
+  vista da tela); o dano por tela (qualquer mudança redesenha todas, cada
+  uma no seu ritmo); os buffers dos programas importados só na principal
+  (o feedback do linux-dmabuf não muda). O caminho do DRM com duas placas
+  não rodou numa máquina de verdade.
 
 ## O registro de serviços e a recuperação (2.8)
 

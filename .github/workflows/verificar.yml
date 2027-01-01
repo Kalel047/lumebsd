@@ -291,7 +291,8 @@ jobs:
       # verdade pelo Wayland: a moldura, as abas, o teclado, os menus, o
       # painel, a tinta, Alt+F4, dois monitores, a escala fracionária, o
       # horário dos quadros, a ociosidade, a tela de bloqueio, as camadas, a
-      # captura de tela e o filtro da caixa (tests/moldura.sh), e a interface
+      # captura de tela, o filtro da caixa, o ritmo de cada tela e os
+      # monitores que chegam e saem (tests/moldura.sh), e a interface
       # Ruptura (tests/ruptura.sh). As fotos vão como artefato.
       - name: Compositor (lume-moldura)
         if: matrix.base == 'fixado'
@@ -310,7 +311,22 @@ jobs:
               $(pkg-config --cflags libdrm wayland-server libinput xkbcommon xcb) \
               -o lume-moldura app/lume-moldura/*.c $G/*-protocol.c \
               -Lapp/lume-motor -llume-motor -Wl,-rpath,$PWD/app/lume-motor \
-              -lwayland-server -linput -lxkbcommon -lxcb -lxcb-composite -lxcb-xfixes -ldrm -lEGL -lGLESv2 -lm
+              -lwayland-server -linput -lxkbcommon -lxcb -lxcb-composite -lxcb-xfixes -ldrm -lgbm -lEGL -lGLESv2 -lm
+          # As contas do cursor por hardware (cursor-contas.h), sem placa
+          cc -std=c11 -O2 -Wall -Wextra -Werror -Iapp/lume-moldura \
+              -o cursor-contas tests/cursor-contas.c -lm
+          ./cursor-contas
+          # O leitor de XCursor (xcursor-contas.h): o teste de unidade, e o
+          # mesmo programa escreve o tema de mentira da seção 17
+          cc -std=c11 -O2 -Wall -Wextra -Werror -Iapp/lume-moldura \
+              -o xcursor-contas tests/xcursor-contas.c
+          ./xcursor-contas
+          # As contas das telas (saida-contas.h): a placa principal, o
+          # caminho de cada tela (a própria, importar, copiar), o ritmo de
+          # cada uma e a diferença entre duas leituras dos conectores
+          cc -std=c11 -O2 -Wall -Wextra -Werror -Iapp/lume-motor \
+              -o telas-contas tests/telas-contas.c
+          ./telas-contas
           for a in lume-paginas lume-som; do
             l=; [ $a = lume-paginas ] && l=-lz
             g++ -std=c++17 -O1 -fPIC $(pkg-config --cflags Qt6Widgets) app/$a/main.cpp \
@@ -319,13 +335,13 @@ jobs:
           # Os clientes de teste: o do dmabuf (o llvmpipe importa um memfd), o
           # das telas (dois monitores, a escala fracionária e o viewporter), o
           # da ociosidade (wp_presentation, ext-idle-notify e idle-inhibit), o
-          # da tela de bloqueio e das camadas (ext-session-lock e layer-shell) e
+          # da tela de bloqueio e das camadas (ext-session-lock e layer-shell),
           # o da captura (ext-image-copy-capture, ext-image-capture-source e
-          # ext-foreign-toplevel-list)
+          # ext-foreign-toplevel-list) e o das formas do cursor (cursor-shape)
           for x in xdg-shell linux-dmabuf-v1 viewporter fractional-scale-v1 xdg-output-unstable-v1 \
               presentation-time ext-idle-notify-v1 idle-inhibit-unstable-v1 ext-session-lock-v1 \
               wlr-layer-shell-unstable-v1 ext-foreign-toplevel-list-v1 ext-image-capture-source-v1 \
-              ext-image-copy-capture-v1; do
+              ext-image-copy-capture-v1 cursor-shape-v1; do
             wayland-scanner client-header app/lume-moldura/protocolos/$x.xml $G/$x-client-protocol.h
             wayland-scanner private-code app/lume-moldura/protocolos/$x.xml $G/$x-client.c
           done
@@ -344,11 +360,25 @@ jobs:
               $G/xdg-shell-client.c $G/ext-session-lock-v1-client.c \
               $G/ext-foreign-toplevel-list-v1-client.c $G/ext-image-capture-source-v1-client.c \
               $G/ext-image-copy-capture-v1-client.c -lwayland-client
+          cc -O2 -Wall -Wextra -Werror -I$G -o cursor-cliente tests/cursor-cliente.c \
+              $G/xdg-shell-client.c $G/cursor-shape-v1-client.c -lwayland-client
           sh tests/moldura.sh ./lume-moldura moldura-teste ./lume-paginas ./lume-som ./dmabuf-cliente \
-              ./telas-cliente ./ocioso-cliente ./camadas-cliente ./captura-cliente
+              ./telas-cliente ./ocioso-cliente ./camadas-cliente ./captura-cliente ./xcursor-contas \
+              ./cursor-cliente
           # A Ruptura, a outra interface: a barra, a doca, os widgets, o
-          # Início, as molduras de vidro e os botões à esquerda (tests/ruptura.sh).
-          sh tests/ruptura.sh ./lume-moldura ruptura-teste ./lume-paginas ./lume-som
+          # Início, as molduras de vidro e os botões à esquerda; e o cursor
+          # nela (as formas com o tema de mentira do xcursor-contas).
+          sh tests/ruptura.sh ./lume-moldura ruptura-teste ./lume-paginas ./lume-som ./xcursor-contas
+
+      # O compositor no DRM de verdade, se o runner tiver o vkms (o DRM
+      # virtual do Linux): os quadros, a troca de página e o plano do
+      # cursor (tests/vkms.sh). Sem o módulo, o passo diz que pulou e
+      # passa. (Ainda não rodou num runner: uma falha aqui aparece no passo
+      # sem pintar o CI de vermelho, até se ver que o vkms do runner serve.)
+      - name: Compositor no DRM (vkms, se houver)
+        if: matrix.base == 'fixado'
+        continue-on-error: true
+        run: sh tests/vkms.sh ./lume-moldura vkms-teste
 
       - uses: actions/upload-artifact@v4
         if: matrix.base == 'fixado'
@@ -357,6 +387,7 @@ jobs:
           path: |
             moldura-teste/*.png
             ruptura-teste/*.png
+            vkms-teste/*.png
           retention-days: 14
 
       - uses: actions/upload-artifact@v4

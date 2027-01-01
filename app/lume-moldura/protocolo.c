@@ -181,7 +181,11 @@ sup_confirmar(struct wl_client *c, struct wl_resource *r)
 			if (dmabuf_textura(s, s->p_buf)) {
 				/* Um dmabuf: a textura lê dele até o próximo. */
 				gpu_segurar(s, s->p_buf);
+				cursor_guardar(s, NULL);
 			} else {
+				/* Os pixels de um cursor, antes de devolver o buffer
+				 * (o programa pode reusar). */
+				cursor_guardar(s, s->p_buf);
 				desenho_enviar(s, s->p_buf);
 				wl_buffer_send_release(s->p_buf);
 				gpu_segurar(s, NULL);
@@ -241,6 +245,8 @@ sup_confirmar(struct wl_client *c, struct wl_resource *r)
 		camadas_commit(s);
 	/* A captura: a janela (ou o cursor) mudou. */
 	captura_commit(s);
+	if (s == m->cursor)
+		cursor_atualizar(m);
 	desenho_mudou(m);
 }
 
@@ -300,6 +306,7 @@ sup_morreu(struct wl_resource *r)
 	}
 	if (s->tex)
 		glDeleteTextures(1, &s->tex);
+	cursor_sup_morreu(s);
 	wl_list_remove(&s->link);
 	free(s);
 	desenho_mudou(m);
@@ -368,12 +375,18 @@ compositor_ligar(struct wl_client *c, void *dados, uint32_t versao, uint32_t id)
 }
 
 void
-sup_quadros_feitos(struct moldura *m, uint32_t ms)
+sup_quadros_feitos(struct moldura *m, int tela, uint32_t ms)
 {
 	struct sup *s;
 	struct wl_resource *cb, *tmp;
+	/* Sem tela ainda (um cursor, o ícone do arrasto, uma janela que vai
+	 * abrir): a do ponteiro. */
+	int do_ponteiro = telas_em(m, m->px, m->py);
 
 	wl_list_for_each(s, &m->sups, link) {
+		int principal = s->tela >= 0 && s->tela < m->ntelas ? s->tela : do_ponteiro;
+		if (principal != tela)
+			continue;	/* no ritmo da tela dela */
 		wl_resource_for_each_safe(cb, tmp, &s->quadros) {
 			wl_callback_send_done(cb, ms);
 			wl_resource_destroy(cb);
@@ -1336,6 +1349,7 @@ protocolo_iniciar(struct moldura *m)
 	    bloqueio_iniciar(m) &&
 	    camadas_iniciar(m) &&
 	    captura_iniciar(m) &&
+	    formas_iniciar(m) &&
 	    wl_global_create(m->d, &xdg_wm_base_interface, 3, m, wm_ligar) &&
 	    wl_global_create(m->d, &zxdg_decoration_manager_v1_interface, 1, m,
 	        decoman_ligar);

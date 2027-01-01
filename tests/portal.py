@@ -378,7 +378,8 @@ while time.time() < fim:
     l = mon.stdout.readline()
     if "SettingChanged" in l:
         mudou = l
-        break
+        if "uint32 1" in l:
+            break
 mon.kill()
 if "color-scheme" not in mudou or "uint32 1" not in mudou:
     falhou("o aviso da troca de tema: " + mudou)

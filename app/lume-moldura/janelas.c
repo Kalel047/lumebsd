@@ -36,6 +36,7 @@
 #include <unistd.h>
 
 #include "moldura.h"
+#include "cursor-shape-v1-protocol.h"
 
 /* --- medidas -------------------------------------------------------------- */
 
@@ -761,6 +762,39 @@ janela_em(struct moldura *m, double x, double y, bool *moldura)
 	return NULL;
 }
 
+/* O desenho depende de onde está o ponteiro? Com o cursor por hardware
+ * (cursor.c), mover o mouse só pede um quadro nestes casos; na dúvida,
+ * sim (desenhar à toa só gasta).
+ *   - mover ou redimensionar uma janela, arrastar e soltar (o ícone segue
+ *     o ponteiro);
+ *   - o menu de programas aberto;
+ *   - o ponteiro sobre o painel ou sobre a moldura de uma janela (a barra
+ *     com as abas e os botões, as bordas);
+ *   - a captura que segue o cursor ou copia com ele (captura.c), mesmo
+ *     com a tela bloqueada. As camadas são dos programas: o ponteiro
+ *     sobre elas não muda o desenho da moldura.
+ * Na Lume, nenhuma dessas peças muda de cor sob o ponteiro (o realce é o
+ * do foco e o do teclado), mas são as que mudariam. Na Ruptura, mudam: os
+ * botões da barra de título mostram os símbolos e o item do menu da barra
+ * acende; e o "painel" dela é a barra, a doca, os widgets, o Início e os
+ * menus (no_painel pergunta a ruptura_em). */
+bool
+janelas_ponteiro_redesenha(struct moldura *m)
+{
+	bool moldura = false;
+	if (captura_segue_ponteiro(m))
+		return true;
+	/* Bloqueada, a moldura só mostra o papel e as superfícies de
+	 * bloqueio (dos programas): nada dela segue o ponteiro. */
+	if (m->bloqueada)
+		return false;
+	if (m->inter == I_MOVER || m->inter == I_REDIM || m->arrasto != NULL)
+		return true;
+	if (m->menu_aberto || no_painel(m, m->px, m->py))
+		return true;
+	return janela_em(m, m->px, m->py, &moldura) != NULL && moldura;
+}
+
 static bool
 mod_ativo(struct moldura *m, const char *nome)
 {
@@ -924,6 +958,70 @@ bordas_em(const struct janela *j, double x, double y)
 	else if (y >= j->y + h)
 		b |= XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM;
 	return b;
+}
+
+/* A forma de redimensionar de umas bordas (as do xdg_toplevel). */
+static int
+forma_das_bordas(uint32_t b)
+{
+	bool e = b & XDG_TOPLEVEL_RESIZE_EDGE_LEFT, d = b & XDG_TOPLEVEL_RESIZE_EDGE_RIGHT;
+	bool c = b & XDG_TOPLEVEL_RESIZE_EDGE_TOP, x = b & XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM;
+	if (c && e)
+		return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NW_RESIZE;
+	if (c && d)
+		return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NE_RESIZE;
+	if (x && e)
+		return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SW_RESIZE;
+	if (x && d)
+		return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SE_RESIZE;
+	if (c)
+		return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_N_RESIZE;
+	if (x)
+		return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_S_RESIZE;
+	if (e)
+		return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_W_RESIZE;
+	if (d)
+		return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_E_RESIZE;
+	return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
+}
+
+int
+janelas_forma(struct moldura *m)
+{
+	bool moldura = false;
+	if (m->bloqueada)
+		return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
+	/* Redimensionando: a seta das bordas que se movem, mesmo fora delas. */
+	if (m->inter == I_REDIM)
+		return forma_das_bordas(m->bordas);
+	if (m->inter == I_MOVER || m->arrasto != NULL)
+		return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
+	/* O painel: a mão no botão do menu e nos itens das janelas. Na
+	 * Ruptura, as peças dela (a barra, a doca, os widgets, o Início, os
+	 * menus) dizem a sua (ruptura_forma). */
+	if (no_painel(m, m->px, m->py)) {
+		if (m->r != NULL)
+			return ruptura_forma(m);
+		if (m->px < 140)
+			return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER;
+		struct item_painel itens[64];
+		int n = janelas_painel(m, itens, 64);
+		for (int i = 0; i < n; i++)
+			if (m->px >= itens[i].x && m->px < itens[i].x + itens[i].w)
+				return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER;
+		return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
+	}
+	/* A moldura de uma janela: fora da barra, as bordas. */
+	struct janela *j = janela_em(m, m->px, m->py, &moldura);
+	if (j == NULL || !moldura)
+		return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
+	bool barra = tem_barra(j) && m->py >= j->y - BARRA && m->py < j->y &&
+	    m->px >= j->x && m->px < j->x + janelas_largura(j);
+	/* Na barra, a seta; na Ruptura, a mão nos três botões à esquerda. */
+	if (barra)
+		return m->r != NULL && ruptura_no_botao(m, j) ? WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_POINTER :
+		    WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
+	return forma_das_bordas(bordas_em(j, m->px, m->py));
 }
 
 void
@@ -1167,6 +1265,79 @@ janelas_para_tela(struct moldura *m, struct janela *j, int passo)
 		janelas_maximizar(m, j, true);
 	if (cheia)
 		janelas_tela_cheia(m, j, true);
+	desenho_mudou(m);
+}
+
+/* --- as telas que saem ---------------------------------------------------- */
+
+int
+janelas_soltar_da_tela(struct moldura *m, int t, struct janela_lugar *l, int max)
+{
+	struct janela *j;
+	int n = 0;
+	wl_list_for_each(j, &m->janelas, link) {
+		if (n >= max)
+			break;
+		if (!j->mapeada || telas_da_janela(m, j) != t)
+			continue;
+		if (j->pilha != NULL && j->pilha->j[j->pilha->atual] != j)
+			continue;	/* a da pilha que aparece leva as outras */
+		struct janela_lugar *x = &l[n++];
+		x->j = j;
+		x->max = j->max;
+		x->cheia = j->cheia;
+		if (j->cheia)
+			janelas_tela_cheia(m, j, false);
+		if (j->max)
+			janelas_maximizar(m, j, false);
+		int ax, ay, aw, ah;
+		telas_area(m, t, true, &ax, &ay, &aw, &ah);
+		x->fx = aw > 0 ? (double)(j->x - ax) / aw : 0;
+		x->fy = ah > 0 ? (double)(j->y - ay) / ah : 0;
+	}
+	return n;
+}
+
+void
+janelas_deslocar(struct moldura *m, int sai, const int *dx)
+{
+	struct janela *j;
+	wl_list_for_each(j, &m->janelas, link) {
+		if (!j->mapeada || (j->pilha != NULL && j->pilha->j[j->pilha->atual] != j))
+			continue;
+		int t = telas_da_janela(m, j);
+		if (t == sai || t < 0 || dx[t] == 0)
+			continue;
+		j->x += dx[t];
+		j->antes_x += dx[t];
+		mesma_geometria(j);
+	}
+}
+
+void
+janelas_por_na_tela(struct moldura *m, int t, const struct janela_lugar *l, int n)
+{
+	for (int i = 0; i < n; i++) {
+		struct janela *j = l[i].j;
+		int bx, by, bw, bh, w = janelas_largura(j), h = janelas_altura(j);
+		telas_area(m, t, true, &bx, &by, &bw, &bh);
+		int topo = by + (tem_barra(j) ? BARRA : 0);
+		j->x = bx + (int)(l[i].fx * bw);
+		j->y = by + (int)(l[i].fy * bh);
+		if (j->x + w > bx + bw)
+			j->x = bx + bw - w;
+		if (j->x < bx)
+			j->x = bx;
+		if (j->y + h > by + bh)
+			j->y = by + bh - h;
+		if (j->y < topo)
+			j->y = topo;
+		mesma_geometria(j);
+		if (l[i].max)
+			janelas_maximizar(m, j, true);
+		if (l[i].cheia)
+			janelas_tela_cheia(m, j, true);
+	}
 	desenho_mudou(m);
 }
 

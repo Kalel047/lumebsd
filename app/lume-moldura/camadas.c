@@ -380,6 +380,40 @@ desmapear(struct camada *c)
 	revisar(c);
 }
 
+void
+camadas_tela_nova(struct moldura *m, int t)
+{
+	area_inicial(m, t, m->util[t], true);
+}
+
+void
+camadas_tela_saiu(struct moldura *m, int t)
+{
+	struct camada *c;
+	wl_list_for_each(c, &m->camadas, link) {
+		if (c->tela > t) {
+			c->tela--;
+			continue;
+		}
+		if (c->tela != t)
+			continue;
+		/* A tela dela saiu: closed, e nada mais vale (o programa destrói
+		 * e pede outra, se quiser). */
+		c->tela = -1;
+		if (!c->fechada && c->res != NULL) {
+			c->fechada = true;
+			c->mapeada = false;
+			fechar_menus(c, false);
+			zwlr_layer_surface_v1_send_closed(c->res);
+		}
+		if (m->camada_foco == c)
+			m->camada_foco = NULL;
+	}
+	/* A área útil de cada tela: a da que saiu some, as outras descem. */
+	memmove(&m->util[t], &m->util[t + 1], sizeof(m->util[0]) * (size_t)(MAX_TELAS - t - 1));
+	memset(&m->util[MAX_TELAS - 1], 0, sizeof(m->util[0]));
+}
+
 /* --- zwlr_layer_surface_v1 ------------------------------------------------------- */
 
 static struct camada *

@@ -210,7 +210,7 @@ pub fn app(args: &[String]) {
 
 const PACOTES_MOTOR: &[&str] = &["libglvnd", "mesa-libs", "libdrm", "freetype2", "png"];
 const BIBLIOTECA: &[&str] = &["motor.c", "cena.c", "saida.c"];
-const CABECALHOS: &[&str] = &["motor.h", "saida.h", "papel.h"];
+const CABECALHOS: &[&str] = &["motor.h", "saida.h", "saida-contas.h", "papel.h"];
 const SONAME: &str = "liblume-motor.so.1";
 
 pub const USO_MOTOR: &str = "uso: lume-montar motor STAGE PACOTES
@@ -220,7 +220,7 @@ PACOTES é uma pasta com os .pkg do FreeBSD de onde vêm os cabeçalhos e as
 bibliotecas. O motor usa o Mesa (EGL, GLES 3.1, GBM), o libdrm, o FreeType
 e o libpng, que chegam com o desktop. É uma biblioteca,
 /usr/lib/liblume-motor.so.1, com os cabeçalhos em /usr/include/lume
-(motor.h, saida.h, papel.h); a demonstração, /usr/bin/lume-motor, é ligada
+(motor.h, saida.h, saida-contas.h, papel.h); a demonstração, /usr/bin/lume-motor, é ligada
 a ela.";
 
 fn compilar_motor(base: &Path, pacotes: &Path, pasta: &Path) {
@@ -351,7 +351,7 @@ fn compilar_moldura(base: &Path, pacotes: &Path, pasta: &Path) {
     let prog = pasta.join("lume-moldura");
     cmd.extend(v!["-o", s(&prog), format!("-L{}", s(&motor)), "-llume-motor",
                   format!("-L{}/lib", s(&local)), "-lwayland-server", "-linput", "-lxkbcommon",
-                  "-lxcb", "-lxcb-composite", "-lxcb-xfixes", "-ldrm", "-lEGL", "-lGLESv2", "-lm", "-Wl,-rpath,/usr/local/lib",
+                  "-lxcb", "-lxcb-composite", "-lxcb-xfixes", "-ldrm", "-lgbm", "-lEGL", "-lGLESv2", "-lm", "-Wl,-rpath,/usr/local/lib",
                   "-Wl,--allow-shlib-undefined"]);
     rodar(&cmd, None);
     strip(&prog, &["--strip-unneeded"]);

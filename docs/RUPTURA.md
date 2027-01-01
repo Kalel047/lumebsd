@@ -96,8 +96,22 @@ verdade, e confere pelo socket de controle e por fotos: a barra com a linha
 azul, a doca e os widgets, a janela na área certa com os botões à esquerda,
 minimizar e trazer pela doca, maximizar dentro da área, os menus da barra, o
 Início (busca, Enter, Esc, a confirmação de Desligar), fechar, a
-transparência reduzida e a Lume como padrão. As fotos vão como artefato
-(`moldura-fotos`) no CI.
+transparência reduzida e a Lume como padrão; com o tema de mentira do
+`tests/xcursor-contas`, as formas do cursor sobre as peças da Ruptura. As
+fotos vão como artefato (`moldura-fotos`) no CI.
+
+## O cursor
+
+A Ruptura não tem cursor próprio: é o mesmo da Lume, o do tema de cursores
+(`tema_cursor`, `XCURSOR_THEME`) ou a seta da moldura, no plano da placa
+quando dá (o cursor por hardware) ou pintado por cima da cena. O que muda é
+a forma sobre as peças dela: a mão no que um clique faz alguma coisa (a
+marca e os menus da barra, o som e a rede, os ícones da doca, os programas
+e os botões do Início, os itens dos menus, os controles dos ajustes, os
+widgets de desempenho e de rede e os três botões da barra de título) e a
+seta comum no resto do vidro. Com o cursor no plano, mexer o mouse sobre
+essas peças ainda pede um quadro, porque os botões da barra de título
+mostram os símbolos e o item do menu acende sob o ponteiro.
 
 ## Os ajustes dos widgets
 
