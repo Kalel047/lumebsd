@@ -300,6 +300,7 @@ desenho_tela_nova(struct moldura *m, struct tela *t)
 	t->hist_limpo = true;
 	/* O primeiro quadro dela é inteiro. */
 	dano_tela_zerar(t);
+	t->dir_motivo = DIR_SEM_CHEIA;
 }
 
 void
@@ -905,6 +906,18 @@ cursor_deste_quadro(struct moldura *m, struct imagem_cursor *ic)
 	if (ic->sup != NULL)
 		apresentacao_visto(m, ic->sup, (float)m->px - ic->hx, (float)m->py - ic->hy);
 	return !cursor_em_hardware(m);
+}
+
+bool
+desenho_cursor_pintado_em(struct moldura *m, int tela)
+{
+	struct imagem_cursor ic;
+	if (tela < 0 || tela >= m->ntelas || cursor_em_hardware(m) || !desenho_cursor_imagem(m, &ic))
+		return false;
+	const struct tela *t = &m->telas[tela];
+	float x = (float)m->px - ic.hx, y = (float)m->py - ic.hy;
+	return ic.w > 0 && ic.h > 0 && x < t->lx + t->lw && x + ic.w > t->lx && y < t->ly + t->lh &&
+	    y + ic.h > t->ly;
 }
 
 static void
@@ -1516,8 +1529,11 @@ quadro_tela(struct moldura *m, struct tela *t, float f)
 	if (tudo)
 		dano_tudo(&dsaida, t->pw, t->ph);
 	dano_anel_por(&t->anel, &dsaida);
-	if (m->sem_dano || !dano_anel_idade(&t->anel, idade, &redesenho))
+	/* Depois da tela cheia direto, o buffer de trás não tem o que a idade
+	 * diz da tela: inteiro. */
+	if (m->sem_dano || t->dir_inteira || !dano_anel_idade(&t->anel, idade, &redesenho))
 		dano_tudo(&redesenho, t->pw, t->ph);
+	t->dir_inteira = false;
 	glBindFramebuffer(GL_READ_FRAMEBUFFER, t->fb_hist[t->lido]);
 	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, saida);
 	for (int i = 0; i < redesenho.n; i++) {
@@ -1594,9 +1610,31 @@ preparar(struct moldura *m)
 static void agendar_tela(struct moldura *m, struct tela *t);
 static void ritmo(struct moldura *m);
 
-/* Um quadro da tela "i", no ritmo dela: desenha, troca, e o que espera a
- * troca dela (o horário, o locked, o plano do cursor, os retornos de
- * quadro). */
+/* Um quadro que foi direto (o buffer do programa no plano, nada
+ * desenhado): o que ele mostra, para o horário dos quadros (a janela e o
+ * cursor do programa, no plano). */
+static void
+quadro_direto(struct moldura *m, struct tela *t, struct sup *s)
+{
+	struct imagem_cursor ic;
+	m->tela_desenho = t->indice;
+	apresentacao_visto(m, s, (float)t->lx, (float)t->ly);
+	if (desenho_cursor_imagem(m, &ic) && ic.sup != NULL)
+		apresentacao_visto(m, ic.sup, (float)m->px - ic.hx, (float)m->py - ic.hy);
+	m->tela_desenho = -1;
+	/* Nada pintado: nem o cursor, nem o dano (para o controle). */
+	t->cur_pintado = false;
+	dano_limpar(&t->dano);
+	dano_limpar(&t->ult_cena);
+	dano_limpar(&t->ult_mistura);
+	dano_limpar(&t->ult_saida);
+	dano_limpar(&t->ult_redesenho);
+	t->ult_pct = 0;
+}
+
+/* Um quadro da tela "i", no ritmo dela: desenha (ou vai direto), troca, e
+ * o que espera a troca dela (o horário, o locked, o plano do cursor, os
+ * retornos de quadro). */
 static void
 desenho_tela(struct moldura *m, int i)
 {
@@ -1619,23 +1657,52 @@ desenho_tela(struct moldura *m, int i)
 	} else {
 		t->desde_mudanca += dt;
 	}
-	float f = 1.0f;
-	if (m->viscosidade > 0 && t->desde_mudanca < 6 * m->viscosidade)
-		f = 1.0f - expf((float)(-fmax(dt, 0.5) / m->viscosidade));
-	quadro_tela(m, t, f);
+
+	/* A tela cheia direto: o buffer da janela no plano primário, sem
+	 * compor; se a placa recusar o buffer, este mesmo quadro compõe. */
+	struct sup *ds = NULL;
+	enum direto_motivo antes = direto_avaliar(m, t, &ds);
+	int r = 0;
+	bool direto = false;
+	if (antes == DIR_SIM) {
+		r = direto_trocar(m, t, ds);
+		direto = r != 0;
+		if (r > 0)
+			quadro_direto(m, t, ds);
+		else if (r == 0)
+			antes = (enum direto_motivo)t->dir_motivo;
+	}
+	if (!direto && t->dir_ativo) {
+		/* De direto para composto: o quadro da cena e o histórico estão
+		 * velhos (a cena inteira, o histórico refeito, a saída inteira). */
+		t->dir_ativo = false;
+		t->hist_limpo = true;
+		t->dir_inteira = true;
+		dano_tela_tudo(m, i);
+	}
+	if (!direto) {
+		float f = 1.0f;
+		if (m->viscosidade > 0 && t->desde_mudanca < 6 * m->viscosidade)
+			f = 1.0f - expf((float)(-fmax(dt, 0.5) / m->viscosidade));
+		quadro_tela(m, t, f);
+	}
 	/* O horário dos quadros: o que foi desenhado espera a troca. */
 	apresentacao_juntar(m, i);
 
-	int r = 0;
-	if (m->drm) {
+	if (m->drm && !direto) {
 		/* A troca com o dano da saída deste quadro (sem dano: inteira). */
 		int ret[4 * DANO_MAX], n = 0;
 		for (int k = 0; !m->sem_dano && k < t->ult_saida.n; k++, n++)
 			memcpy(ret + 4 * k, &t->ult_saida.r[k], sizeof(int) * 4);
 		r = motor_saida_trocar_tela_dano(&m->tela, i, ret, n);
+		direto_composta(m, t, r);
+	} else if (!m->drm) {
+		glFinish();
+	}
+	if (m->drm) {
 		if (r > 0) {
 			t->esperando = true;
-		} else if (r < 0) {
+		} else if (r < 0 && !direto) {
 			int e = m->tela.telas[i].erro;
 			fprintf(stderr, "lume-moldura: %s\n", motor_saida_erro());
 			/* Sem o "master" (a troca de terminal no meio) não é falha
@@ -1644,8 +1711,6 @@ desenho_tela(struct moldura *m, int i)
 			    m->ntelas > 1)
 				telas_falhou(m, i);
 		}
-	} else {
-		glFinish();
 	}
 	apresentacao_quadro(m, i, r);
 	bloqueio_quadro(m, i, r);
@@ -1659,9 +1724,21 @@ desenho_tela(struct moldura *m, int i)
 	sup_quadros_feitos(m, i, moldura_agora_ms());
 	t->quadros++;
 
+	/* Depois de um quadro composto, a decisão de novo: se agora a tela
+	 * pode ir direto (a viscosidade assentou, o modo ligou...), outro
+	 * quadro já, para ir. Sem tela, o motivo de agora no --telas. */
+	if (!direto) {
+		struct sup *dep;
+		enum direto_motivo depois = direto_avaliar(m, t, &dep);
+		if (depois != antes && (depois == DIR_SIM || depois == DIR_SEM_DRM))
+			agendar_tela(m, t);
+	}
+	/* O feedback das superfícies (a tranche de scanout entrou ou saiu). */
+	dmabuf_feedback_revisar(m);
+
 	/* Ainda assentando (ou a Ruptura animando): outro quadro logo. */
-	if ((m->viscosidade > 0 && t->desde_mudanca < 6 * m->viscosidade) ||
-	    (m->r != NULL && ruptura_animando(m)))
+	if (!direto && ((m->viscosidade > 0 && t->desde_mudanca < 6 * m->viscosidade) ||
+	    (m->r != NULL && ruptura_animando(m))))
 		agendar_tela(m, t);
 }
 
@@ -1674,6 +1751,8 @@ desenho_virou(struct moldura *m, int i)
 	/* O quadro chegou à tela: o horário para o wp_presentation, e o
 	 * locked, se era o último quadro bloqueado que faltava. */
 	apresentacao_virou(m, i);
+	/* O buffer do programa que saiu da tela volta a ele (o release). */
+	direto_virou(m, &m->telas[i]);
 	bloqueio_virou(m, i);
 	/* O quadro sem o cursor pintado chegou à tela: o plano dela pode
 	 * mostrar o cursor (só quando ele ainda espera por isso). */

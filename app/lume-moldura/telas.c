@@ -233,17 +233,19 @@ telas_listar(const struct moldura *m, char *buf, size_t n)
 		const saida_tela *st = &m->tela.telas[i];
 		/* O último quadro: a área redesenhada (%) e a idade do buffer
 		 * (-: a placa não diz). */
-		char idade[16];
+		char idade[16], direto[96];
 		if (t->ult_idade < 0)
 			snprintf(idade, sizeof(idade), "-");
 		else
 			snprintf(idade, sizeof(idade), "%d", t->ult_idade);
+		/* A tela cheia direto: direto:sim(JANELA) ou direto:nao(MOTIVO). */
+		direto_listar(m, t, direto, sizeof(direto));
 		int r = snprintf(buf + k, n - k, "tela %d nome=%s x=%d y=%d w=%d h=%d pixels=%dx%d "
-		    "escala=%g hz=%.0f%s%s%s placa=%s caminho=%s quadros=%u dano=%d idade=%s\n", i, t->nome,
-		    t->lx, t->ly, t->lw, t->lh, t->pw, t->ph, (double)t->escala, (double)t->hz,
+		    "escala=%g hz=%.0f%s%s%s placa=%s caminho=%s quadros=%u dano=%d idade=%s %s\n", i,
+		    t->nome, t->lx, t->ly, t->lw, t->lh, t->pw, t->ph, (double)t->escala, (double)t->hz,
 		    i == 0 ? " principal" : "", t->modelo[0] ? " modelo=" : "", t->modelo,
 		    st->placa >= 0 ? m->tela.placas[st->placa].nome : "nenhuma",
-		    saida_caminho_nome(st->caminho), t->quadros, t->ult_pct, idade);
+		    saida_caminho_nome(st->caminho), t->quadros, t->ult_pct, idade, direto);
 		if (r < 0)
 			break;
 		k += (size_t)r;
@@ -849,6 +851,8 @@ telas_tirar(struct moldura *m, int i)
 	recursos_tirar(m, i);
 	desenho_tela_saiu(m, t);
 	motor_saida_tirar(&m->tela, i);
+	/* (O CRTC já desligado: o buffer do programa na tela volta a ele.) */
+	direto_tela_saiu(m, t);
 	memmove(&m->telas[i], &m->telas[i + 1], sizeof(m->telas[0]) * (size_t)(m->ntelas - i - 1));
 	m->ntelas--;
 	memset(&m->telas[m->ntelas], 0, sizeof(m->telas[0]));

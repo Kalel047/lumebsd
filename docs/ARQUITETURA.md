@@ -862,6 +862,35 @@ que mudou. As capturas recebem no `damage` o que mudou desde o último
 quadro de cada uma. A Ruptura ainda redesenha a tela inteira.
 `LUME_MOLDURA_SEM_DANO` volta ao quadro inteiro.
 
+**A tela cheia direto** (`direto.c`, as contas em `direto-contas.h`). Um
+vídeo ou um jogo em tela cheia passaria por três cópias por quadro (a
+cena, a mistura da viscosidade, a saída). A cada quadro de cada tela da
+placa que desenha, a moldura decide se ela vai direto: a janela de cima em
+tela cheia com um buffer dmabuf que cobre a tela pixel a pixel (o tamanho
+do modo, a escala da tela, sem girar, sem o viewporter cortar ou esticar,
+no canto, opaco pelo formato ou pela região opaca), nada por cima
+(subsuperfícies, menus, janelas soltas do X11, camadas top e overlay, o
+menu de programas, o ícone do arrasto, o cursor pintado), sem a tinta, a
+tela assentada, sem a tela bloqueada, a Ruptura animando, uma foto ou uma
+captura dela ou da janela, e o par formato + modificador do buffer no que o
+plano primário do CRTC aceita (a `IN_FORMATS`) e não recusado. Indo, o
+buffer ganha na primeira vez um framebuffer do KMS (`gbm_bo_import` e
+`drmModeAddFB2WithModifiers`, guardado nele) e a troca de página vai com
+ele, sem desenhar nada (`motor_saida_trocar_fb`); o release do buffer só
+sai quando a troca seguinte termina, e o `presented` leva `zero_copy`. A
+placa recusou: o par fica recusado na tela e o mesmo quadro compõe. Saindo
+de direto, a cena, o histórico da viscosidade e a saída vão inteiros. O
+`--telas` diz `direto:sim(JANELA)` ou `direto:nao(MOTIVO)`, a primeira
+condição que falhou; `LUME_MOLDURA_SEM_DIRETO` desliga. O
+`zwp_linux_dmabuf_v1` 4 manda o feedback: a tabela dos pares num memfd
+selado, a placa que desenha e, para a superfície em tela cheia que só não
+vai pelo formato, uma tranche de scanout com o que o plano aceita.
+Testes: `tests/direto-contas.c` (a decisão, a IN_FORMATS, a tabela, quando
+cada buffer volta), `tests/direto.sh` (sem tela: o motivo de cada passo e
+o feedback) e `tests/vkms.sh` (no DRM: a troca direta, o CRTC, os release e
+a volta sem tela preta). Só o plano primário (os de overlay não) e só as
+telas da placa que desenha.
+
 **As peças do motor.** A barra de cada janela (as abas, os botões), o
 painel (o menu de programas, uma tarefa por janela, o relógio) e o menu de
 programas são cenas do `lume-motor`: letras em curvas e o papel, desenhadas
@@ -911,10 +940,11 @@ máquina virtual, com o teclado e o mouse USB pela libinput) conferem tudo.
 - *A escala* (1 ou 2): a tela lógica é a de verdade dividida pela escala;
   o `wl_output` anuncia a escala, os apps desenham em buffers 2x, e o motor
   desenha as molduras e o painel no tamanho de verdade.
-- *Os buffers da GPU* (`dmabuf.c`, `zwp_linux_dmabuf_v1` 3): cada buffer
-  vira uma EGLImage, sem cópia, e volta ao app quando o próximo chega. No
-  CI, `tests/dmabuf-cliente.c` manda um memfd como dmabuf (o llvmpipe
-  importa).
+- *Os buffers da GPU* (`dmabuf.c`, `zwp_linux_dmabuf_v1` 3; 4 desde a
+  tela cheia direto, com o feedback): cada buffer vira uma EGLImage, sem
+  cópia, e volta ao app quando o próximo chega (ou, indo direto na placa,
+  quando sai da tela). No CI, `tests/dmabuf-cliente.c` manda um memfd como
+  dmabuf (o llvmpipe importa).
 
 **O que falta:** mais de um monitor, a escala fracionária e arrastar e
 soltar entre o X11 e o Wayland.
@@ -1426,7 +1456,8 @@ monitores que chegam e saem.**
   buffer importado (o quadro sairia de cabeça para baixo sem virar a
   vista da tela); o dano por tela (qualquer mudança redesenha todas, cada
   uma no seu ritmo); os buffers dos programas importados só na principal
-  (o feedback do linux-dmabuf não muda). O caminho do DRM com duas placas
+  (o feedback do linux-dmabuf diz só ela como a placa que desenha, e a
+  tela cheia direto só vai nos monitores dela). O caminho do DRM com duas placas
   não rodou numa máquina de verdade.
 
 ## O registro de serviços e a recuperação (2.8)

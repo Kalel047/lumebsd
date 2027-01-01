@@ -1171,6 +1171,25 @@ captura_segue_ponteiro(struct moldura *m)
 	return false;
 }
 
+bool
+captura_quer_quadro(struct moldura *m, int tela)
+{
+	struct sessao *s;
+	wl_list_for_each(s, &m->cap_sessoes, link) {
+		if (s->parada)
+			continue;
+		if (s->tipo == F_TELA && s->tela == tela)
+			return true;
+		if (s->tipo == F_JANELA && s->j != NULL && telas_da_janela(m, s->j) == tela)
+			return true;
+	}
+	struct cursor_cap *cc;
+	wl_list_for_each(cc, &m->cap_cursores, link)
+		if (!cc->morta && cc->tipo == F_TELA && cc->tela == tela)
+			return true;
+	return false;
+}
+
 int
 captura_contar(const struct moldura *m)
 {

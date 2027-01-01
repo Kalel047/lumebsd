@@ -306,6 +306,44 @@ entram sem cópia, se a placa importa dmabuf
 .Pq Ev LUME_MOLDURA_SEM_DMABUF No desliga ;
 os outros desenham na memória
 .Pq wl_shm .
+Na versão 4 do protocolo, o programa recebe o feedback: a tabela dos
+formatos e modificadores, a placa que desenha e, para uma janela em tela
+cheia que só não vai direto pelo formato, os que o plano primário da tela
+aceita.
+.Ss A tela cheia direto na placa
+Uma janela em tela cheia que cobre a tela pixel a pixel
+.Pq um buffer dmabuf do tamanho do modo, na escala da tela, sem girar nem cortar, opaco ,
+sem a tinta, com a tela assentada e nada por cima
+.Pq menus, subsuperfícies, painéis de outros programas, o menu de programas, o cursor pintado ,
+vai direto: o buffer do programa é mostrado no plano primário da placa,
+sem compor o quadro.
+Uma foto, uma captura da tela ou da janela e a tela bloqueada voltam a
+compor.
+Se a placa recusa o buffer, aquele formato e modificador ficam recusados
+naquela tela, e ela compõe.
+O
+.Fl -telas
+diz por tela
+.Cm direto:sim Ns Pq Ar JANELA
+ou
+.Cm direto:nao Ns Pq Ar MOTIVO
+.Po
+o motivo é a primeira condição que falhou:
+.Cm sem-cheia , sem-dmabuf , tinta , assentando , cursor , popup , camada , menu ,
+.Cm tamanho , escala , viewport , posicao , alfa , foto , captura , formato , recusado ,
+.Cm desligado ,
+e, sem tela,
+.Cm sem-drm
+quando todo o resto vale
+.Pc ,
+quantas trocas foram diretas
+.Pq Cm diretos=
+e o framebuffer do programa na tela
+.Pq Cm fb_direto= ;
+o
+.Fl -estado
+diz quantas telas vão direto agora
+.Pq Cm direto= .
 .Ss O cursor
 Com a tela, o cursor vai no plano do cursor da placa de vídeo: mover
 o mouse só muda a posição dele, sem redesenhar o quadro
@@ -657,6 +695,14 @@ com qualquer valor que não seja vazio ou
 .Li 0 ,
 todo quadro redesenha a tela inteira, como antes do dano: para comparar,
 ou para contornar uma placa que se perde com o recorte.
+.It Ev LUME_MOLDURA_SEM_DIRETO
+com qualquer valor que não seja vazio ou
+.Li 0 ,
+a tela cheia nunca vai direto na placa: toda tela compõe o quadro.
+.It Ev LUME_MOLDURA_TESTE_DISPOSITIVO
+só para os testes, sem tela: o arquivo de dispositivo que o feedback do
+linux-dmabuf anuncia como a placa que desenha
+.Pq sem tela e sem ele, o protocolo fica na versão 3 .
 .It Ev LUME_MOLDURA_DEVD
 o socket do
 .Xr devd 8
@@ -771,7 +817,7 @@ inibidores; a tela de bloqueio e os painéis de outros programas; a
 captura de tela, a lista das janelas e os protocolos que a caixa não vê;
 o tema de cursores e as formas do cursor; uma troca de quadro por
 monitor, várias placas de vídeo e os monitores ligados e tirados com a
-sessão aberta.
+sessão aberta; redesenhar só o que mudou e a tela cheia direto na placa.
 E a Ruptura, a segunda interface.
 .Sh BUGS
 Não dá para arranjar as telas em cima e embaixo, nem girar uma tela.
@@ -781,7 +827,12 @@ dela
 nunca desenhado pela própria placa dele.
 Os buffers dos programas
 .Pq dmabuf
-são importados só na placa que desenha.
+são importados só na placa que desenha, e a tela cheia vai direto só nos
+monitores dela, só no plano primário
+.Pq sem os planos de overlay .
+Com a viscosidade, uma janela em tela cheia que manda quadros sem parar
+.Pq um vídeo
+nunca deixa a tela assentar, e não vai direto.
 Cada tela redesenha só o que mudou nela
 .Pq o dano ;
 a Ruptura ainda redesenha a tela inteira a cada quadro.

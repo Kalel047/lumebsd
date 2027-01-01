@@ -337,6 +337,17 @@ jobs:
               -fno-sanitize-recover=all -Iapp/lume-moldura \
               -o dano-contas-asan tests/dano-contas.c -lm
           ./dano-contas-asan
+          # As contas da tela cheia direto na placa (direto-contas.h): a
+          # decisão e o motivo, o plano e os recusados, a IN_FORMATS, a
+          # tabela do feedback e quando cada buffer sai da tela; também com
+          # o ASan e o UBSan
+          cc -std=c11 -O2 -Wall -Wextra -Werror -Iapp/lume-moldura \
+              -o direto-contas tests/direto-contas.c -lm
+          ./direto-contas
+          cc -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined \
+              -fno-sanitize-recover=all -Iapp/lume-moldura \
+              -o direto-contas-asan tests/direto-contas.c -lm
+          ./direto-contas-asan
           for a in lume-paginas lume-som; do
             l=; [ $a = lume-paginas ] && l=-lz
             g++ -std=c++17 -O1 -fPIC $(pkg-config --cflags Qt6Widgets) app/$a/main.cpp \
@@ -376,6 +387,12 @@ jobs:
           # pedaços que mudam com damage_buffer e um menu
           cc -O2 -Wall -Wextra -Werror -I$G -o dano-cliente tests/dano-cliente.c \
               $G/xdg-shell-client.c $G/xdg-decoration-unstable-v1-client.c -lwayland-client -lm
+          # O cliente da tela cheia direto: uma janela em tela cheia com
+          # buffers dmabuf (memfd, gbm ou burros) ou wl_shm, quadro a quadro;
+          # e o feedback do linux-dmabuf v4
+          cc -O2 -Wall -Wextra -Werror -I$G $(pkg-config --cflags libdrm) -o direto-cliente \
+              tests/direto-cliente.c $G/xdg-shell-client.c $G/linux-dmabuf-v1-client.c \
+              $G/presentation-time-client.c -lwayland-client -lgbm -ldrm
           sh tests/moldura.sh ./lume-moldura moldura-teste ./lume-paginas ./lume-som ./dmabuf-cliente \
               ./telas-cliente ./ocioso-cliente ./camadas-cliente ./captura-cliente ./xcursor-contas \
               ./cursor-cliente
@@ -388,16 +405,22 @@ jobs:
           # sem a viscosidade) e na Ruptura; um pedaço de 10x10 redesenha
           # menos de 5 % da tela; LUME_MOLDURA_SEM_DANO desliga.
           sh tests/dano.sh ./lume-moldura dano-teste ./dano-cliente
+          # A tela cheia direto, sem tela: a decisão de cada tela no --telas
+          # (direto:nao(MOTIVO)) com o cliente em tela cheia (wl_shm, dmabuf,
+          # a tinta, o cursor, o menu, o alfa e a região opaca, uma
+          # subsuperfície, a viscosidade, LUME_MOLDURA_SEM_DIRETO, a Ruptura)
+          # e o feedback do linux-dmabuf v4.
+          sh tests/direto.sh ./lume-moldura direto-teste ./direto-cliente
 
       # O compositor no DRM de verdade, se o runner tiver o vkms (o DRM
-      # virtual do Linux): os quadros, a troca de página e o plano do
-      # cursor (tests/vkms.sh). Sem o módulo, o passo diz que pulou e
+      # virtual do Linux): os quadros, a troca de página, o plano do
+      # cursor e a tela cheia direto, com o direto-cliente (tests/vkms.sh). Sem o módulo, o passo diz que pulou e
       # passa. (Ainda não rodou num runner: uma falha aqui aparece no passo
       # sem pintar o CI de vermelho, até se ver que o vkms do runner serve.)
       - name: Compositor no DRM (vkms, se houver)
         if: matrix.base == 'fixado'
         continue-on-error: true
-        run: sh tests/vkms.sh ./lume-moldura vkms-teste
+        run: sh tests/vkms.sh ./lume-moldura vkms-teste ./direto-cliente
 
       - uses: actions/upload-artifact@v4
         if: matrix.base == 'fixado'
